@@ -43,7 +43,7 @@ describe('createHouse', () => {
       ownerUserId: viewer.userId,
       name: 'Knights at Dusk',
       description: 'Weekly games',
-      timeZone: 'Asia/Calcutta',
+      timeZone: 'Asia/Kolkata',
       slug: ids[0],
       emblemSeed: `house:${ids[0]}`,
       createdAt: new Date('2026-08-30T00:00:00.000Z'),
@@ -53,7 +53,7 @@ describe('createHouse', () => {
       ownerMembershipId: ids[1],
       slug: ids[0],
       emblemSeed: `house:${ids[0]}`,
-      timeZone: 'Asia/Calcutta',
+      timeZone: 'Asia/Kolkata',
     });
   });
 
