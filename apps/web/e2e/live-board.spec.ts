@@ -5,9 +5,10 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -107,6 +108,7 @@ async function seedMoveThroughCommand(
   page: Page,
   input: {
     readonly sessionToken: string;
+    readonly origin: string;
     readonly expectedPly: number;
     readonly clientCommandId: string;
     readonly from: string;
@@ -118,7 +120,7 @@ async function seedMoveThroughCommand(
     {
       headers: {
         cookie: await signedCookie(input.sessionToken),
-        origin: 'http://127.0.0.1:3100',
+        origin: input.origin,
         'x-request-id': `bm-042-seed-ply-${input.expectedPly + 1}`,
       },
       data: {
@@ -207,6 +209,7 @@ test.describe('[BM-042] live board', () => {
 
   test('[BM-043] a spectator subscribes and sees live moves without move controls', async ({
     page,
+    origin,
   }, testInfo) => {
     const seeded = fixture();
     await page.setViewportSize({ width: 768, height: 900 });
@@ -236,7 +239,7 @@ test.describe('[BM-042] live board', () => {
       {
         headers: {
           cookie: await signedCookie(seeded.switchingMember.sessionToken),
-          origin: 'http://127.0.0.1:3100',
+          origin,
         },
         data: {
           expectedPly: 0,
@@ -247,6 +250,7 @@ test.describe('[BM-042] live board', () => {
     );
     expect(rejected.status()).toBe(403);
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: seeded.first.member.sessionToken,
       expectedPly: 0,
       clientCommandId: '01941f29-7c00-7000-8000-000000000954',
@@ -269,7 +273,10 @@ test.describe('[BM-042] live board', () => {
     expect(saved.rows[0].current_ply).toBe(1);
   });
 
-  test('[BM-043] another House cannot spectate or subscribe to the live Game', async ({ page }) => {
+  test('[BM-043] another House cannot spectate or subscribe to the live Game', async ({
+    page,
+    origin,
+  }) => {
     const seeded = fixture();
     const cookie = await signedCookie(seeded.second.member.sessionToken);
     await page.setExtraHTTPHeaders({ cookie });
@@ -277,7 +284,7 @@ test.describe('[BM-042] live board', () => {
     expect(pageResponse?.status()).toBe(404);
     const token = await page.request.post(
       `/api/houses/${seeded.first.houseId}/games/${gameId}/realtime-token`,
-      { headers: { cookie, origin: 'http://127.0.0.1:3100' } },
+      { headers: { cookie, origin } },
     );
     expect(token.status()).toBe(404);
   });
@@ -313,9 +320,11 @@ test.describe('[BM-042] live board', () => {
 
   test('Black sees their orientation and reconciles on return from another tab', async ({
     page,
+    origin,
     context,
   }, testInfo) => {
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: fixture().first.member.sessionToken,
       expectedPly: 0,
       clientCommandId: '01941f29-7c00-7000-8000-000000000945',
@@ -367,10 +376,12 @@ test.describe('[BM-042] live board', () => {
 
   test('receives an opponent move while open and clears an outdated selection', async ({
     page,
+    origin,
   }) => {
     await openGame(page);
     await page.locator('[data-square="d2"]').click();
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: fixture().first.member.sessionToken,
       expectedPly: 0,
       clientCommandId: '01941f29-7c00-7000-8000-000000000943',
@@ -380,6 +391,7 @@ test.describe('[BM-042] live board', () => {
     await expect(page.getByTestId('turn-status')).toHaveText('Black to move', { timeout: 7000 });
     await expect(page.locator('[role="gridcell"][aria-selected="true"]')).toHaveCount(0);
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: fixture().first.nonOwner.sessionToken,
       expectedPly: 1,
       clientCommandId: '01941f29-7c00-7000-8000-000000000944',
