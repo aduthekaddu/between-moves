@@ -234,6 +234,53 @@ describe('PostgreSQL Season repository', () => {
     await expect(repository.readCurrent(contextFor(world.second))).resolves.toBeNull();
   });
 
+  it('keeps a Season in draft when its first Night starts before publication', async () => {
+    const context = contextFor(world.first);
+    await prepareDraft(repository, context, firstSeasonId, firstCharterId);
+    const opening = {
+      seasonId: firstSeasonId,
+      title: 'Autumn tables',
+      startsAt: new Date('2026-09-04T00:00:00.000Z'),
+      endsAt: new Date('2026-10-02T00:00:00.000Z'),
+      publishedAt: new Date('2026-09-04T14:01:00.000Z'),
+      nightIds,
+    };
+
+    await expect(repository.publish(context, opening)).rejects.toMatchObject({
+      code: 'validation_failed',
+    });
+    await expect(repository.readCurrent(context)).resolves.toMatchObject({
+      state: 'draft',
+      startsAt: null,
+      endsAt: null,
+    });
+    const draft = await database.query(
+      `select published_at,
+              (select count(*)::int from house_nights where season_id = $1) as nights
+         from season_charters where season_id = $1`,
+      [firstSeasonId],
+    );
+    expect(draft.rows).toEqual([{ published_at: null, nights: 0 }]);
+
+    await expect(
+      repository.publish(context, {
+        ...opening,
+        startsAt: new Date('2026-09-05T00:00:00.000Z'),
+        endsAt: new Date('2026-10-03T00:00:00.000Z'),
+      }),
+    ).resolves.toMatchObject({ state: 'active', publishedCharterVersion: 1, activatedNow: true });
+    const nights = await database.query<{ scheduled_start: Date }>(
+      'select scheduled_start from house_nights where season_id = $1 order by scheduled_start',
+      [firstSeasonId],
+    );
+    expect(nights.rows.map(({ scheduled_start }) => scheduled_start.toISOString())).toEqual([
+      '2026-09-11T14:00:00.000Z',
+      '2026-09-18T14:00:00.000Z',
+      '2026-09-25T14:00:00.000Z',
+      '2026-10-02T14:00:00.000Z',
+    ]);
+  });
+
   it('[BM-019] [DR-SEC-01] rechecks active membership on the current Season read', async () => {
     await prepareDraft(repository, contextFor(world.first), firstSeasonId, firstCharterId);
     const memberContext = fakeAuthorizationContext({

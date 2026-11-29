@@ -172,6 +172,7 @@ describe('BM-048 Closing Book from Season close to House view', () => {
         ],
       );
     }
+    now = Date.parse('2026-10-02T12:00:00.000Z');
     return draft.seasonId;
   }
 
@@ -180,7 +181,7 @@ describe('BM-048 Closing Book from Season close to House view', () => {
     await migrateUp(database, { migrationsDirectory });
     world = await twoHousesWithMembers(database);
     observations = [];
-    now = Date.parse('2026-10-02T12:00:00.000Z');
+    now = startsAt.getTime();
   });
 
   afterAll(async () => {

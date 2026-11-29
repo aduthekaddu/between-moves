@@ -69,6 +69,12 @@ test.describe('Charter authoring and publication', () => {
   }) => {
     const seeded = fixture();
     const ownerCookie = await signedCookie(seeded.first.member.sessionToken);
+    const friday = new Date();
+    friday.setUTCDate(friday.getUTCDate() + ((5 - friday.getUTCDay() + 7) % 7) + 7);
+    friday.setUTCHours(0, 0, 0, 0);
+    const seasonDay = (days: number) => new Date(friday.getTime() + days * 86_400_000);
+    const dateInput = (days: number) => seasonDay(days).toISOString().slice(0, 10);
+    const nightStart = (days: number) => new Date(`${dateInput(days)}T14:00:00.000Z`);
     await page.setViewportSize({ width: 360, height: 900 });
     await page.setExtraHTTPHeaders({ cookie: ownerCookie, 'x-request-id': 'bm-019-owner-e2e' });
 
@@ -82,12 +88,23 @@ test.describe('Charter authoring and publication', () => {
     ).toBe(true);
 
     await page.getByLabel('Season title').fill('Autumn tables');
-    await page.getByLabel('Season starts').fill('2026-09-04');
-    await expect(page.getByText('2 October 2026', { exact: true })).toBeVisible();
+    await page.getByLabel('Season starts').fill(dateInput(-14));
     await page.getByLabel('Correspondence pace').fill('24');
     await page.getByLabel('Weekday').selectOption('5');
     await page.getByLabel('Local time').fill('19:30');
     await page.getByRole('button', { name: 'Open the Season' }).click();
+    await expect(page.getByRole('alert')).toHaveText(
+      'The first Night has already started. Choose a later Season start date.',
+    );
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Open a Season');
+
+    await page.getByLabel('Season starts').fill(dateInput(0));
+    const endDateLabel = new Intl.DateTimeFormat('en-GB', {
+      dateStyle: 'long',
+      timeZone: 'UTC',
+    }).format(seasonDay(28));
+    await expect(page.getByText(endDateLabel, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Open the Season' }).press('Enter');
 
     await expect(page.getByText('Season active', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Autumn tables');
@@ -100,10 +117,17 @@ test.describe('Charter authoring and publication', () => {
 
     const firstNight = page.locator('.night-card').nth(0);
     await firstNight.getByText('Manage Night 1').click();
-    await firstNight.getByLabel('New start for Night 1 (Asia/Kolkata)').fill('2026-09-05T19:30');
-    await firstNight.getByLabel('New end for Night 1 (Asia/Kolkata)').fill('2026-09-05T21:30');
+    await firstNight
+      .getByLabel('New start for Night 1 (Asia/Kolkata)')
+      .fill(`${dateInput(1)}T19:30`);
+    await firstNight.getByLabel('New end for Night 1 (Asia/Kolkata)').fill(`${dateInput(1)}T21:30`);
     await firstNight.getByRole('button', { name: 'Reschedule' }).click();
-    await expect(firstNight.getByText('5 Sept 2026, 19:30', { exact: false })).toBeVisible();
+    const rescheduledLabel = new Intl.DateTimeFormat('en-GB', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Kolkata',
+    }).format(nightStart(1));
+    await expect(firstNight.getByText(rescheduledLabel, { exact: false })).toBeVisible();
 
     const secondNight = page.locator('.night-card').nth(1);
     await secondNight.getByText('Manage Night 2').click();
@@ -162,19 +186,19 @@ test.describe('Charter authoring and publication', () => {
     );
     expect(scheduledNights?.rows).toEqual([
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-05T14:00:00.000Z'),
+        scheduled_start: nightStart(1),
         state: 'scheduled',
       }),
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-11T14:00:00.000Z'),
+        scheduled_start: nightStart(7),
         state: 'cancelled',
       }),
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-18T14:00:00.000Z'),
+        scheduled_start: nightStart(14),
         state: 'scheduled',
       }),
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-25T14:00:00.000Z'),
+        scheduled_start: nightStart(21),
         state: 'scheduled',
       }),
     ]);
@@ -216,8 +240,8 @@ test.describe('Charter authoring and publication', () => {
         },
         data: {
           title: 'Changed by a Member',
-          startsAt: '2026-09-04T00:00:00.000Z',
-          endsAt: '2026-10-02T00:00:00.000Z',
+          startsAt: seasonDay(0).toISOString(),
+          endsAt: seasonDay(28).toISOString(),
         },
       },
     );

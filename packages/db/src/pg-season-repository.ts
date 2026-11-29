@@ -431,6 +431,12 @@ export class PgSeasonRepository
         recurrence: parseNightRecurrence(charterRow.night_recurrence),
         timeZone: parseString(charterRow.time_zone, 'House time zone'),
       });
+      if (schedule.some((night) => night.scheduledStart < input.publishedAt)) {
+        throw new DomainError(
+          'validation_failed',
+          'The first Night has already started. Choose a later Season start date.',
+        );
+      }
       await client.query(
         `update season_charters
             set published_at = $3

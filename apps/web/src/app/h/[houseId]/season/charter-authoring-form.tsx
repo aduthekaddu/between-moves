@@ -114,7 +114,11 @@ export function CharterAuthoringForm({
     } catch (error) {
       const problem = error as ProblemDetails;
       setErrors(problem.errors ?? {});
-      setFormError(problem.detail ?? 'We could not open that Season. Try again.');
+      setFormError(
+        problem.errors?._form?.join(' ') ??
+          problem.detail ??
+          'We could not open that Season. Try again.',
+      );
     } finally {
       setSubmitting(false);
     }
