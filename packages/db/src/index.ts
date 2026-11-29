@@ -4,7 +4,7 @@ export { checkDatabaseHealth, poolSaturation } from './health';
 export type { DatabaseHealth, DatabaseLogger, Gauge, HealthPool } from './health';
 export { migrateDown, migrateUp } from './migrations';
 export type { MigrationOptions } from './migrations';
-export { DrizzleHouseReferenceRepository } from './house-reference-repository';
+export { PgHouseReferenceRepository } from './pg-house-reference-repository';
 
 export { enqueueOutboxEvent } from './enqueue-outbox-event';
 export type { OutboxTransaction } from './enqueue-outbox-event';
@@ -21,7 +21,7 @@ export type {
   AnalysisCandidateCompletion,
 } from './pg-analysis-job-repository';
 export { PgEmailDeliveryEventRepository } from './email-delivery-event-repository';
-export { PgNudgeEmailReader } from './pg-nudge-email-reader';
+export { PgNudgeDeliveryGate } from './pg-nudge-delivery-gate';
 export { PgNudgeRepository } from './pg-nudge-repository';
 
 export { PgMagicLinkOutboxWriter } from './magic-link-outbox-writer';
