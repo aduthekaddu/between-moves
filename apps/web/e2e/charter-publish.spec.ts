@@ -93,7 +93,7 @@ test.describe('Charter authoring and publication', () => {
     await page.getByLabel('Weekday').selectOption('5');
     await page.getByLabel('Local time').fill('19:30');
     await page.getByRole('button', { name: 'Open the Season' }).click();
-    await expect(page.getByRole('alert')).toHaveText(
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText(
       'The first Night has already started. Choose a later Season start date.',
     );
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Open a Season');
