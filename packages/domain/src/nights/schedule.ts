@@ -43,20 +43,26 @@ function offsetAt(instantMs: number, timeZone: string): number {
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - instantMs;
 }
 
+/**
+ * The instant a House clock shows `parts`. A minute that a spring-forward skips resolves to the
+ * same minute after the change (02:30 becomes 03:30 when 02:00 jumps to 03:00), as calendars do.
+ */
 function wallClockInstant(parts: CalendarParts, timeZone: string): Date {
   const wallClockMs = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
-  let instantMs = wallClockMs - offsetAt(wallClockMs, timeZone);
-  instantMs = wallClockMs - offsetAt(instantMs, timeZone);
-  const instant = new Date(instantMs);
+  const firstOffset = offsetAt(wallClockMs, timeZone);
+  const secondOffset = offsetAt(wallClockMs - firstOffset, timeZone);
+  const instant = new Date(wallClockMs - secondOffset);
   const resolved = zonedParts(instant, timeZone);
   if (
-    Object.keys(parts).some(
-      (key) => resolved[key as keyof CalendarParts] !== parts[key as keyof CalendarParts],
+    Object.keys(parts).every(
+      (key) => resolved[key as keyof CalendarParts] === parts[key as keyof CalendarParts],
     )
   ) {
-    throw new DomainError('validation_failed', 'Night recurrence falls on an invalid local time');
+    return instant;
   }
-  return instant;
+  // In a gap the two probes see the offsets on either side; the earlier, smaller one moves the
+  // minute forward by the gap length.
+  return new Date(wallClockMs - Math.min(firstOffset, secondOffset));
 }
 
 /** [BM-020] Resolve one House-local minute to its UTC instant. */
