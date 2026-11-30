@@ -173,6 +173,36 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+const repairedRail: NightRailSnapshotResponse = {
+  ...rail,
+  nightSequence: '2',
+  activeBoards: [
+    {
+      ...rail.activeBoards[0]!,
+      sequence: '9',
+      currentFen: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+      currentPly: 9,
+      lastSan: 'Nf3',
+    },
+  ],
+};
+
+function gapEvent(session: ReturnType<typeof liveSession>): void {
+  session.event('game.move-accepted', boardId, '9', {
+    ply: 9,
+    san: 'Nf3',
+    fenAfter: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+    sideToMove: 'black',
+  });
+}
+
+function collectUnhandledRejections(): { readonly reasons: unknown[]; stop(): void } {
+  const reasons: unknown[] = [];
+  const record = (reason: unknown) => reasons.push(reason);
+  process.on('unhandledRejection', record);
+  return { reasons, stop: () => process.off('unhandledRejection', record) };
+}
+
 describe('Night rail live session', () => {
   it('[BM-039] does not let a stale rail refresh erase newer presence', () => {
     const incoming = { ...rail, presence: [], presenceCount: 0 };
@@ -327,5 +357,59 @@ describe('Night rail live session', () => {
     expect(session.snapshot.presence).toEqual([ada, bea]);
     expect(session.snapshot.presenceCount).toBe(2);
     session.stop();
+  });
+
+  it('[BM-038] retries a failed rail repair read every 30 seconds until the rail is repaired', async () => {
+    const rejections = collectUnhandledRejections();
+    vi.useFakeTimers();
+    try {
+      const session = liveSession();
+      await vi.advanceTimersByTimeAsync(0);
+      session.requests.refetchRail
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(repairedRail);
+
+      gapEvent(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('1');
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+      expect(session.snapshot.nightSequence).toBe('2');
+      expect(session.snapshot.activeBoards[0]).toMatchObject({ sequence: '9', lastSan: 'Nf3' });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+      session.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+    rejections.stop();
+    expect(rejections.reasons).toEqual([]);
+  });
+
+  it('[BM-038] stops retrying the rail read and writes nothing after stop', async () => {
+    vi.useFakeTimers();
+    try {
+      const session = liveSession();
+      await vi.advanceTimersByTimeAsync(0);
+      session.requests.refetchRail.mockRejectedValue(new Error('offline'));
+
+      gapEvent(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      session.stop();
+      session.requests.refetchRail.mockResolvedValue(repairedRail);
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('1');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
