@@ -167,6 +167,31 @@ describe('board machine', () => {
     });
   });
 
+  it('keeps a send with no answer retryable through a failed check and Refresh board (#103)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const checking = run(initialBoardState(live), [
+      ...playE4,
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+    ]);
+    expect(checking.effects).toContainEqual({ kind: 'readGame', requestId: 2 });
+    expect(boardAlert(checking.state)).toBeNull();
+    const failed = run(checking.state, [{ type: 'readAnswered', requestId: 2, snapshot: null }]);
+    expect(boardAlert(failed.state)).toEqual({
+      text: 'Your Move got no answer, and the Game could not be refreshed.',
+      retry: true,
+      refresh: true,
+    });
+    const refreshed = run(failed.state, [
+      { type: 'refreshRequested' },
+      { type: 'readAnswered', requestId: 3, snapshot: live },
+    ]);
+    expect(refreshed.state.command.kind).toBe('retryable');
+    expect(boardAlert(refreshed.state)?.text).toBe(
+      "Something went wrong. Your last change wasn't saved — try again.",
+    );
+    expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
+  });
+
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
     const { state } = run(initialBoardState(start), [
       ...playE4,

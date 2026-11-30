@@ -18,6 +18,9 @@ import {
 
 export const LIVE_VIEWPORT = '(min-width: 768px)';
 
+/** How long the board waits on any request to the Game before it gives up on the answer. */
+const REQUEST_TIMEOUT_MS = 10_000;
+
 function readEnvironment(): Environment {
   return {
     online: navigator.onLine,
@@ -28,7 +31,10 @@ function readEnvironment(): Environment {
 
 async function readGame(url: string): Promise<MoveEntryPosition | null> {
   try {
-    const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+    const response = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
     const body: unknown = await response.json();
     return response.ok ? moveEntryPosition(body) : null;
   } catch {
@@ -45,6 +51,7 @@ async function sendMove(
     const response = await fetch(`${url}/moves`, {
       method: 'POST',
       keepalive,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         expectedPly: command.expectedPly,
@@ -54,8 +61,10 @@ async function sendMove(
     });
     const body: unknown = await response.json().catch(() => undefined);
     return moveAnswer(response.status, body);
-  } catch {
-    return { kind: 'unreachable' };
+  } catch (error) {
+    return error instanceof DOMException && error.name === 'TimeoutError'
+      ? { kind: 'timedOut' }
+      : { kind: 'unreachable' };
   }
 }
 
