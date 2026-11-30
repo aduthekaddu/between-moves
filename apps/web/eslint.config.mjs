@@ -12,7 +12,7 @@ const fenCast = {
 const boardStateHooks =
   'The board keeps its client state in one machine: add a field and an event in board-machine.ts, which board-store.ts runs. A second copy here goes stale when a late answer lands.';
 
-const sharedSyntaxRestrictions = [
+const restrictedSyntax = [
   ...testDatabaseEnvRule.slice(1),
   ...rejectVerifiedNudgeDeliveryAssertion.slice(1),
 ];
@@ -24,12 +24,12 @@ export default defineConfig([
     files: ['**/*.{js,mjs,cjs,jsx,ts,tsx}'],
     rules: {
       'react/no-danger': 'error',
-      'no-restricted-syntax': ['error', ...sharedSyntaxRestrictions, fenCast],
+      'no-restricted-syntax': ['error', ...restrictedSyntax, fenCast],
     },
   },
   {
     files: ['**/board-model.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...sharedSyntaxRestrictions] },
+    rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax] },
   },
   {
     files: ['**/games/*/move-entry.tsx'],
@@ -48,12 +48,28 @@ export default defineConfig([
       ],
       'no-restricted-syntax': [
         'error',
-        ...sharedSyntaxRestrictions,
+        ...restrictedSyntax,
         fenCast,
         {
           selector:
             "MemberExpression[object.name='React'][property.name=/^(useState|useRef|useReducer)$/]",
           message: boardStateHooks,
+        },
+      ],
+    },
+  },
+  {
+    files: ['e2e/**/*.ts'],
+    ignores: ['e2e/environment.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...restrictedSyntax,
+        fenCast,
+        {
+          selector:
+            'Literal[value=/127[.]0[.]0[.]1:[0-9]/], TemplateElement[value.cooked=/127[.]0[.]0[.]1:[0-9]/]',
+          message: 'Use Playwright baseURL for the web server address or the E2E origin fixture.',
         },
       ],
     },
@@ -68,7 +84,7 @@ export default defineConfig([
     rules: {
       'no-restricted-syntax': [
         'error',
-        ...sharedSyntaxRestrictions,
+        ...restrictedSyntax,
         fenCast,
         {
           selector:

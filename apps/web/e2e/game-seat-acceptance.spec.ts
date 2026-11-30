@@ -4,9 +4,10 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -73,9 +74,9 @@ test.describe('Open-seat acceptance', () => {
 
   test('[BM-023] two Members create and accept an Open seat to reach an active Game', async ({
     request,
+    origin,
   }) => {
     const seeded = fixture();
-    const origin = 'http://127.0.0.1:3100';
     const creatorCookie = await signedCookie(seeded.first.member.sessionToken);
     const acceptorCookie = await signedCookie(seeded.first.nonOwner.sessionToken);
 

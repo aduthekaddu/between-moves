@@ -79,7 +79,7 @@ The test runners read `TEST_DATABASE_URL` from the environment, or from `.test-d
 
 - `pnpm test` runs the `unit` project only. It never needs PostgreSQL, so turbo may replay it from cache.
 - `pnpm test:integration` runs the `integration` project. Turbo never caches it. It checks the database once before it collects a file and fails with the setup command when the database is missing or unreachable. It also fails when any test skips or no test runs.
-- `pnpm test:e2e` makes the same database check in `apps/web/playwright.config.ts`, applies every migration, and fails when any test skips. It starts its own web server on port 3100 with the test database's runtime role, and stops when `DATABASE_URL` names any other database.
+- `pnpm test:e2e` makes the same database check in `apps/web/playwright.config.ts`, applies every migration, and fails when any test skips. It starts its own web server on `127.0.0.1:3100` with the test database's runtime role, and stops when `DATABASE_URL` names any other database. To use another free port, run `E2E_PORT=3180 pnpm test:e2e`. Concurrent runs also need separate checkouts and test databases.
 
 Do not add a per-file skip guard for a missing database. `@between-moves/db/test-database` exports `requireTestDatabaseUrl`, which throws the setup message instead. ESLint rejects `TEST_DATABASE_URL` and `TEST_RUNTIME_DATABASE_URL` in any file outside `packages/db/src/test-database/`. `packages/db/src/season-closing.integration.test.ts` rolls every migration down, then up, before each test.
 
