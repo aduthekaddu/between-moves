@@ -11,6 +11,7 @@ import {
   SystemClock,
 } from '@between-moves/adapters';
 import {
+  createAnalysisRequestConsumer,
   createClosingBookConsumer,
   createLiveGameAttendanceConsumer,
   createMagicLinkEmailConsumer,
@@ -19,8 +20,10 @@ import {
   createNudgeDispatcher,
   createNudgeEmailConsumer,
   createOutboxDispatcher,
+  createOutboxRouter,
   createRealtimePublishConsumer,
   createSeasonScoringConsumer,
+  dispatchAnalysisJob,
   MAGIC_LINK_EMAIL_TOPIC,
   REALTIME_PUBLISH_TOPIC_SET,
   repairClosingBooks,
@@ -39,7 +42,7 @@ import {
   PgSeasonScoringRepository,
 } from '@between-moves/db';
 import {
-  GAME_COMPLETED_SCORING_TOPIC,
+  GAME_ANALYSIS_REQUESTED_TOPIC,
   GAME_COMPLETED_TOPIC,
   INVITATION_EMAIL_TOPIC,
   NIGHT_ATTENDANCE_QUALIFIED_TOPIC,
@@ -57,7 +60,7 @@ import {
   createSeasonScoringEventRecorder,
   createStructuredLogger,
 } from '@between-moves/observability';
-import { dispatchAnalysisJob, enqueueAnalysisRequest } from './modules/stories/analysis';
+import { createAnalysisJobSubmitter } from './modules/stories/analysis';
 
 function requiredEnvironment(key: string): string {
   const value = process.env[key];
@@ -129,12 +132,6 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
       ids: { generate: () => generateUuidV7() },
       events: createNightAttendanceEventRecorder({ logger, requestId: 'worker' }),
     });
-    const emailTopics = new Set([MAGIC_LINK_EMAIL_TOPIC, INVITATION_EMAIL_TOPIC, NUDGE_DUE_TOPIC]);
-    const scoringTopics = new Set([
-      GAME_COMPLETED_SCORING_TOPIC,
-      NIGHT_ATTENDANCE_QUALIFIED_TOPIC,
-      PUZZLE_PUBLISHED_SCORING_TOPIC,
-    ]);
     const appOrigin = process.env.APP_ORIGIN;
     const realtimeServerKey = process.env.REALTIME_SERVER_KEY;
     const realtime =
@@ -152,30 +149,31 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
             metrics: realtimeMetrics,
           })
         : null;
-    const consumer: OutboxConsumer = {
-      async consume(event) {
-        if (emailTopics.has(event.topic)) return email.consume(event);
-        if (event.topic === SEASON_CLOSING_TOPIC) return closingBook.consume(event);
-        if (event.topic === 'game.analysis-requested') {
-          return enqueueAnalysisRequest(event, analysisJobs, {
-            enabled: process.env.ANALYSIS_ENABLED !== 'false',
-            engineVersion: process.env.ANALYSIS_ENGINE_VERSION || 'v1',
-            now: clock.now(),
-          });
-        }
-        // every step is idempotent, so a retry after a partial failure repeats none of them
-        const attendanceResult =
-          event.topic === GAME_COMPLETED_TOPIC ? await liveGameAttendance.consume(event) : null;
-        const scoringResult = scoringTopics.has(event.topic) ? await scoring.consume(event) : null;
-        const realtimeResult =
-          realtime !== null && REALTIME_PUBLISH_TOPIC_SET.has(event.topic)
-            ? await realtime.consume(event)
-            : null;
-        const results = [attendanceResult, scoringResult, realtimeResult];
-        if (results.every((result) => result === null)) return fallback.consume(event);
-        return results.includes('processed') ? 'processed' : 'duplicate';
-      },
-    };
+    const analysis = createAnalysisRequestConsumer({
+      jobs: analysisJobs,
+      clock,
+      settings: () => ({
+        enabled: process.env.ANALYSIS_ENABLED !== 'false',
+        engineVersion: process.env.ANALYSIS_ENGINE_VERSION || 'v1',
+      }),
+    });
+    const realtimeConsumers = realtime === null ? [] : [realtime];
+    const routes = new Map<string, readonly OutboxConsumer[]>([
+      [MAGIC_LINK_EMAIL_TOPIC, [email]],
+      [INVITATION_EMAIL_TOPIC, [email]],
+      [NUDGE_DUE_TOPIC, [email]],
+      [SEASON_CLOSING_TOPIC, [closingBook]],
+      [GAME_ANALYSIS_REQUESTED_TOPIC, [analysis]],
+      [GAME_COMPLETED_TOPIC, [liveGameAttendance, scoring, ...realtimeConsumers]],
+      [NIGHT_ATTENDANCE_QUALIFIED_TOPIC, [scoring]],
+      [PUZZLE_PUBLISHED_SCORING_TOPIC, [scoring]],
+    ]);
+    if (realtime !== null) {
+      for (const topic of REALTIME_PUBLISH_TOPIC_SET) {
+        if (topic !== GAME_COMPLETED_TOPIC) routes.set(topic, [realtime]);
+      }
+    }
+    const consumer = createOutboxRouter(routes, fallback);
     const dispatcher = createOutboxDispatcher({
       clock,
       repository: new PgOutboxRepository(database.pool),
@@ -222,11 +220,13 @@ export async function runAnalysisWorker(): Promise<'disabled' | 'idle' | 'submit
   try {
     const outcome = await dispatchAnalysisJob({
       jobs: new PgAnalysisJobRepository(database.pool),
-      engineUrl: new URL(requiredEnvironment('ANALYSIS_WORKER_URL')),
-      callbackUrl: new URL('/api/internal/analysis/callback', requiredEnvironment('APP_ORIGIN')),
-      secret: requiredEnvironment('ANALYSIS_WORKER_SECRET'),
+      submit: createAnalysisJobSubmitter({
+        engineUrl: new URL(requiredEnvironment('ANALYSIS_WORKER_URL')),
+        callbackUrl: new URL('/api/internal/analysis/callback', requiredEnvironment('APP_ORIGIN')),
+        secret: requiredEnvironment('ANALYSIS_WORKER_SECRET'),
+        fetch,
+      }),
       now: () => clock.now(),
-      fetch,
       metrics,
     });
     logger.log({
