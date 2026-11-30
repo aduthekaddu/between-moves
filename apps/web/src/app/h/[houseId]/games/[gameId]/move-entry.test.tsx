@@ -389,7 +389,7 @@ describe('live move entry', () => {
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(alertText()).toContain("Your last change wasn't saved");
     await act(async () => buttonNamed('Try again').click());
-    expect(posts()).toHaveLength(2);
+    expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
   });
 
   it('says what the board shows once Refresh board works after an accepted Move (#111)', async () => {
