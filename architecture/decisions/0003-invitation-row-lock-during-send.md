@@ -16,15 +16,15 @@ The Nudge gate does not do this. It holds no lock across its send.
 
 ## Decision
 
-Keep the lock. A deleted account must never get a new invitation email.
+Keep the lock. Account deletion revokes each pending Invitation to the account's address and clears that address. A revoked Invitation must never be emailed.
 
-Invitations are rare. It is acceptable that account deletion waits up to the 30 second provider timeout.
+Invitations are rare. It is acceptable that account deletion waits for an in-flight send, up to the 30 second provider timeout.
 
 The coordinator agent decided this under the owner's full-autonomy grant, while the owner was away. The owner did not choose it personally. A second opinion from Codex agreed. Its reading is that the lock gives deletion and sending a clear order, and that rare invitations outweigh one held connection.
 
 ## Alternatives rejected
 
-Release the lock before the send, as the Nudge gate does. An account could then be deleted, and its invitation removed, while an email to that address is already going out.
+Release the lock before the send, as the Nudge gate does. An account could then be deleted, and its pending Invitation revoked, while an email to that address is already going out.
 
 ## Consequences
 
