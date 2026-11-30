@@ -328,6 +328,7 @@ export {
   houseLocalDateTimeToInstant,
   materializeNightSchedule,
   nightAttendanceSourceKey,
+  nightFitsSeason,
   nightSequenceForState,
   realtimeChannelOperations,
   retainNewerHouseChat,

@@ -87,6 +87,8 @@ stateDiagram-v2
 
 `NightState` in `packages/domain/src/nights/night.ts` is `scheduled`, `live`, `ended`, or `cancelled`. Start and end go through `transitionNightLifecycle` in `packages/domain/src/nights/lifecycle.ts`. Cancel and reschedule go through `PgNightRepository.change` in `packages/db/src/pg-night-repository.ts`.
 
+Every night starts and ends inside its season's window, the stored `starts_at` and `ends_at`. `nightFitsSeason` in `packages/domain/src/nights/schedule.ts` is that rule. `materializeNightSchedule` refuses a season whose four nights do not fit and names the nearest start date that works. `PgNightRepository.change` refuses a reschedule that does not fit.
+
 An owner, a steward, or the assigned host can press Start Night and End Night. `canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` is that rule, and `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts` matches it. Cancel Night is only for an owner or a steward, and only while the night is scheduled. The lifecycle queries also require the night's season to be `active` or `closing`.
 
 Pressing Start Night on a live night, End Night on an ended night, or confirming cancellation on a cancelled night leaves the state as it is. The chart hides those repeats. Reschedule also stays on Scheduled, so the chart hides it.

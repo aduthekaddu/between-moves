@@ -227,13 +227,15 @@ export function validateCharter(input: {
   }
 }
 
+/** [BM-018] [DR-SEASON-03] A Season lasts exactly four weeks of 24 hours. */
+export const SEASON_WINDOW_MS = 28 * 24 * 60 * 60 * 1_000;
+
 /** [BM-018] [DR-SEASON-03] Require an exact four-week Season window. */
 export function validateSeasonWindow(startsAt: Date, endsAt: Date): void {
-  const fourWeeksMs = 28 * 24 * 60 * 60 * 1_000;
   if (
     Number.isNaN(startsAt.getTime()) ||
     Number.isNaN(endsAt.getTime()) ||
-    endsAt.getTime() - startsAt.getTime() !== fourWeeksMs
+    endsAt.getTime() - startsAt.getTime() !== SEASON_WINDOW_MS
   ) {
     throw new DomainError('validation_failed', 'A Season must span exactly four weeks');
   }
