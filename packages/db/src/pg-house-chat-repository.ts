@@ -194,7 +194,7 @@ export class PgHouseChatRepository implements HouseChatRepository {
               scope.chat_sequence::text,
               recent.id::text,
               recent.membership_id::text,
-              case when author.status = 'active' then person.display_name else 'Former member' end
+              coalesce(author.display_name_snapshot, person.display_name)
                 as author_display_name,
               recent.body,
               recent.sequence::text,
