@@ -160,6 +160,7 @@ export {
   SEASON_CLOSING_TOPIC,
   SEASON_RESULT_RECORDED_TOPIC,
   scoreCompletedGame,
+  seasonScoreAwardRule,
   transitionSeasonState,
   validateCharter,
   validateSeasonTitle,
