@@ -1,4 +1,4 @@
-import type { HouseSeasonView } from '@between-moves/domain';
+import { houseDayStart, houseLocalDate, type HouseSeasonView } from '@between-moves/domain';
 
 /** The publish command accepts only a Season of exactly four weeks. */
 const SEASON_MS = 28 * 86_400_000;
@@ -23,28 +23,22 @@ export interface ProblemDetails {
   readonly errors?: Record<string, string[]>;
 }
 
+/** What a failed opening step says to the Owner: its form-wide errors, else its detail. */
+export function problemMessage(problem: ProblemDetails): string | undefined {
+  return problem.errors?._form?.join(' ') ?? problem.detail;
+}
+
 function utcMidnight(date: string): number {
   return Date.parse(`${date}T00:00:00.000Z`);
 }
 
-/** The calendar date the House's own clock shows at `at`. */
-export function houseLocalDate(at: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(at);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((candidate) => candidate.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
+function fourWeeksAfter(date: string): string {
+  return new Date(utcMidnight(date) + SEASON_MS).toISOString().slice(0, 10);
 }
 
 /** The last day of a Season that starts on `startDate`, or null for a date that is not one. */
 export function seasonEndDate(startDate: string): string | null {
-  const start = utcMidnight(startDate);
-  if (Number.isNaN(start)) return null;
-  return new Date(start + SEASON_MS).toISOString().slice(0, 10);
+  return Number.isNaN(utcMidnight(startDate)) ? null : fourWeeksAfter(startDate);
 }
 
 /** A date the way the Season page writes it, such as "2 December 2026". */
@@ -57,14 +51,36 @@ export function formatSeasonDate(date: string): string {
   }).format(utcMidnight(date));
 }
 
-/** A stored Season day the way people say it, such as "5 Nov 2026". */
-export function seasonDayLabel(day: Date): string {
+function dayLabel(date: string): string {
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
     timeZone: 'UTC',
-  }).format(day);
+  }).format(utcMidnight(date));
+}
+
+/** The House-calendar day of `instant` the way people say it, such as "5 Nov 2026". */
+export function seasonDayLabel(instant: Date, timeZone: string): string {
+  return dayLabel(houseLocalDate(instant, timeZone));
+}
+
+/**
+ * A Season's first House-calendar day and the day it ends four weeks later. The end comes from
+ * the start date, because a clock change moves the stored end off the House's midnight.
+ */
+export function seasonDays(
+  startsAt: Date,
+  timeZone: string,
+): { readonly start: string; readonly end: string } {
+  const start = houseLocalDate(startsAt, timeZone);
+  return { start, end: fourWeeksAfter(start) };
+}
+
+/** A Season's dates on the House calendar, such as "5 Sept 2026 – 3 Oct 2026". */
+export function seasonDatesLabel(startsAt: Date, timeZone: string): string {
+  const { start, end } = seasonDays(startsAt, timeZone);
+  return `${dayLabel(start)} – ${dayLabel(end)}`;
 }
 
 /**
@@ -113,12 +129,15 @@ async function postJson(
  */
 export async function openSeason({
   houseId,
+  timeZone,
   opening,
   progress,
   draftIdempotencyKey,
   onProgress,
 }: {
   readonly houseId: string;
+  /** The House's time zone, whose midnight on the chosen date starts the Season. */
+  readonly timeZone: string;
   readonly opening: SeasonOpening;
   readonly progress: SeasonOpeningProgress;
   readonly draftIdempotencyKey: string;
@@ -141,7 +160,7 @@ export async function openSeason({
     });
     onProgress({ seasonId, charterVersioned: true });
   }
-  const start = utcMidnight(opening.startDate);
+  const start = houseDayStart(opening.startDate, timeZone).getTime();
   const active = await postJson(`/api/houses/${houseId}/seasons/${seasonId}/publish`, {
     title: opening.title,
     startsAt: new Date(start).toISOString(),

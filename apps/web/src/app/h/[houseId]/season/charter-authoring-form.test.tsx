@@ -46,11 +46,16 @@ function seasonEnds(): string | null | undefined {
 }
 
 /** Render the form a House sees on `today`, optionally renewing after a closed Season. */
-async function render(today: string, previousSeasonTitle?: string): Promise<void> {
+async function render(
+  today: string,
+  previousSeasonTitle?: string,
+  timeZone = 'UTC',
+): Promise<void> {
   await act(async () => {
     root.render(
       <CharterAuthoringForm
         houseId={houseId}
+        timeZone={timeZone}
         {...seasonOpeningFor(null, today)}
         previousSeasonTitle={previousSeasonTitle}
         recap={<section className="season-final">Summer tables · Final standings</section>}
@@ -157,7 +162,11 @@ describe('CharterAuthoringForm', () => {
     };
     await act(async () => {
       root.render(
-        <CharterAuthoringForm houseId={houseId} {...seasonOpeningFor(draft, '2026-11-04')} />,
+        <CharterAuthoringForm
+          houseId={houseId}
+          timeZone="UTC"
+          {...seasonOpeningFor(draft, '2026-11-04')}
+        />,
       );
     });
 
@@ -219,4 +228,41 @@ describe('CharterAuthoringForm', () => {
     expect(container.textContent).toContain('Summer tables · Final standings');
     expect(refresh).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['Pacific/Pago_Pago', '2026-09-05T11:00:00.000Z', '2026-09-06T11:00:00.000Z'],
+    ['Pacific/Kiritimati', '2026-09-04T10:00:00.000Z', '2026-09-05T10:00:00.000Z'],
+    ['Asia/Kolkata', '2026-09-04T18:30:00.000Z', '2026-09-05T18:30:00.000Z'],
+    ['UTC', '2026-09-05T00:00:00.000Z', '2026-09-06T00:00:00.000Z'],
+  ])(
+    '[BM-019] starts the chosen date at midnight in %s and retries with the date a refusal names',
+    async (timeZone, saturday, sunday) => {
+      const refusal =
+        'The first Night has already started. Choose a start date of 6 September 2026 or later.';
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/seasons')) return Response.json({ seasonId, state: 'draft' });
+        if (url.endsWith('/charter')) return Response.json({ seasonId, version: 1 });
+        if (fetchMock.mock.calls.length === 3) {
+          return Response.json({ errors: { _form: [refusal] } }, { status: 422 });
+        }
+        return Response.json({ seasonId, state: 'active', publishedCharterVersion: 1 });
+      });
+      await render('2026-09-05', undefined, timeZone);
+
+      await submit();
+
+      expect(publishBody()).toEqual({
+        title: 'September Season',
+        startsAt: saturday,
+        endsAt: new Date(Date.parse(saturday) + 28 * 86_400_000).toISOString(),
+      });
+      expect(container.querySelector('.charter-form__banner')?.textContent).toBe(refusal);
+
+      await fill('Season starts', '2026-09-06');
+      await submit();
+
+      expect(publishBody()).toMatchObject({ startsAt: sunday });
+      expect(container.querySelector('[role="status"] h1')?.textContent).toBe('September Season');
+    },
+  );
 });

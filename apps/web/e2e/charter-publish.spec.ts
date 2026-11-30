@@ -95,8 +95,14 @@ test.describe('Charter authoring and publication', () => {
     await page.getByLabel('Weekday').selectOption('5');
     await page.getByLabel('Local time').fill('19:30');
     await page.getByRole('button', { name: 'Open the Season' }).click();
+    const kolkataDay = (days: number) =>
+      new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Asia/Kolkata' }).format(
+        Date.now() + days * 86_400_000,
+      );
     await expect(page.getByRole('main').getByRole('alert')).toHaveText(
-      'The first Night has already started. Choose a later Season start date.',
+      new RegExp(
+        `^The first Night has already started\\. Choose a start date of (${kolkataDay(0)}|${kolkataDay(1)}) or later\\.$`,
+      ),
     );
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Open a Season');
 

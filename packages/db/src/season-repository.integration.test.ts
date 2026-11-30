@@ -234,51 +234,95 @@ describe('PostgreSQL Season repository', () => {
     await expect(repository.readCurrent(contextFor(world.second))).resolves.toBeNull();
   });
 
-  it('keeps a Season in draft when its first Night starts before publication', async () => {
-    const context = contextFor(world.first);
-    await prepareDraft(repository, context, firstSeasonId, firstCharterId);
-    const opening = {
-      seasonId: firstSeasonId,
-      title: 'Autumn tables',
-      startsAt: new Date('2026-09-04T00:00:00.000Z'),
-      endsAt: new Date('2026-10-02T00:00:00.000Z'),
-      publishedAt: new Date('2026-09-04T14:01:00.000Z'),
-      nightIds,
+  describe.each([
+    { timeZone: 'Pacific/Pago_Pago', offsetMinutes: -660 },
+    { timeZone: 'Pacific/Kiritimati', offsetMinutes: 840 },
+    { timeZone: 'Asia/Kolkata', offsetMinutes: 330 },
+    { timeZone: 'UTC', offsetMinutes: 0 },
+  ])('opening a Season in $timeZone', ({ timeZone, offsetMinutes }) => {
+    const local = (minute: string) =>
+      new Date(Date.parse(`${minute}:00.000Z`) - offsetMinutes * 60_000);
+    const window = (date: string) => {
+      const start = local(`${date}T00:00`);
+      return { startsAt: start, endsAt: new Date(start.getTime() + 28 * 86_400_000) };
     };
+    const fridayNights = [
+      local('2026-09-11T19:30'),
+      local('2026-09-18T19:30'),
+      local('2026-09-25T19:30'),
+      local('2026-10-02T19:30'),
+    ];
 
-    await expect(repository.publish(context, opening)).rejects.toMatchObject({
-      code: 'validation_failed',
-    });
-    await expect(repository.readCurrent(context)).resolves.toMatchObject({
-      state: 'draft',
-      startsAt: null,
-      endsAt: null,
-    });
-    const draft = await database.query(
-      `select published_at,
-              (select count(*)::int from house_nights where season_id = $1) as nights
-         from season_charters where season_id = $1`,
-      [firstSeasonId],
-    );
-    expect(draft.rows).toEqual([{ published_at: null, nights: 0 }]);
+    async function nightsOf(seasonId: string): Promise<Date[]> {
+      const nights = await database.query<{ scheduled_start: Date }>(
+        'select scheduled_start from house_nights where season_id = $1 order by scheduled_start',
+        [seasonId],
+      );
+      return nights.rows.map(({ scheduled_start }) => scheduled_start);
+    }
 
-    await expect(
-      repository.publish(context, {
-        ...opening,
-        startsAt: new Date('2026-09-05T00:00:00.000Z'),
-        endsAt: new Date('2026-10-03T00:00:00.000Z'),
-      }),
-    ).resolves.toMatchObject({ state: 'active', publishedCharterVersion: 1, activatedNow: true });
-    const nights = await database.query<{ scheduled_start: Date }>(
-      'select scheduled_start from house_nights where season_id = $1 order by scheduled_start',
-      [firstSeasonId],
-    );
-    expect(nights.rows.map(({ scheduled_start }) => scheduled_start.toISOString())).toEqual([
-      '2026-09-11T14:00:00.000Z',
-      '2026-09-18T14:00:00.000Z',
-      '2026-09-25T14:00:00.000Z',
-      '2026-10-02T14:00:00.000Z',
-    ]);
+    beforeEach(async () => {
+      await database.query('update houses set time_zone = $2 where id = $1', [
+        world.first.houseId,
+        timeZone,
+      ]);
+    });
+
+    it('[BM-019] opens on a non-Night day with four Nights inside the Season', async () => {
+      const context = contextFor(world.first);
+      await prepareDraft(repository, context, firstSeasonId, firstCharterId);
+      const saturday = window('2026-09-05');
+
+      await expect(
+        repository.publish(context, {
+          seasonId: firstSeasonId,
+          title: 'Autumn tables',
+          ...saturday,
+          publishedAt: local('2026-09-05T10:00'),
+          nightIds,
+        }),
+      ).resolves.toMatchObject({ state: 'active', activatedNow: true });
+      const nights = await nightsOf(firstSeasonId);
+      expect(nights).toEqual(fridayNights);
+      expect(nights.every((night) => night >= saturday.startsAt && night < saturday.endsAt)).toBe(
+        true,
+      );
+    });
+
+    it('[BM-019] keeps the Season in draft after its first Night started and names the date that works', async () => {
+      const context = contextFor(world.first);
+      await prepareDraft(repository, context, firstSeasonId, firstCharterId);
+      const opening = {
+        seasonId: firstSeasonId,
+        title: 'Autumn tables',
+        ...window('2026-09-04'),
+        publishedAt: local('2026-09-04T20:00'),
+        nightIds,
+      };
+
+      await expect(repository.publish(context, opening)).rejects.toMatchObject({
+        code: 'validation_failed',
+        message:
+          'The first Night has already started. Choose a start date of 5 September 2026 or later.',
+      });
+      await expect(repository.readCurrent(context)).resolves.toMatchObject({
+        state: 'draft',
+        startsAt: null,
+        endsAt: null,
+      });
+      const draft = await database.query(
+        `select published_at,
+                (select count(*)::int from house_nights where season_id = $1) as nights
+           from season_charters where season_id = $1`,
+        [firstSeasonId],
+      );
+      expect(draft.rows).toEqual([{ published_at: null, nights: 0 }]);
+
+      await expect(
+        repository.publish(context, { ...opening, ...window('2026-09-05') }),
+      ).resolves.toMatchObject({ state: 'active', publishedCharterVersion: 1, activatedNow: true });
+      await expect(nightsOf(firstSeasonId)).resolves.toEqual(fridayNights);
+    });
   });
 
   it('[BM-019] [DR-SEC-01] rechecks active membership on the current Season read', async () => {
