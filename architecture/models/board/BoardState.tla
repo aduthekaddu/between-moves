@@ -97,7 +97,8 @@ Commit ==
   /\ UNCHANGED <<server, accepted, mode, snap, fails, heard, canon>>
   /\ screen' = BoardShown'
 
-\* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition squareTapped -> tapSquare
+\* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition squareTapped -> tapSquare,
+\* and dragStarted and pieceDropped, which go through the same touched
 DismissRetry ==
   /\ cmd.kind = "retryable" /\ CanMove
   /\ cmd' = NoCommand

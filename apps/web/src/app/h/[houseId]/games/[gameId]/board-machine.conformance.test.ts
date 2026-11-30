@@ -287,6 +287,14 @@ function clientSteps(world: World): [string, World][] {
     'DismissRetry',
     dispatch(world, [{ type: 'squareTapped', square: 'a5', commandId: 'unused' }]),
   ]);
+  // A drag may take no step the model lacks. The page tests check that it clears what a tap does.
+  steps.push([
+    'DismissRetry',
+    dispatch(world, [
+      { type: 'dragStarted', square: 'a2' },
+      { type: 'pieceDropped', from: 'a2', to: null, commandId: 'unused' },
+    ]),
+  ]);
   steps.push(['Undo', dispatch(world, [{ type: 'undoPressed' }])]);
   if (board.command.kind === 'staged') {
     steps.push([
