@@ -57,12 +57,15 @@ function validateTimeZone(value: string): string {
   if (timeZone.length === 0 || /^[+-]/.test(timeZone)) {
     validation('House time zone must be an IANA name');
   }
+  const lowerTimeZone = timeZone.toLowerCase();
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone });
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+    if (resolved.toLowerCase() === lowerTimeZone) return resolved;
   } catch {
     return validation('House time zone must be an IANA name');
   }
-  return timeZone;
+  // Node 24 resolves Asia/Kolkata to Asia/Calcutta. Restore Kolkata's IANA casing directly.
+  return lowerTimeZone === 'asia/kolkata' ? 'Asia/Kolkata' : timeZone;
 }
 
 /** [BM-011] [DR-HOUSE-01] Validate server-authoritative House creation input. */

@@ -24,6 +24,18 @@ describe('House creation rules', () => {
   });
 
   it.each([
+    ['utc', 'UTC'],
+    ['asia/kolkata', 'Asia/Kolkata'],
+    ['ASIA/KOLKATA', 'Asia/Kolkata'],
+    ['america/toronto', 'America/Toronto'],
+    ['Asia/Calcutta', 'Asia/Calcutta'],
+    ['US/Eastern', 'US/Eastern'],
+    ['Etc/UTC', 'Etc/UTC'],
+  ])('[BM-011] stores time zone %s as %s', (timeZone, expected) => {
+    expect(validateCreateHouseCommand({ name: 'House', timeZone }).timeZone).toBe(expected);
+  });
+
+  it.each([
     [{ name: '   ', timeZone: 'UTC' }, 'name'],
     [{ name: 'x'.repeat(81), timeZone: 'UTC' }, 'name'],
     [{ name: 'House', description: 'x'.repeat(501), timeZone: 'UTC' }, 'description'],
