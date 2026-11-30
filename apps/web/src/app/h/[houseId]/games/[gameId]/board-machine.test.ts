@@ -117,6 +117,28 @@ describe('board machine', () => {
     expect(liveBoard(state).version).toBe(2);
   });
 
+  it('keeps a retried send in flight if a previously open promotion is chosen', () => {
+    const promotionStart = {
+      ...start,
+      currentFen: requireFen('4k3/P7/8/8/8/8/4P3/4K3 w - - 0 1'),
+    };
+    const { state: picking } = run(initialBoardState(promotionStart), [
+      ...playE4,
+      { type: 'undoWindowEnded', clientCommandId: 'c1' },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      { type: 'pieceDropped', from: 'a7', to: 'a8', commandId: 'c2' },
+    ]);
+    expect(picking.selection.kind).toBe('promotion');
+    const retried = run(picking, [{ type: 'retryPressed' }]);
+    expect(retried.effects).toMatchObject([
+      { kind: 'sendMove', requestId: 2, command: { clientCommandId: 'c1' } },
+    ]);
+    const chosen = run(retried.state, [{ type: 'promotionChosen', piece: 'q', commandId: 'c2' }]);
+    expect(chosen.state.command).toEqual(retried.state.command);
+    expect(chosen.effects).toEqual([]);
+    expect(chosen.state.selection.kind).toBe('none');
+  });
+
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
     const { state } = run(initialBoardState(start), [
       ...playE4,

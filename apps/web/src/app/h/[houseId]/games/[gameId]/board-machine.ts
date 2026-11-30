@@ -657,7 +657,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
       return releaseStaged(state, true, env);
     case 'retryPressed':
       if (state.command.kind !== 'retryable' || !env.online) return [state, []];
-      return send(state, state.command.command, false, env);
+      return send({ ...state, selection: noSelection }, state.command.command, false, env);
     case 'refreshRequested':
       return startRead(state, false);
     case 'reconcileWanted':
