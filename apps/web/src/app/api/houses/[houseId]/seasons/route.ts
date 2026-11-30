@@ -1,5 +1,5 @@
-import { createDraftSeasonHandler } from '../../../../../server/season-command-handler';
-import { seasonCommandHandlerDependencies } from '../../../../../server/seasons';
+import { createDraftSeasonHandler } from '@/server/season-command-handler';
+import { seasonCommandHandlerDependencies } from '@/server/seasons';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
