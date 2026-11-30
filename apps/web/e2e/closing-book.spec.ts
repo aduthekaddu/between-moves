@@ -335,8 +335,16 @@ test.describe('BM-048 Closing Book', () => {
 
     await page.goto(`/h/${first.houseId}/season`);
     await expect(page.getByText('Season closed · Final standings')).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as { __navigationMarker?: boolean }).__navigationMarker = true;
+    });
     await page.getByRole('link', { name: 'Read the Closing Book' }).click();
     await expect(page).toHaveURL(`/h/${first.houseId}/closing-book`);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __navigationMarker?: boolean }).__navigationMarker,
+      ),
+    ).toBe(true);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
       'content',
       'noindex, nofollow',

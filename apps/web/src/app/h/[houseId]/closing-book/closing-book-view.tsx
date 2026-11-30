@@ -8,6 +8,7 @@ import type {
   HouseClosingBook,
   PublishedClosingBook,
 } from '@between-moves/domain';
+import Link from 'next/link';
 import { PositionBoard } from '../../../_components/position-board';
 
 const names = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' });
@@ -375,18 +376,18 @@ function NextSeason({
               : `When an Owner or Steward opens the next Season, points start again from zero. ${title} stays here, on the House’s shelf.`}
           </p>
           {renews ? (
-            <a className="closing-book-next__action" href={seasonHref}>
+            <Link className="closing-book-next__action" href={seasonHref}>
               Start the next Season
-            </a>
+            </Link>
           ) : null}
         </>
       ) : (
         <>
           <h2 id="closing-book-next-title">{shelf.activeSeason.title} is under way.</h2>
           <p>A fresh table: its points, standings and awards started again from zero.</p>
-          <a className="closing-book-next__action" href={seasonHref}>
+          <Link className="closing-book-next__action" href={seasonHref}>
             Open the Season table
-          </a>
+          </Link>
         </>
       )}
     </section>

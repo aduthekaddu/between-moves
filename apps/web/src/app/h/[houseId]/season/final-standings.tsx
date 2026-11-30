@@ -1,4 +1,5 @@
 import type { ClosedSeasonView, FinalSeasonStanding } from '@between-moves/domain';
+import Link from 'next/link';
 import { seasonDayLabel } from './season-opening';
 
 /** Format the score with a singular unit only for exactly one point. */
@@ -62,9 +63,9 @@ export function FinalStandings({
       ) : (
         <StandingsBoard rows={season.standings} />
       )}
-      <a className="season-final__book" href={`/h/${encodeURIComponent(houseId)}/closing-book`}>
+      <Link className="season-final__book" href={`/h/${encodeURIComponent(houseId)}/closing-book`}>
         Read the Closing Book
-      </a>
+      </Link>
     </section>
   );
 }
