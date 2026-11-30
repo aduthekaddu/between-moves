@@ -7,7 +7,7 @@
     "MaxCommands": "2",
     "MaxFailures": "1"
   },
-  "states": 58667,
-  "edges": 235760,
-  "sha256": "01b911f3d8fcc025a860eeabfb6a6534161f35ffff740e47bd4a9e6df4b9591d"
+  "states": 50805,
+  "edges": 205819,
+  "sha256": "3c70392e6318d72884e1c2eff2cfb2da948a198fa4740eca99bdefde65d8a717"
 }

@@ -40,7 +40,7 @@ Each action in `BoardState.tla` names, in a comment above it, the reducer case o
 
 - `board-machine.ts`: `transition` and every case it calls, `liveBoard`, `shownPosition`, `canMove`.
 - `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`). Both requests share one deadline, and a send that hits it comes back as timed out.
-- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game with `bg` TRUE, so the retry stays unless the Game moved.
+- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game. Like every read, that read drops the retry only when the Game moved on.
 - `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
 
 Synced at commit cf9c028. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
@@ -51,7 +51,7 @@ Synced at commit cf9c028. The model describes those files as of that commit. Aft
 - Real positions. A position is a ply of one fixed line of Moves, and a version is a number that only grows. Bounds are in `BoardState.cfg`.
 - Game end, clocks, the live viewport and going offline. The model's page is always online, visible and wide enough.
 - A timed-out send that the server takes only after the client gave up. The client never reads that answer, so it looks like `ServerMoves`, except that a retry gets the first answer back. Modelling it made the graph about four times larger.
-- Anything that needs two network failures, such as a timed-out send whose check read also fails. `startRead` keeps the check's rule for the read that repairs it; `board-machine.test.ts` covers that path.
+- Anything that needs two network failures, such as a timed-out send whose check read also fails. `board-machine.test.ts` covers that path.
 - The page's buttons appear as action guards: a poll waits while a Move is staged or sending, a foreground read happens only in live play, and stepping back needs at least one Move.
 - The old-code variants use the drawn board's version where the old code kept a separate `positionVersion`. They differ only after a 409.
 

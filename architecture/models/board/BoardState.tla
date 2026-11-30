@@ -258,10 +258,9 @@ ReadArrives(m) ==
   /\ UNCHANGED <<server, accepted, mode, rv, nextCmd, fails, captured>>
   /\ screen' = BoardShown'
 
-\* bg TRUE is the check after a send with no answer: it keeps the retry unless the Game moved.
-ReadAfterAnswer(ahead, s, n, bg) ==
+ReadAfterAnswer(ahead, s, n) ==
   IF Machine
-  THEN /\ sync' = [kind |-> "stale", reading |-> TRUE, bg |-> bg, ahead |-> Kept(ahead, s)]
+  THEN /\ sync' = [kind |-> "stale", reading |-> TRUE, bg |-> FALSE, ahead |-> Kept(ahead, s)]
        /\ net' = Orphaned(n) \cup {GetReq}
   ELSE IF sync.reading
   THEN /\ sync' = [sync EXCEPT !.kind = "stale"]
@@ -282,17 +281,17 @@ MoveArrives(m) ==
         ELSE IF Machine
         THEN CASE m.kind = "accepted" /\ newer /\ mode = "correspondence" ->
                     /\ snap' = [v |-> m.v, p |-> m.p] /\ cmd' = NoCommand
-                    /\ ReadAfterAnswer(sync.ahead, [v |-> m.v, p |-> m.p], n, FALSE)
+                    /\ ReadAfterAnswer(sync.ahead, [v |-> m.v, p |-> m.p], n)
                     /\ UNCHANGED <<canon, captured, drawn>>
                [] newer ->
-                    /\ cmd' = NoCommand /\ ReadAfterAnswer(board, snap, n, FALSE)
+                    /\ cmd' = NoCommand /\ ReadAfterAnswer(board, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind \in {"accepted", "conflict", "flag", "taken"} ->
-                    /\ cmd' = NoCommand /\ ReadAfterAnswer(sync.ahead, snap, n, FALSE)
+                    /\ cmd' = NoCommand /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "timeout" ->
                     /\ cmd' = [cmd EXCEPT !.kind = "retryable"]
-                    /\ ReadAfterAnswer(sync.ahead, snap, n, TRUE)
+                    /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "rejected" ->
                     /\ cmd' = NoCommand /\ net' = n
@@ -304,11 +303,11 @@ MoveArrives(m) ==
                     /\ canon' = [v |-> m.v, p |-> m.p]
                     /\ snap' = IF mode = "correspondence" THEN [v |-> m.v, p |-> m.p] ELSE snap
                     /\ drawn' = [kind |-> "live", p |-> m.p]
-                    /\ cmd' = NoCommand /\ ReadAfterAnswer(NoAhead, snap, n, FALSE)
+                    /\ cmd' = NoCommand /\ ReadAfterAnswer(NoAhead, snap, n)
                     /\ UNCHANGED captured
                [] m.kind = "flag" ->
                     /\ drawn' = [kind |-> "live", p |-> captured.p]
-                    /\ cmd' = NoCommand /\ ReadAfterAnswer(NoAhead, snap, n, FALSE)
+                    /\ cmd' = NoCommand /\ ReadAfterAnswer(NoAhead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured>>
                [] m.kind = "rejected" ->
                     /\ drawn' = [kind |-> "live", p |-> captured.p]

@@ -331,38 +331,28 @@ function pick(state: BoardState, square: ChessSquare, legal: LegalMoves): BoardS
 function startRead(state: BoardState, background: boolean): Step {
   if (readingOf(state.sync) !== null) return [state, []];
   const requestId = state.nextRequestId;
-  const settle = state.sync.kind === 'failed' ? state.sync.settle : null;
   const sync: Sync =
     background && state.sync.kind === 'fresh'
       ? { kind: 'fresh', reading: requestId }
       : {
           kind: 'stale',
           reading: requestId,
-          // A read that repairs a failed check keeps the check's rule for the retry.
-          background: background || settle?.kind === 'unanswered',
-          settle,
+          background,
+          settle: state.sync.kind === 'failed' ? state.sync.settle : null,
           ahead: aheadOf(state.sync),
         };
   return [{ ...state, nextRequestId: requestId + 1, sync }, [{ kind: 'readGame', requestId }]];
 }
 
-/**
- * After a Move answer the board reads the Game again at once; a read already out becomes earlier.
- * A `background` read keeps a retry unless the Game moved on.
- */
-function readAfterAnswer(
-  state: BoardState,
-  ahead: KnownBoard | null,
-  settle: Settle | null,
-  background = false,
-): Step {
+/** After a Move answer the board reads the Game again at once; a read already out becomes earlier. */
+function readAfterAnswer(state: BoardState, ahead: KnownBoard | null, settle: Settle | null): Step {
   const kept = ahead !== null && ahead.version > state.snapshot.version ? ahead : null;
   const requestId = state.nextRequestId;
   return [
     {
       ...state,
       nextRequestId: requestId + 1,
-      sync: { kind: 'stale', reading: requestId, background, settle, ahead: kept },
+      sync: { kind: 'stale', reading: requestId, background: false, settle, ahead: kept },
     },
     [{ kind: 'readGame', requestId }],
   ];
@@ -665,7 +655,6 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         { ...answered, command: { kind: 'retryable', command: command.command } },
         ahead,
         { kind: 'unanswered', command: command.command },
-        true,
       );
       return [{ ...checking, message: 'Your Move got no answer. Checking the Game.' }, effects];
     }
