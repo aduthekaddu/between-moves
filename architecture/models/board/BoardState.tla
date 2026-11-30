@@ -229,8 +229,9 @@ NetworkFails(m) ==
   /\ UNCHANGED <<server, accepted, mode, snap, sync, cmd, rv, nextCmd, heard, canon, captured, drawn>>
   /\ screen' = BoardShown'
 
+\* The machine keeps a retry until the Game moves on. The old code also dropped it on a foreground read.
 RetryCleared(bg, v) ==
-  IF cmd.kind = "retryable" /\ (~bg \/ v # Known) THEN NoCommand ELSE cmd
+  IF cmd.kind = "retryable" /\ (v # Known \/ (~Machine /\ ~bg)) THEN NoCommand ELSE cmd
 
 \* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition readAnswered
 ReadArrives(m) ==

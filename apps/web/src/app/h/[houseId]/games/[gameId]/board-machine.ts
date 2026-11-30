@@ -498,17 +498,15 @@ function knownVersion(state: BoardState): number {
   return liveBoard(state).version;
 }
 
-/** Takes in a newer full snapshot: drops a stale selection or retry, and slides a new arrival. */
+/**
+ * Takes in a newer full snapshot: drops a stale selection, and slides a new arrival. A retry stays
+ * until the Game moves on, because only then can the unsaved Move be out of date.
+ */
 function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, background: boolean): Step {
   const versionMoved = snapshot.version !== knownVersion(state);
   let next: BoardState = { ...state, snapshot };
-  if (!background || versionMoved) {
-    next = {
-      ...next,
-      selection: noSelection,
-      command: next.command.kind === 'retryable' ? noCommand : next.command,
-    };
-  }
+  if (!background || versionMoved) next = { ...next, selection: noSelection };
+  if (versionMoved && next.command.kind === 'retryable') next = { ...next, command: noCommand };
   const arrived = snapshot.moves.at(-1);
   // Draw offers and resignations move the version too; only a new ply is an arrival.
   if (

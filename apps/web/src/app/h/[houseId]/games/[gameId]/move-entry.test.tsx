@@ -376,6 +376,22 @@ describe('live move entry', () => {
     expect(liveStatus()).toBe('Your Move reached the server. Black to move.');
   });
 
+  it('keeps Try again when a focus read finds the Game where the failed Move left it (#102)', async () => {
+    await mount();
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      options?.method === 'POST'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve(json(initial)),
+    );
+    await proposeMove();
+    expect(alertText()).toContain("Your last change wasn't saved");
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(alertText()).toContain("Your last change wasn't saved");
+    await act(async () => buttonNamed('Try again').click());
+    expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
+  });
+
   it('says what the board shows once Refresh board works after an accepted Move (#111)', async () => {
     await mount();
     const requests: string[] = [];
