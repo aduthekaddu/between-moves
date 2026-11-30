@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -8,6 +8,7 @@ import {
 } from '@between-moves/db/testing';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -66,6 +67,7 @@ test.describe('Charter authoring and publication', () => {
   test('[BM-019] Owner publishes an accessible Charter and sees the active Season', async ({
     page,
     request,
+    origin,
   }) => {
     const seeded = fixture();
     const ownerCookie = await signedCookie(seeded.first.member.sessionToken);
@@ -215,7 +217,7 @@ test.describe('Charter authoring and publication', () => {
     const invalid = await request.post(
       `/api/houses/${seeded.first.houseId}/seasons/${seasonId}/charter`,
       {
-        headers: { cookie: ownerCookie, origin: 'http://127.0.0.1:3100' },
+        headers: { cookie: ownerCookie, origin },
         data: {
           correspondencePaceHours: 0,
           nightRecurrence: { weekday: 8, localTime: '25:00', count: 3 },
@@ -236,7 +238,7 @@ test.describe('Charter authoring and publication', () => {
       {
         headers: {
           cookie: await signedCookie(seeded.first.nonOwner.sessionToken),
-          origin: 'http://127.0.0.1:3100',
+          origin,
         },
         data: {
           title: 'Changed by a Member',
