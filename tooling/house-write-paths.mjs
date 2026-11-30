@@ -217,6 +217,15 @@ export const nonHouseWriteExports = Object.freeze([
 ]);
 
 /**
+ * House-linked writes initiated by worker composition. Enqueue consumes a committed Game
+ * completion event. Dispatch claims and settles persisted analysis jobs by lease.
+ */
+export const workerHouseWriteExports = Object.freeze([
+  'createAnalysisRequestConsumer',
+  'dispatchAnalysisJob',
+]);
+
+/**
  * POST routes which do not mutate an existing House through a House-scoped command.
  * [BM-050] Account deletion is keyed only by the signed-in identity: it ends that person's own
  * memberships everywhere and never takes a House from the request.
