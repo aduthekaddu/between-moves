@@ -1,3 +1,4 @@
+export { GAME_ANALYSIS_REQUESTED_TOPIC } from './analysis';
 export { GAME_REACTIONS } from './reactions';
 export type {
   GameReaction,

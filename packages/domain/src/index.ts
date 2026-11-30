@@ -437,6 +437,7 @@ export {
   CLOSING_BOOK_SWING_LIMIT,
   closingBookAwards,
   composeClosingBook,
+  GAME_ANALYSIS_REQUESTED_TOPIC,
   GAME_REACTIONS,
   memorableSwings,
   withFormerMembers,
