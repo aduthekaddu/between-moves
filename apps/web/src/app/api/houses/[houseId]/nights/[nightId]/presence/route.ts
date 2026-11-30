@@ -1,5 +1,5 @@
-import { nightPresenceHandlerDependencies } from '../../../../../../../modules/nights/presence';
-import { createChangeNightPresenceHandler } from '../../../../../../../server/night-presence-handler';
+import { nightPresenceHandlerDependencies } from '@/modules/nights/presence';
+import { createChangeNightPresenceHandler } from '@/server/night-presence-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

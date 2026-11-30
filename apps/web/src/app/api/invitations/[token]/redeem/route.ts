@@ -1,8 +1,8 @@
-import { getConfig } from '../../../../../config';
-import { redeemHouseInvitation } from '../../../../../server/invitations';
-import { getLogger } from '../../../../../server/logger';
-import { getInvitationRateLimit } from '../../../../../server/rate-limit';
-import { requireViewer } from '../../../../../server/viewer';
+import { getConfig } from '@/config';
+import { redeemHouseInvitation } from '@/server/invitations';
+import { getLogger } from '@/server/logger';
+import { getInvitationRateLimit } from '@/server/rate-limit';
+import { requireViewer } from '@/server/viewer';
 import { createRedeemInvitationRequestHandler } from './handler';
 
 export const dynamic = 'force-dynamic';

@@ -1,8 +1,8 @@
 import { SystemClock } from '@between-moves/adapters';
-import { getConfig } from '../../../../../../../config';
-import { revokeHouseInvitation } from '../../../../../../../server/invitations';
-import { getLogger } from '../../../../../../../server/logger';
-import { requireViewer } from '../../../../../../../server/viewer';
+import { getConfig } from '@/config';
+import { revokeHouseInvitation } from '@/server/invitations';
+import { getLogger } from '@/server/logger';
+import { requireViewer } from '@/server/viewer';
 import { createRevokeInvitationRequestHandler } from './handler';
 
 export const dynamic = 'force-dynamic';

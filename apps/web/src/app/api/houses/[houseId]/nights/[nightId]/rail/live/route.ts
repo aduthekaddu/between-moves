@@ -1,11 +1,11 @@
 import type { RealtimePublishEnvelope } from '@between-moves/adapters';
 import type { NightPresenceSnapshot } from '@between-moves/domain';
 import { z } from 'zod';
-import { problemResponse } from '../../../../../../../../kernel/request';
-import { getNightRail } from '../../../../../../../../modules/nights/rail';
-import { getNightPresenceStore } from '../../../../../../../../modules/nights/presence';
-import { getRealtimeNightFanout } from '../../../../../../../../server/realtime-fanout';
-import { getRealtimeMetrics } from '../../../../../../../../server/rate-limit';
+import { problemResponse } from '@/kernel/request';
+import { getNightRail } from '@/modules/nights/rail';
+import { getNightPresenceStore } from '@/modules/nights/presence';
+import { getRealtimeNightFanout } from '@/server/realtime-fanout';
+import { getRealtimeMetrics } from '@/server/rate-limit';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
