@@ -9,9 +9,7 @@ import {
   type NudgeStage,
   type OutboxConsumer,
 } from '@between-moves/domain';
-
-/** Resend retains idempotency keys for 24h; one hour is reserved for clock/queue skew. */
-export const NUDGE_PROVIDER_RETRY_WINDOW_MS = 23 * 60 * 60 * 1_000;
+import { EMAIL_PROVIDER_RETRY_WINDOW_MS } from './email';
 
 function nudgeStage(event: ClaimedOutboxEvent): NudgeStage {
   const stage = event.payload.stage;
@@ -29,7 +27,7 @@ export function createNudgeEmailConsumer(dependencies: {
   readonly metrics: NudgeMetrics;
   readonly retryWindowMs?: number;
 }): OutboxConsumer {
-  const retryWindowMs = dependencies.retryWindowMs ?? NUDGE_PROVIDER_RETRY_WINDOW_MS;
+  const retryWindowMs = dependencies.retryWindowMs ?? EMAIL_PROVIDER_RETRY_WINDOW_MS;
   if (!Number.isSafeInteger(retryWindowMs) || retryWindowMs <= 0) {
     throw new RangeError('Nudge provider retry window must be a positive integer');
   }

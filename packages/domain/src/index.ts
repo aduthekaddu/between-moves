@@ -435,11 +435,8 @@ export type {
 } from './nights';
 export {
   CLOSING_BOOK_GENERATION_VERSION,
-  CLOSING_BOOK_SWING_LIMIT,
-  closingBookAwards,
   composeClosingBook,
   GAME_REACTIONS,
-  memorableSwings,
   withFormerMembers,
   validateGameNoteBody,
 } from './stories';

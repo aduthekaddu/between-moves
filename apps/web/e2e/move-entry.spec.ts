@@ -5,9 +5,10 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -97,6 +98,7 @@ async function seedMoveThroughCommand(
   page: Page,
   input: {
     readonly sessionToken: string;
+    readonly origin: string;
     readonly expectedPly: number;
     readonly clientCommandId: string;
     readonly from: string;
@@ -108,7 +110,7 @@ async function seedMoveThroughCommand(
     {
       headers: {
         cookie: await signedCookie(input.sessionToken),
-        origin: 'http://127.0.0.1:3100',
+        origin: input.origin,
         'x-request-id': `bm-027-seed-ply-${input.expectedPly + 1}`,
       },
       data: {
@@ -181,6 +183,7 @@ test.describe('correspondence Move entry', () => {
 
   test('[BM-027] [PR-EDGE-06] replaces an optimistic proposal with the canonical conflict position', async ({
     page,
+    origin,
   }) => {
     await openGame(page);
     await page.locator('[data-square="d2"]').click();
@@ -192,7 +195,7 @@ test.describe('correspondence Move entry', () => {
       {
         headers: {
           cookie: await signedCookie(fixture().first.member.sessionToken),
-          origin: 'http://127.0.0.1:3100',
+          origin,
           'x-request-id': 'bm-027-competing-move-e2e',
         },
         data: {
@@ -226,9 +229,11 @@ test.describe('correspondence Move entry', () => {
 
   test('[BM-027] refreshes terminal state and exposes a non-color check indicator', async ({
     page,
+    origin,
   }) => {
     const seeded = fixture();
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: seeded.first.member.sessionToken,
       expectedPly: 0,
       clientCommandId: '01941f29-7c00-7000-8000-000000000926',
@@ -236,6 +241,7 @@ test.describe('correspondence Move entry', () => {
       to: 'f3',
     });
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: seeded.first.nonOwner.sessionToken,
       expectedPly: 1,
       clientCommandId: '01941f29-7c00-7000-8000-000000000927',
@@ -243,6 +249,7 @@ test.describe('correspondence Move entry', () => {
       to: 'e5',
     });
     await seedMoveThroughCommand(page, {
+      origin,
       sessionToken: seeded.first.member.sessionToken,
       expectedPly: 2,
       clientCommandId: '01941f29-7c00-7000-8000-000000000928',
