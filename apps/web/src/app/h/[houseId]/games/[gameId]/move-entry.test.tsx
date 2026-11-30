@@ -428,6 +428,55 @@ describe('live move entry', () => {
     expect(container.querySelector('[data-movable]')).toBeNull();
   });
 
+  it.each([
+    [
+      'did not land',
+      initial,
+      "Your last change wasn't saved",
+      'Your Move was not saved. White to move.',
+    ],
+    ['landed', afterMove, null, 'Move accepted: e4. Black to move.'],
+  ])(
+    'ends a Move send that gets no answer and reads the Game, which shows it %s (#103)',
+    async (_, game, alert, status) => {
+      await mount();
+      const deadlines = new Map<AbortSignal, () => void>();
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+        const controller = new AbortController();
+        deadlines.set(controller.signal, () =>
+          controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+        );
+        return controller.signal;
+      });
+      const requests: string[] = [];
+      let send: RequestInit | undefined;
+      let read: (response: Response) => void = () => {};
+      fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+        requests.push(options?.method ?? 'GET');
+        if (options?.method !== 'POST') return new Promise<Response>((resolve) => (read = resolve));
+        send = options;
+        return new Promise<Response>((_resolve, reject) =>
+          options.signal?.addEventListener('abort', () => reject(options.signal?.reason)),
+        );
+      });
+      await proposeMove();
+      expect(container.textContent).toContain('Sending your Move');
+      expect(send?.signal, 'the Move send has a deadline').toBeDefined();
+
+      await act(async () => deadlines.get(send!.signal!)!());
+      expect(requests).toEqual(['POST', 'GET']);
+      expect(container.textContent).toContain('Refreshing the board');
+      expect(alertText()).toBeNull();
+      expect(container.querySelector('[data-movable]')).toBeNull();
+
+      await act(async () => read(json(game)));
+      expect(requests).toEqual(['POST', 'GET']);
+      expect(alertText()).toEqual(alert === null ? null : expect.stringContaining(alert));
+      expect(container.textContent).toContain(alert === null ? 'Waiting on Bea' : 'Try again');
+      expect(liveStatus()).toBe(status);
+    },
+  );
+
   it('shows the newest board when a send fails after a refresh landed during it (#63)', async () => {
     const offered: MoveEntryPosition = {
       ...initial,
