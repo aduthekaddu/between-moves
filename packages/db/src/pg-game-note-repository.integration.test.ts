@@ -103,7 +103,7 @@ describe('PostgreSQL Game note repository', () => {
     });
   });
 
-  it('[BM-032] lists notes oldest first and names a Member who left as Former member', async () => {
+  it('[BM-032] lists notes oldest first and keeps the name of a Member who left without a snapshot', async () => {
     const owner = fakeAuthorizationContext({
       houseId: world.first.houseId,
       viewerId: world.first.member.userId,
@@ -135,7 +135,7 @@ describe('PostgreSQL Game note repository', () => {
 
     const view = await repository.readForGame(owner, gameId);
     expect(view?.notes.map((note) => [note.body, note.authorDisplayName])).toEqual([
-      ['Opponent first', 'Former member'],
+      ['Opponent first', world.first.nonOwner.displayName],
       ['Owner second', world.first.member.displayName],
     ]);
   });
