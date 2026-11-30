@@ -152,8 +152,7 @@ async function consumePublishedPuzzle(
   const houseId = requireHouseId(event);
   const puzzleId = stringField(event.payload, 'puzzleId');
   const membershipId = stringField(event.payload, 'contributorMembershipId');
-  const seasonId = await dependencies.scoring.findSeasonAt(houseId, event.occurredAt);
-  if (seasonId === null) throw invalidEvent();
+  const seasonId = stringField(event.payload, 'seasonId');
   return appendAwards(
     event,
     houseId,

@@ -328,17 +328,6 @@ export class PgSeasonScoringRepository implements SeasonScoringRepository {
     };
   }
 
-  async findSeasonAt(houseId: string, occurredAt: Date): Promise<string | null> {
-    const result = await this.database.query<{ id: unknown }>(
-      `select id::text from seasons
-        where house_id=$1 and state in ('active','closing','closed')
-          and starts_at <= $2 and ends_at >= $2
-        order by starts_at desc, id desc limit 1`,
-      [houseId, occurredAt],
-    );
-    return result.rows[0] === undefined ? null : stringValue(result.rows[0].id, 'Season id');
-  }
-
   async append(input: Parameters<SeasonScoringRepository['append']>[0]) {
     if (Number.isNaN(input.createdAt.getTime()) || Number.isNaN(input.recordedAt.getTime())) {
       throw new DomainError('validation_failed', 'Invalid Season scoring timestamp');
