@@ -129,20 +129,15 @@ async function consumeAttendance(
   const membershipId = stringField(event.payload, 'membershipId');
   const nightId = stringField(event.payload, 'nightId');
   const seasonId = stringField(event.payload, 'seasonId');
+  const award = nightAttendanceScore(nightId, membershipId);
   if (
-    event.payload.points !== 1 ||
-    event.payload.sourceKind !== 'night_attendance' ||
-    event.payload.sourceKey !== `night:${nightId}`
+    event.payload.points !== award.points ||
+    event.payload.sourceKind !== award.sourceKind ||
+    event.payload.sourceKey !== award.sourceKey
   ) {
     throw invalidEvent();
   }
-  return appendAwards(
-    event,
-    houseId,
-    seasonId,
-    [nightAttendanceScore(nightId, membershipId)],
-    dependencies,
-  );
+  return appendAwards(event, houseId, seasonId, [award], dependencies);
 }
 
 async function consumePublishedPuzzle(
