@@ -1,7 +1,8 @@
-import type {
-  AuthorizationContext,
-  CompletedGameResult,
-  GameCompletionReason,
+import {
+  GAME_ANALYSIS_REQUESTED_TOPIC,
+  type AuthorizationContext,
+  type CompletedGameResult,
+  type GameCompletionReason,
 } from '@between-moves/domain';
 import { enqueueOutboxEvent, type OutboxTransaction } from './enqueue-outbox-event';
 
@@ -42,7 +43,7 @@ export async function enqueueGameCompletionEvents(
   await enqueueOutboxEvent(
     {
       id: input.analysisEventId,
-      topic: 'game.analysis-requested',
+      topic: GAME_ANALYSIS_REQUESTED_TOPIC,
       aggregateId: input.gameId,
       sequence: input.firstSequence + 1n,
       houseId: context.houseId,

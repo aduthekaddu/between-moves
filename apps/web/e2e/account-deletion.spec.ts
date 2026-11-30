@@ -5,10 +5,11 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { makeSignature } from 'better-auth/crypto';
 import { readFile } from 'node:fs/promises';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -28,12 +29,12 @@ async function signedCookie(token: string): Promise<string> {
 }
 
 /** Sign a browser in with a real cookie, so downloads and navigations carry it too. */
-async function signIn(context: BrowserContext, token: string): Promise<void> {
+async function signIn(context: BrowserContext, token: string, origin: string): Promise<void> {
   await context.addCookies([
     {
       name: 'between-moves.session_token',
       value: `${token}.${await makeSignature(token, secret)}`,
-      url: 'http://127.0.0.1:3100',
+      url: origin,
       httpOnly: true,
       sameSite: 'Lax',
     },
@@ -106,11 +107,12 @@ test.describe('account export and deletion', () => {
   test('[BM-050] exports, deletes, and the House then shows Former member', async ({
     page,
     browser,
+    origin,
   }, testInfo) => {
     const seeded = fixture();
     const gamePath = `/h/${seeded.first.houseId}/games/${gameId}`;
     const adaContext = await browser.newContext();
-    await signIn(adaContext, seeded.first.member.sessionToken);
+    await signIn(adaContext, seeded.first.member.sessionToken, origin);
     const adaPage = await adaContext.newPage();
     await adaPage.goto(gamePath);
     await expect(adaPage.getByText('Ada plays White. Bea plays Black.')).toBeVisible();
@@ -119,7 +121,7 @@ test.describe('account export and deletion', () => {
       contentType: 'image/png',
     });
 
-    await signIn(page.context(), seeded.first.nonOwner.sessionToken);
+    await signIn(page.context(), seeded.first.nonOwner.sessionToken, origin);
     await page.goto(`/h/${seeded.first.houseId}`);
     await page.getByRole('link', { name: 'Account' }).click();
     await expect(page).toHaveURL('/account');
@@ -188,9 +190,9 @@ test.describe('account export and deletion', () => {
     await adaContext.close();
   });
 
-  test('[BM-050] asks an Owner to transfer ownership before deleting', async ({ page }) => {
+  test('[BM-050] asks an Owner to transfer ownership before deleting', async ({ page, origin }) => {
     const seeded = fixture();
-    await signIn(page.context(), seeded.first.member.sessionToken);
+    await signIn(page.context(), seeded.first.member.sessionToken, origin);
     await page.goto('/account');
 
     await expect(page.getByRole('heading', { level: 1, name: 'Ada' })).toBeVisible();
