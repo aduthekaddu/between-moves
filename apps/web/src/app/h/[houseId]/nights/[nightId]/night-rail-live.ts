@@ -16,7 +16,7 @@ import {
   type NightPresenceLifecycleOptions,
   type NightPresenceSource,
 } from './night-presence';
-import { applyOrRepairNightRail } from './rail-realtime';
+import { applyOrRepairNightRail, compareNightRailSnapshots } from './rail-realtime';
 
 const DURABLE_READ_RETRY_MS = 30_000;
 
@@ -120,28 +120,39 @@ export function retainNewerPresence(
 
 type DurableReadState =
   | { readonly kind: 'idle' }
-  | { readonly kind: 'reading' }
+  | { readonly kind: 'reading'; readonly again: boolean }
   | { readonly kind: 'waiting'; readonly retry: ReturnType<typeof setTimeout> }
   | { readonly kind: 'stopped' };
 
-/** One durable read at a time; a failed read is tried again after DURABLE_READ_RETRY_MS. */
+/**
+ * One durable read at a time. A request during a read runs one more read after it, and a read
+ * that fails or cannot be applied is tried again after DURABLE_READ_RETRY_MS.
+ */
 function durableRead<T>(read: () => Promise<T>, apply: (value: T) => void) {
   let state: DurableReadState = { kind: 'idle' };
+  const settle = (failed: boolean) => {
+    if (state.kind !== 'reading') return;
+    const { again } = state;
+    state = { kind: 'idle' };
+    if (again) request();
+    else if (failed) state = { kind: 'waiting', retry: setTimeout(request, DURABLE_READ_RETRY_MS) };
+  };
   const request = () => {
-    if (state.kind === 'stopped' || state.kind === 'reading') return;
+    if (state.kind === 'stopped') return;
+    if (state.kind === 'reading') {
+      state = { kind: 'reading', again: true };
+      return;
+    }
     if (state.kind === 'waiting') clearTimeout(state.retry);
-    state = { kind: 'reading' };
-    void read().then(
-      (value) => {
-        if (state.kind === 'stopped') return;
-        state = { kind: 'idle' };
-        apply(value);
-      },
-      () => {
-        if (state.kind === 'stopped') return;
-        state = { kind: 'waiting', retry: setTimeout(request, DURABLE_READ_RETRY_MS) };
-      },
-    );
+    state = { kind: 'reading', again: false };
+    void read()
+      .then((value) => {
+        if (state.kind !== 'stopped') apply(value);
+      })
+      .then(
+        () => settle(false),
+        () => settle(true),
+      );
   };
   const stop = () => {
     if (state.kind === 'waiting') clearTimeout(state.retry);
@@ -181,12 +192,11 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   });
   const writeRail = (incoming: NightRailSnapshotResponse, presenceRevisionAtStart: number) => {
     if (cancelled) return;
-    const next = retainNewerPresence(
-      incoming,
-      options.readSnapshot(),
-      presenceRevisionAtStart,
-      presenceRevision,
-    );
+    const current = options.readSnapshot();
+    const order = compareNightRailSnapshots(incoming, current);
+    if (order === 'older') return;
+    if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
+    const next = retainNewerPresence(incoming, current, presenceRevisionAtStart, presenceRevision);
     options.updateSnapshot(() => next);
   };
   const durableRail = durableRead(

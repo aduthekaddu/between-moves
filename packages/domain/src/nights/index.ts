@@ -43,6 +43,7 @@ export {
 export {
   applyRailRealtimeEvent,
   applyRailRealtimeEventOrRepair,
+  compareNightRailReads,
   GAME_COMPLETED_TOPIC,
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
