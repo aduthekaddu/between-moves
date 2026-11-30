@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -8,6 +8,7 @@ import {
 } from '@between-moves/db/testing';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -88,6 +89,7 @@ test.describe('BM-047 Season close', () => {
   test('[BM-047] Owner closes the Season and every Member sees final standings', async ({
     browser,
     request,
+    origin,
   }) => {
     const { first } = fixture();
     const memberCookie = await signedCookie(first.nonOwner.sessionToken);
@@ -102,7 +104,7 @@ test.describe('BM-047 Season close', () => {
 
     const memberClose = await request.post(
       `/api/houses/${first.houseId}/seasons/${seasonId}/close`,
-      { headers: { cookie: memberCookie, origin: 'http://127.0.0.1:3100' } },
+      { headers: { cookie: memberCookie, origin } },
     );
     expect(memberClose.status()).toBe(403);
     await expect(memberClose.json()).resolves.toMatchObject({ code: 'forbidden' });
