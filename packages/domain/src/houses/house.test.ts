@@ -10,12 +10,12 @@ describe('House creation rules', () => {
       validateCreateHouseCommand({
         name: '  Knights at Dusk  ',
         description: '  Friends playing every week.  ',
-        timeZone: 'Asia/Kolkata',
+        timeZone: '  Asia/Kolkata  ',
       }),
     ).toEqual({
       name: 'Knights at Dusk',
       description: 'Friends playing every week.',
-      timeZone: 'Asia/Calcutta',
+      timeZone: 'Asia/Kolkata',
     });
 
     expect(
