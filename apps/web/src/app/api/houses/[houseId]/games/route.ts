@@ -1,5 +1,5 @@
-import { createGameSeatCommandHandler } from '../../../../../server/game-seat-command-handler';
-import { gameSeatCommandHandlerDependencies } from '../../../../../server/games';
+import { createGameSeatCommandHandler } from '@/server/game-seat-command-handler';
+import { gameSeatCommandHandlerDependencies } from '@/server/games';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
