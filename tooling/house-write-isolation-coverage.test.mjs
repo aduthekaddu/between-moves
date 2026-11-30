@@ -3,10 +3,12 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { parse } from '@typescript-eslint/parser';
 import {
   houseWritePaths,
   nonHouseMutationRoutes,
   nonHouseWriteExports,
+  workerHouseWriteExports,
 } from './house-write-paths.mjs';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -55,11 +57,28 @@ test('[BM-017] every House write export and route has a parametric isolation cas
     ),
   );
   const runtimeExports = moduleIndexes
-    .flatMap((source) => [...source.matchAll(/export\s*\{([^}]+)\}\s*from/g)])
-    .flatMap((match) => match[1].split(','))
-    .map((name) => name.trim())
-    .filter(Boolean);
-  assert.deepEqual(sorted(runtimeExports), sorted([...useCases, ...nonHouseWriteExports]));
+    .flatMap((source) => parse(source, { sourceType: 'module' }).body)
+    .filter(
+      (statement) =>
+        statement.type === 'ExportNamedDeclaration' && statement.exportKind === 'value',
+    )
+    .flatMap((statement) => statement.specifiers)
+    .filter((specifier) => specifier.exportKind === 'value')
+    .map(({ local, exported }) => {
+      assert.equal(local.name, exported.name, 'Inventory exports must keep their original names');
+      return exported.name;
+    });
+  const expectedExports = sorted([
+    ...useCases,
+    ...nonHouseWriteExports,
+    ...workerHouseWriteExports,
+  ]);
+  assert.equal(
+    new Set(expectedExports).size,
+    expectedExports.length,
+    'Export classifications must be disjoint',
+  );
+  assert.deepEqual(sorted(runtimeExports), expectedExports);
 
   const implementedFunctions = [];
   for (const moduleName of ['games', 'houses', 'nights', 'seasons', 'stories']) {
@@ -73,7 +92,27 @@ test('[BM-017] every House write export and route has a parametric isolation cas
       );
     }
   }
-  assert.deepEqual(sorted(implementedFunctions), sorted([...useCases, ...nonHouseWriteExports]));
+  assert.deepEqual(sorted(implementedFunctions), expectedExports);
+
+  const appSources = [];
+  for (const app of ['web', 'worker']) {
+    for (const path of await filesBelow(resolve(repositoryRoot, `apps/${app}/src`))) {
+      if (!/\.[cm]?tsx?$/.test(path) || /\.test\.[cm]?tsx?$/.test(path)) continue;
+      appSources.push({
+        path: relative(repositoryRoot, path),
+        source: await readFile(path, 'utf8'),
+      });
+    }
+  }
+  for (const name of workerHouseWriteExports) {
+    const reference = new RegExp(`\\b${name}\\b`);
+    const paths = appSources.filter(({ source }) => reference.test(source)).map(({ path }) => path);
+    assert.deepEqual(
+      paths,
+      ['apps/worker/src/composition.ts'],
+      `${name} must stay in worker composition`,
+    );
+  }
 
   const apiRoot = resolve(repositoryRoot, 'apps/web/src/app/api');
   const discoveredMutationRoutes = [];

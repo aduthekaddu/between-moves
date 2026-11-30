@@ -226,7 +226,6 @@ function byInstant(left: string, right: string): number {
   return new Date(left).getTime() - new Date(right).getTime();
 }
 
-/** Count items by key. */
 function countBy<T>(items: readonly T[], key: (item: T) => string): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
