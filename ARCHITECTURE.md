@@ -83,6 +83,8 @@ stateDiagram-v2
   s3 --> s4: the close finishes
 ```
 
+The published Charter stores the fixed recipe from `packages/domain/src/seasons/scoring.ts`. That recipe supplies award generation and repository validation. Migration `0017_season_scoring` enforces the corresponding ledger source kinds and amounts. `game_played` earns 1 point for completion, `game_win` adds 2 for a total of 3, and `game_draw` adds 1 for a total of 2. `night_attendance` and `puzzle_published` each earn 1. The repository enforces the per-member caps of 8 Games by completion order, 4 Nights by recorded attendance, and 2 Puzzles by recorded publication.
+
 ## Night
 
 `NightState` in `packages/domain/src/nights/night.ts` is `scheduled`, `live`, `ended`, or `cancelled`. Start and end go through `transitionNightLifecycle` in `packages/domain/src/nights/lifecycle.ts`. Cancel and reschedule go through `PgNightRepository.change` in `packages/db/src/pg-night-repository.ts`.
