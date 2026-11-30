@@ -436,6 +436,7 @@ export type {
 export {
   CLOSING_BOOK_GENERATION_VERSION,
   composeClosingBook,
+  GAME_ANALYSIS_REQUESTED_TOPIC,
   GAME_REACTIONS,
   withFormerMembers,
   validateGameNoteBody,
