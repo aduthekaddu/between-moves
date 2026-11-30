@@ -93,6 +93,28 @@ describe('BM-005 package import boundaries', () => {
     );
   });
 
+  it('[BM-005] rejects workspace package imports from contracts source', async () => {
+    await assertForbidden(
+      'packages/contracts/src/example.ts',
+      "import type { Clock } from '@between-moves/domain';",
+    );
+  });
+
+  it('[BM-005] rejects cross-package relative imports from contracts source', async () => {
+    await assertForbidden(
+      'packages/contracts/src/example.ts',
+      "import type { Clock } from '../../domain/src/index.ts';",
+    );
+  });
+
+  it('[BM-005] allows Zod and local imports from contracts source', async () => {
+    const [result] = await eslint.lintText(
+      "import { z } from 'zod'; import './account-data-rights.js';",
+      { filePath: join(root, 'packages/contracts/src/example.ts') },
+    );
+    assert.deepEqual(result.messages, []);
+  });
+
   it('[BM-006] rejects worker imports from the web composition root', async () => {
     await assertForbidden(
       'apps/worker/src/example.ts',
