@@ -5,9 +5,10 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -122,7 +123,7 @@ test.describe('Night lifecycle', () => {
     await database.close();
   });
 
-  test('[BM-035] host starts and ends an accessible Night', async ({ page, request }) => {
+  test('[BM-035] host starts and ends an accessible Night', async ({ page, request, origin }) => {
     const seeded = fixture();
     const ownerCookie = await signedCookie(seeded.first.member.sessionToken);
     const hostCookie = await signedCookie(seeded.first.nonOwner.sessionToken);
@@ -148,7 +149,7 @@ test.describe('Night lifecycle', () => {
 
     const denied = await request.post(
       `/api/houses/${seeded.first.houseId}/nights/${nightIds[1]}/start`,
-      { headers: { cookie: hostCookie, origin: 'http://127.0.0.1:3100' } },
+      { headers: { cookie: hostCookie, origin } },
     );
     expect(denied.status()).toBe(403);
 
