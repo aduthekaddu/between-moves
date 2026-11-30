@@ -1,20 +1,10 @@
 'use client';
 
-import {
-  houseChatSnapshotSchema,
-  nightPresenceResponseSchema,
-  realtimeTokenResponseSchema,
-  type HouseChatSnapshotResponse,
-  type NightPresenceCommandBody,
-  type NightPresenceResponse,
-  type NightRailSnapshotResponse,
-  type RealtimeTokenResponse,
+import type {
+  HouseChatSnapshotResponse,
+  NightRailSnapshotResponse,
 } from '@between-moves/contracts';
-import {
-  NIGHT_ATTENDANCE_THRESHOLD_SECONDS,
-  NIGHT_CHAT_DELETED_TOPIC,
-  NIGHT_CHAT_POSTED_TOPIC,
-} from '@between-moves/domain';
+import { NIGHT_ATTENDANCE_THRESHOLD_SECONDS } from '@between-moves/domain';
 import { useEffect, useRef, useState } from 'react';
 import { AppMasthead } from '../../../../_components/app-masthead';
 import { Piece } from '../../../../_components/piece';
@@ -26,12 +16,10 @@ import {
   retainNewerChatSnapshot,
 } from './chat-realtime';
 import { HouseChat } from './house-chat';
-import { startNightPresence } from './night-presence';
-import { applyOrRepairNightRail } from './rail-realtime';
+import { nightRailRequests, refetchChat, startNightRailLive } from './night-rail-live';
 
 const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const ranks = [8, 7, 6, 5, 4, 3, 2, 1] as const;
-const CHAT_RETRY_MS = 30_000;
 const SILHOUETTES = ['braid', 'headphones', 'chai', 'dupatta', 'cap'] as const;
 
 /** Everyone on the rail is a shadow at the table; the name picks which one, every time. */
@@ -104,95 +92,6 @@ function RailThumbnail({
   );
 }
 
-async function mintToken(houseId: string, nightId: string): Promise<RealtimeTokenResponse> {
-  const response = await fetch(`/api/houses/${houseId}/nights/${nightId}/realtime-token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!response.ok) throw new Error('Presence identity could not be signed.');
-  return realtimeTokenResponseSchema.parse(await response.json());
-}
-
-async function changePresence(
-  houseId: string,
-  nightId: string,
-  command: NightPresenceCommandBody,
-  keepalive = false,
-): Promise<NightPresenceResponse> {
-  const response = await fetch(`/api/houses/${houseId}/nights/${nightId}/presence`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(command),
-    keepalive,
-  });
-  if (!response.ok) throw new Error('Night presence could not be updated.');
-  return nightPresenceResponseSchema.parse(await response.json());
-}
-
-async function refetchChat(houseId: string, nightId: string): Promise<HouseChatSnapshotResponse> {
-  const response = await fetch(`/api/houses/${houseId}/nights/${nightId}/chat?repair=1`, {
-    headers: { 'Cache-Control': 'no-store' },
-  });
-  if (!response.ok) throw new Error('House chat could not be repaired.');
-  return houseChatSnapshotSchema.parse(await response.json());
-}
-
-async function refetchRail(houseId: string, nightId: string): Promise<NightRailSnapshotResponse> {
-  const response = await fetch(`/api/houses/${houseId}/nights/${nightId}/rail?repair=1`, {
-    headers: { 'Cache-Control': 'no-store' },
-  });
-  if (!response.ok) throw new Error('The Night rail could not be repaired.');
-  return (await response.json()) as NightRailSnapshotResponse;
-}
-
-function wireEvent(data: string): {
-  topic: string;
-  aggregateId: string;
-  sequence: string;
-  payload: Readonly<Record<string, unknown>>;
-} | null {
-  try {
-    const envelope = JSON.parse(data) as {
-      name?: unknown;
-      sequence?: unknown;
-      data?: unknown;
-    };
-    if (
-      typeof envelope.name !== 'string' ||
-      typeof envelope.sequence !== 'string' ||
-      envelope.data === null ||
-      typeof envelope.data !== 'object' ||
-      Array.isArray(envelope.data)
-    ) {
-      return null;
-    }
-    const payload = envelope.data as Readonly<Record<string, unknown>>;
-    if (typeof payload.aggregateId !== 'string') return null;
-    return {
-      topic: envelope.name,
-      aggregateId: payload.aggregateId,
-      sequence: envelope.sequence,
-      payload,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function retainNewerPresence(
-  incoming: NightRailSnapshotResponse,
-  latest: NightRailSnapshotResponse,
-  presenceRevisionAtStart: number,
-  currentPresenceRevision: number,
-): NightRailSnapshotResponse {
-  if (presenceRevisionAtStart === currentPresenceRevision) return incoming;
-  return {
-    ...incoming,
-    presence: latest.presence,
-    presenceCount: latest.presenceCount,
-  };
-}
-
 /** [BM-038] Durable Night rail; live events attach after the snapshot is on screen. */
 export function NightRailView({
   houseId,
@@ -215,7 +114,6 @@ export function NightRailView({
   const [live, setLive] = useState(false);
   const snapshotRef = useRef(snapshot);
   const chatRef = useRef(chat);
-  const presenceRevision = useRef(0);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -234,84 +132,19 @@ export function NightRailView({
   useEffect(() => {
     if (!attachRealtime) return;
     const nightId = snapshot.nightId;
-    let cancelled = false;
-    let chatRetry: ReturnType<typeof setTimeout> | undefined;
-    const source = new EventSource(`/api/houses/${houseId}/nights/${nightId}/rail/live`);
-    const loadDurableChat = () => {
-      if (cancelled || chatRef.current === undefined) return;
-      void refetchChat(houseId, nightId)
-        .then((incoming) => {
-          if (cancelled) return;
-          applyChatSnapshot(incoming);
-          setLive(true);
-        })
-        .catch(() => {
-          if (!cancelled) chatRetry = setTimeout(loadDurableChat, CHAT_RETRY_MS);
-        });
-    };
-    source.onopen = () => {
-      if (chatRef.current === undefined) {
-        setLive(true);
-        return;
-      }
-      loadDurableChat();
-    };
-    source.onmessage = (event) => {
-      const incoming = wireEvent(event.data);
-      if (incoming === null) return;
-      if (
-        incoming.topic === NIGHT_CHAT_POSTED_TOPIC ||
-        incoming.topic === NIGHT_CHAT_DELETED_TOPIC
-      ) {
-        const currentChat = chatRef.current;
-        if (currentChat === undefined) return;
-        void applyOrRepairHouseChat(currentChat, incoming, () => refetchChat(houseId, nightId))
-          .then((result) => {
-            if (!cancelled) applyChatSnapshot(result.snapshot);
-          })
-          .catch(() => loadDurableChat());
-        return;
-      }
-      const presenceRevisionAtStart = presenceRevision.current;
-      void applyOrRepairNightRail(snapshotRef.current, incoming, () =>
-        refetchRail(houseId, nightId),
-      ).then((result) => {
-        const next = retainNewerPresence(
-          result.snapshot,
-          snapshotRef.current,
-          presenceRevisionAtStart,
-          presenceRevision.current,
-        );
-        snapshotRef.current = next;
-        setSnapshot(next);
-      });
-    };
-    const applyPresence = (presence: NightPresenceResponse) => {
-      if (cancelled) return;
-      const nextPresence = {
-        presence: presence.presence,
-        presenceCount: presence.presenceCount,
-      };
-      snapshotRef.current = { ...snapshotRef.current, ...nextPresence };
-      presenceRevision.current += 1;
-      setSnapshot((current) => {
-        return { ...current, ...nextPresence };
-      });
-    };
-    const stopPresence = startNightPresence({
-      source,
+    return startNightRailLive({
+      connect: () => new EventSource(`/api/houses/${houseId}/nights/${nightId}/rail/live`),
       browserWindow: window,
-      mintToken: () => mintToken(houseId, nightId),
-      changePresence: (command, keepalive) => changePresence(houseId, nightId, command, keepalive),
-      onPresence: applyPresence,
+      requests: nightRailRequests(houseId, nightId),
+      readSnapshot: () => snapshotRef.current,
+      updateSnapshot: (update) => {
+        snapshotRef.current = update(snapshotRef.current);
+        setSnapshot(update);
+      },
+      readChat: () => chatRef.current,
+      applyChat: applyChatSnapshot,
+      onLive: () => setLive(true),
     });
-    return () => {
-      cancelled = true;
-      if (chatRetry !== undefined) clearTimeout(chatRetry);
-      stopPresence();
-      source.onopen = null;
-      source.close();
-    };
   }, [attachRealtime, houseId, snapshot.nightId]);
 
   return (

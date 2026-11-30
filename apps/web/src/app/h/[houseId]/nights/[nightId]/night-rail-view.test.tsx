@@ -1,7 +1,10 @@
+// @vitest-environment happy-dom
 import type { NightRailSnapshotResponse } from '@between-moves/contracts';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import { NightRailView, retainNewerPresence } from './night-rail-view';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NightRailView } from './night-rail-view';
 
 const snapshot: NightRailSnapshotResponse = {
   houseId: '01941f29-7c00-7000-8000-000000000201',
@@ -51,6 +54,23 @@ const snapshot: NightRailSnapshotResponse = {
   ],
 };
 
+const identity = {
+  token: 't'.repeat(32),
+  expiresAt: new Date(Date.now() + 120_000).toISOString(),
+  clientId: snapshot.presence[0]?.clientId ?? '',
+  publicKey: 'public-key',
+  channels: { night: 'n'.repeat(16), games: [] },
+  presence: snapshot.presence[0] ?? {
+    clientId: '01941f29-7c00-7000-8000-000000000101',
+    displayName: 'Ada',
+    signature: 'a'.repeat(43),
+  },
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe('Night rail view', () => {
   it('[BM-038] renders durable boards and results before realtime attaches', () => {
     const html = renderToStaticMarkup(
@@ -91,14 +111,58 @@ describe('Night rail view', () => {
     expect(html).toContain('No one is on the rail yet.');
   });
 
-  it('[BM-039] does not let a stale rail refresh erase newer presence', () => {
-    const incoming = { ...snapshot, presence: [], presenceCount: 0 };
-    const latest = { ...snapshot, presence: snapshot.presence.slice(0, 1), presenceCount: 1 };
+  it('[BM-038] [BM-039] opens one live stream on mount and closes it and leaves on unmount', async () => {
+    const streams: FakeEventSource[] = [];
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: MessageEvent<string>) => void) | null = null;
+      closed = false;
+      constructor(readonly url: string) {
+        streams.push(this);
+      }
+      addEventListener() {}
+      removeEventListener() {}
+      close() {
+        this.closed = true;
+      }
+    }
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) =>
+      url.endsWith('/realtime-token')
+        ? Response.json(identity)
+        : Response.json({ presence: [identity.presence], presenceCount: 1 }),
+    );
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('fetch', fetchMock);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const presencePath = `/api/houses/${snapshot.houseId}/nights/${snapshot.nightId}/presence`;
 
-    expect(retainNewerPresence(incoming, latest, 0, 1)).toMatchObject({
-      presence: latest.presence,
-      presenceCount: 1,
+    await act(async () => {
+      root.render(<NightRailView houseId={snapshot.houseId} initial={snapshot} />);
     });
-    expect(retainNewerPresence(incoming, latest, 1, 1)).toBe(incoming);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(streams.map((stream) => stream.url)).toEqual([
+      `/api/houses/${snapshot.houseId}/nights/${snapshot.nightId}/rail/live`,
+    ]);
+    expect(container.textContent).toContain('1 member at the table');
+    expect(container.textContent).toContain('Showing the last saved table.');
+    await act(async () => streams[0]?.onopen?.());
+    expect(container.textContent).toContain('Live updates are on.');
+    expect(streams[0]?.closed).toBe(false);
+
+    await act(async () => root.unmount());
+    container.remove();
+
+    expect(streams).toHaveLength(1);
+    expect(streams[0]?.closed).toBe(true);
+    const [lastUrl, lastInit] = fetchMock.mock.lastCall ?? [];
+    expect(lastUrl).toBe(presencePath);
+    expect(lastInit).toMatchObject({ method: 'POST', keepalive: true });
+    expect(JSON.parse(String(lastInit?.body))).toMatchObject({ kind: 'leave' });
   });
 });
