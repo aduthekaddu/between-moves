@@ -50,19 +50,27 @@ export interface MoveConflict {
   readonly sideToMove: SideToMove;
 }
 
-/** What a Move submission came back as. `unreachable` covers a network error or a body that is not JSON. */
+/**
+ * What a Move submission came back as. `taken` is a 2xx the client cannot read: the server took
+ * the request, so the board reads the Game rather than offering a resend. `unreachable` covers a
+ * network error, or an error status whose body is not JSON.
+ */
 export type MoveAnswer =
   | { readonly kind: 'accepted'; readonly move: AcceptedMoveBody }
   | { readonly kind: 'flagFall' }
+  | { readonly kind: 'taken' }
   | { readonly kind: 'conflict'; readonly position: MoveConflict | null }
   | { readonly kind: 'rejected'; readonly illegal: boolean }
   | { readonly kind: 'unreachable' };
 
+/** `body` is undefined when the answer was not JSON. */
 export function moveAnswer(status: number, body: unknown): MoveAnswer {
-  const ok = status >= 200 && status < 300;
-  const accepted = ok ? acceptedMove(body) : null;
-  if (accepted !== null) return { kind: 'accepted', move: accepted };
-  if (ok && flagFall(body)) return { kind: 'flagFall' };
+  if (status >= 200 && status < 300) {
+    const move = acceptedMove(body);
+    if (move !== null) return { kind: 'accepted', move };
+    return flagFall(body) ? { kind: 'flagFall' } : { kind: 'taken' };
+  }
+  if (body === undefined) return { kind: 'unreachable' };
   if (status === 409) return { kind: 'conflict', position: conflictPosition(body) };
   return { kind: 'rejected', illegal: status === 422 };
 }

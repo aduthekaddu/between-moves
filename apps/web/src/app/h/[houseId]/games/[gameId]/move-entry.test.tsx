@@ -299,6 +299,70 @@ describe('live move entry', () => {
     expect(container.textContent).toContain('Bea won');
   });
 
+  it('reads the Game instead of offering a resend when a taken Move comes back unreadable (#65)', async () => {
+    await mount();
+    const requests: string[] = [];
+    let read: (response: Response) => void = () => {};
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+      requests.push(options?.method ?? 'GET');
+      if (options?.method === 'POST') {
+        return Promise.resolve(
+          json(
+            {
+              ply: 1,
+              uci: 'e2e4',
+              san: 'e4',
+              fenAfter: 'not a board',
+              sideToMove: 'black',
+              version: 1,
+            },
+            201,
+          ),
+        );
+      }
+      return new Promise<Response>((resolve) => (read = resolve));
+    });
+    await proposeMove();
+    expect(requests).toEqual(['POST', 'GET']);
+    expect(container.textContent).not.toContain("wasn't saved");
+    expect(container.querySelector('[data-movable]')).toBeNull();
+
+    await act(async () => read(json({}, 503)));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'Your Move reached the server, but the Game could not be refreshed.',
+    );
+    expect(container.textContent).not.toContain('Try again');
+    expect(container.querySelector('[data-movable]')).toBeNull();
+
+    await click('.move-entry__banner button');
+    await act(async () => read(json(afterMove)));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toBe(
+      'e4, white pawn',
+    );
+    expect(container.querySelector('[data-testid="turn-status"]')?.textContent).toBe(
+      'Black to move',
+    );
+  });
+
+  it('reads the Game when a flag fall comes back unreadable (#65)', async () => {
+    await mount();
+    const requests: string[] = [];
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+      requests.push(options?.method ?? 'GET');
+      return Promise.resolve(
+        options?.method === 'POST'
+          ? new Response('<html>ok</html>', { status: 200 })
+          : json({ ...initial, state: 'completed', result: 'black_win', resultReason: 'flag' }),
+      );
+    });
+    await proposeMove();
+    expect(requests.slice(0, 2)).toEqual(['POST', 'GET']);
+    expect(container.textContent).not.toContain("wasn't saved");
+    expect(container.textContent).toContain('Bea won');
+    expect(container.querySelector('[data-movable]')).toBeNull();
+  });
+
   it('shows the newest board when a send fails after a refresh landed during it (#63)', async () => {
     const offered: MoveEntryPosition = {
       ...initial,

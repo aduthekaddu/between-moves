@@ -52,7 +52,7 @@ async function sendMove(
         move: command.proposal,
       }),
     });
-    const body: unknown = await response.json();
+    const body: unknown = await response.json().catch(() => undefined);
     return moveAnswer(response.status, body);
   } catch {
     return { kind: 'unreachable' };

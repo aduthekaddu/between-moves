@@ -9,6 +9,7 @@ export const UNDO_WINDOW_MS = 5_000;
 
 export const COULD_NOT_SYNC = 'Could not sync the Game. Refresh before moving.';
 const SAVED_NOT_REFRESHED = 'The Move was saved, but the full Game could not be refreshed.';
+const TAKEN_NOT_REFRESHED = 'Your Move reached the server, but the Game could not be refreshed.';
 const NOT_SAVED = "Something went wrong. Your last change wasn't saved — try again.";
 
 export interface SubmitCommand {
@@ -39,8 +40,48 @@ export type Command =
   /** The send did not reach the server; Try again sends the same command. */
   | { readonly kind: 'retryable'; readonly command: SubmitCommand };
 
-/** What to tell the player once the read after an accepted Move or a flag fall settles. */
-type Settle = { readonly kind: 'accepted'; readonly san: string } | { readonly kind: 'flag' };
+/**
+ * What to tell the player once the read after a Move answer settles. `taken` is a 2xx the client
+ * could not read, so it does not know whether the Move was saved or the flag fell.
+ */
+type Settle =
+  | { readonly kind: 'accepted'; readonly san: string }
+  | { readonly kind: 'flag' }
+  | { readonly kind: 'taken' };
+
+/** The message and alert when the read after a Move answer fails. */
+function notRefreshed(settle: Settle): { readonly message: string; readonly alert: string } {
+  switch (settle.kind) {
+    case 'accepted':
+      return {
+        message: `Move accepted: ${settle.san}. Refresh the Game before moving again.`,
+        alert: SAVED_NOT_REFRESHED,
+      };
+    case 'flag':
+      return {
+        message: 'Time expired. Refresh the Game.',
+        alert: 'The Game completed, but the board could not be refreshed.',
+      };
+    case 'taken':
+      return {
+        message: 'Your Move reached the server. Refresh the Game before moving again.',
+        alert: TAKEN_NOT_REFRESHED,
+      };
+  }
+}
+
+function settledMessage(settle: Settle, newest: MoveEntryPosition): string {
+  const after =
+    newest.state === 'completed' ? 'Game complete.' : `${turnLabel(newest.sideToMove)}.`;
+  switch (settle.kind) {
+    case 'accepted':
+      return `Move accepted: ${settle.san}. ${after}`;
+    case 'flag':
+      return 'Time expired. Game complete.';
+    case 'taken':
+      return `Your Move reached the server. ${after}`;
+  }
+}
 
 /**
  * Whether the snapshot can be trusted. `reading` is the one current read of the Game; an answer to
@@ -465,20 +506,7 @@ function readAnswered(
       alert: COULD_NOT_SYNC,
     };
     if (settle === null) return [failed, []];
-    return [
-      settle.kind === 'accepted'
-        ? {
-            ...failed,
-            message: `Move accepted: ${settle.san}. Refresh the Game before moving again.`,
-            alert: SAVED_NOT_REFRESHED,
-          }
-        : {
-            ...failed,
-            message: 'Time expired. Refresh the Game.',
-            alert: 'The Game completed, but the board could not be refreshed.',
-          },
-      [],
-    ];
+    return [{ ...failed, ...notRefreshed(settle) }, []];
   }
 
   // An earlier read can already have brought a newer snapshot than this one.
@@ -491,23 +519,14 @@ function readAnswered(
     ...applied,
     sync: { kind: 'fresh', reading: null },
     alert:
-      applied.alert === SAVED_NOT_REFRESHED || applied.alert === COULD_NOT_SYNC
+      applied.alert === SAVED_NOT_REFRESHED ||
+      applied.alert === TAKEN_NOT_REFRESHED ||
+      applied.alert === COULD_NOT_SYNC
         ? ''
         : applied.alert,
   };
   if (settle === null) return [landed, effects];
-  return [
-    {
-      ...landed,
-      message:
-        settle.kind === 'flag'
-          ? 'Time expired. Game complete.'
-          : newest.state === 'completed'
-            ? `Move accepted: ${settle.san}. Game complete.`
-            : `Move accepted: ${settle.san}. ${turnLabel(newest.sideToMove)}.`,
-    },
-    effects,
-  ];
+  return [{ ...landed, message: settledMessage(settle, newest) }, effects];
 }
 
 function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer): Step {
@@ -556,6 +575,8 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
     }
     case 'flagFall':
       return readAfterAnswer({ ...answered, selection: noSelection }, ahead, { kind: 'flag' });
+    case 'taken':
+      return readAfterAnswer({ ...answered, selection: noSelection }, ahead, { kind: 'taken' });
     case 'conflict': {
       const { position } = answer;
       const conflicted: BoardState = {

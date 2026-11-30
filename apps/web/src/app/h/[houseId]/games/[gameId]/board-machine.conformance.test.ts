@@ -250,6 +250,8 @@ function answerOf(message: Message): MoveAnswer {
       };
     case 'flag':
       return { kind: 'flagFall' };
+    case 'taken':
+      return { kind: 'taken' };
     case 'rejected':
       return { kind: 'rejected', illegal: false };
     default:
@@ -427,6 +429,9 @@ function environmentSteps(world: World): [string, World][] {
       }
       if (message.type === 'postr' && message.kind !== 'unreachable') {
         steps.push(['Next', withNet({ ...message, kind: 'unreachable', v: 0, p: 0 }, failed)]);
+      }
+      if (message.type === 'postr' && (message.kind === 'accepted' || message.kind === 'flag')) {
+        steps.push(['Next', withNet({ ...message, kind: 'taken', v: 0, p: 0 }, failed)]);
       }
     }
   }

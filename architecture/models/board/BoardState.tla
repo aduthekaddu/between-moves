@@ -217,6 +217,9 @@ NetworkFails(m) ==
         /\ net' = (net \ {m}) \cup {Msg("postr", TRUE, TRUE, 0, 0, m.id, m.base, "unreachable")}
      \/ /\ m.type = "postr" /\ m.kind # "unreachable"
         /\ net' = (net \ {m}) \cup {[m EXCEPT !.kind = "unreachable", !.v = 0, !.p = 0]}
+     \* A 2xx the client cannot read: the request was taken, but its board is unknown.
+     \/ /\ m.type = "postr" /\ m.kind \in {"accepted", "flag"}
+        /\ net' = (net \ {m}) \cup {[m EXCEPT !.kind = "taken", !.v = 0, !.p = 0]}
   /\ UNCHANGED <<server, accepted, mode, snap, sync, cmd, rv, nextCmd, heard, canon, captured, drawn>>
   /\ screen' = BoardShown'
 
@@ -276,7 +279,7 @@ MoveArrives(m) ==
                [] newer ->
                     /\ cmd' = NoCommand /\ ReadAfterAnswer(board, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
-               [] m.kind \in {"accepted", "conflict", "flag"} ->
+               [] m.kind \in {"accepted", "conflict", "flag", "taken"} ->
                     /\ cmd' = NoCommand /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "rejected" ->
