@@ -48,57 +48,63 @@ describe('POST /api/houses with PostgreSQL', () => {
     }
   });
 
-  it('stores Asia/Kolkata and displays it on the House Night card', async () => {
-    const origin = 'https://app.example.test';
-    const clock = { now: () => new Date('2026-08-30T00:00:00.000Z') };
-    const houses = new PgHouseCreationRepository(database);
-    const post = createHouseRequestHandler({
-      expectedOrigin: origin,
-      requireViewer: async () => viewer,
-      createHouse: (command, owner) =>
-        createHouse(command, owner, { clock, ids: { generate: generateUuidV7 }, houses }),
-      logger: { log: () => undefined },
-      clock,
-    });
-    const response = await post(
-      new Request(`${origin}/api/houses`, {
-        method: 'POST',
-        headers: { origin, 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Knights at Dusk', timeZone: 'Asia/Kolkata' }),
-      }),
-    );
-    expect(response.status).toBe(201);
-    const { houseId } = z.object({ houseId: z.uuid() }).parse(await response.json());
-    const stored = await database.query('select time_zone from houses where id = $1', [houseId]);
-    expect.soft(stored.rows).toEqual([{ time_zone: 'Asia/Kolkata' }]);
+  it.each([
+    ['Asia/Kolkata', 'Asia/Kolkata', '19:30'],
+    ['europe/kyiv', 'Europe/Kyiv', '17:00'],
+  ])(
+    'stores %s as %s and displays it on the House Night card',
+    async (typed, stored, localStart) => {
+      const origin = 'https://app.example.test';
+      const clock = { now: () => new Date('2026-08-30T00:00:00.000Z') };
+      const houses = new PgHouseCreationRepository(database);
+      const post = createHouseRequestHandler({
+        expectedOrigin: origin,
+        requireViewer: async () => viewer,
+        createHouse: (command, owner) =>
+          createHouse(command, owner, { clock, ids: { generate: generateUuidV7 }, houses }),
+        logger: { log: () => undefined },
+        clock,
+      });
+      const response = await post(
+        new Request(`${origin}/api/houses`, {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'Knights at Dusk', timeZone: typed }),
+        }),
+      );
+      expect(response.status).toBe(201);
+      const { houseId } = z.object({ houseId: z.uuid() }).parse(await response.json());
+      const row = await database.query('select time_zone from houses where id = $1', [houseId]);
+      expect.soft(row.rows).toEqual([{ time_zone: stored }]);
 
-    const home = await new PgHouseHomeRepository(database).read(
-      fakeAuthorizationContext({ houseId, viewerId: viewer.userId }),
-    );
-    assert(home !== null);
-    const html = renderToStaticMarkup(
-      <NightSchedule
-        houseId={home.houseId}
-        membershipRole={home.membershipRole}
-        timeZone={home.timeZone}
-        initialNights={[
-          {
-            nightId: '01941f29-7c00-7000-8000-000000000103',
-            houseId: home.houseId,
-            seasonId: '01941f29-7c00-7000-8000-000000000102',
-            scheduledStart: new Date('2026-09-04T14:00:00.000Z'),
-            scheduledEnd: new Date('2026-09-04T16:00:00.000Z'),
-            state: 'live',
-            hostMembershipId: null,
-            startedAt: new Date('2026-09-04T14:00:00.000Z'),
-            endedAt: null,
-            viewerIsHost: false,
-            viewerRsvp: null,
-          },
-        ]}
-      />,
-    );
-    expect(html).toContain('Asia/Kolkata · Live');
-    expect(html).toContain('19:30');
-  });
+      const home = await new PgHouseHomeRepository(database).read(
+        fakeAuthorizationContext({ houseId, viewerId: viewer.userId }),
+      );
+      assert(home !== null);
+      const html = renderToStaticMarkup(
+        <NightSchedule
+          houseId={home.houseId}
+          membershipRole={home.membershipRole}
+          timeZone={home.timeZone}
+          initialNights={[
+            {
+              nightId: '01941f29-7c00-7000-8000-000000000103',
+              houseId: home.houseId,
+              seasonId: '01941f29-7c00-7000-8000-000000000102',
+              scheduledStart: new Date('2026-09-04T14:00:00.000Z'),
+              scheduledEnd: new Date('2026-09-04T16:00:00.000Z'),
+              state: 'live',
+              hostMembershipId: null,
+              startedAt: new Date('2026-09-04T14:00:00.000Z'),
+              endedAt: null,
+              viewerIsHost: false,
+              viewerRsvp: null,
+            },
+          ]}
+        />,
+      );
+      expect(html).toContain(`${stored} · Live`);
+      expect(html).toContain(localStart);
+    },
+  );
 });

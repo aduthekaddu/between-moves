@@ -28,6 +28,7 @@
     "pilot:dashboard": "node scripts/pilot-dashboard.mjs",
     "pilot:alerts": "node scripts/pilot-alerts.mjs",
     "pilot:restore-drill": "node scripts/restore-drill.mjs",
+    "time-zones:generate": "node tooling/generate-iana-time-zones.mjs",
     "traceability:generate": "node tooling/traceability.mjs --write",
     "traceability:check": "node --test tooling/traceability.test.mjs && node tooling/traceability.mjs --check",
     "test:e2e": "turbo run test:e2e",
