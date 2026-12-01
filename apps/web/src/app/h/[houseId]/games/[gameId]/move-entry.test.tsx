@@ -406,6 +406,52 @@ describe('live move entry', () => {
     );
   });
 
+  it('shows the result of a draw answer even when a read that started before it lands first', async () => {
+    const offered: MoveEntryPosition = {
+      ...initial,
+      white: { name: 'Ada', membershipId: 'ada' },
+      black: { name: 'Bea', membershipId: 'bea' },
+      pendingDrawOffer: { offeringMembershipId: 'bea', ply: 0 },
+    };
+    const declined: MoveEntryPosition = {
+      ...offered,
+      version: 1,
+      pendingDrawOffer: null,
+      drawOfferDeclined: true,
+    };
+    let server = offered;
+    let holding = false;
+    let release: () => void = () => {};
+    fetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (options?.method === 'POST') {
+        if (!url.endsWith('/draw')) return new Promise<Response>(() => {});
+        server = declined;
+        return Promise.resolve(json({ ok: true }));
+      }
+      const answer = json(server);
+      if (!holding) return Promise.resolve(answer);
+      holding = false;
+      return new Promise<Response>((resolve) => (release = () => resolve(answer)));
+    });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await mount(offered);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).toContain('Bea offers a draw.');
+
+    holding = true;
+    await act(async () => vi.advanceTimersByTime(3000));
+    await click('.game-actions__buttons button:not(.game-actions__accept)');
+    await act(async () => release());
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain('You declined the draw. Play on.'),
+      );
+    });
+    expect(container.textContent).not.toContain('Bea offers a draw.');
+  });
+
   it('switches live play to read-only below the viewport boundary', async () => {
     await mount();
     matches = false;
