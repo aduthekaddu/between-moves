@@ -4,6 +4,7 @@ import type { Clock } from '../shared/clock';
 import { DomainError } from '../shared/errors';
 import type { AuthorizeHouseAction } from '../houses/authorization';
 import type { IdGenerator } from '../houses/house';
+import type { PointsRecipe } from './scoring';
 
 export * from './scoring';
 export * from './closing';
@@ -17,28 +18,6 @@ export interface NightRecurrence {
   readonly localTime: string;
   readonly count: 4;
 }
-
-export interface PointsRecipe {
-  readonly completedGame: number;
-  readonly win: number;
-  readonly draw: number;
-  readonly nightAttendance: number;
-  readonly publishedPuzzle: number;
-  readonly caps: {
-    readonly games: number;
-    readonly nights: number;
-    readonly puzzles: number;
-  };
-}
-
-export const FIXED_MVP_POINTS_RECIPE: PointsRecipe = {
-  completedGame: 1,
-  win: 2,
-  draw: 1,
-  nightAttendance: 1,
-  publishedPuzzle: 1,
-  caps: { games: 8, nights: 4, puzzles: 2 },
-};
 
 export interface SeasonDraftInput {
   readonly seasonId: string;

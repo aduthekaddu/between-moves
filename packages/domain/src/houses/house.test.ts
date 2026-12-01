@@ -10,12 +10,12 @@ describe('House creation rules', () => {
       validateCreateHouseCommand({
         name: '  Knights at Dusk  ',
         description: '  Friends playing every week.  ',
-        timeZone: 'Asia/Kolkata',
+        timeZone: '  Asia/Kolkata  ',
       }),
     ).toEqual({
       name: 'Knights at Dusk',
       description: 'Friends playing every week.',
-      timeZone: 'Asia/Calcutta',
+      timeZone: 'Asia/Kolkata',
     });
 
     expect(
@@ -24,11 +24,41 @@ describe('House creation rules', () => {
   });
 
   it.each([
+    ['utc', 'UTC'],
+    ['asia/kolkata', 'Asia/Kolkata'],
+    ['ASIA/KOLKATA', 'Asia/Kolkata'],
+    ['america/toronto', 'America/Toronto'],
+    ['Asia/Calcutta', 'Asia/Calcutta'],
+    ['US/Eastern', 'US/Eastern'],
+    ['Etc/UTC', 'Etc/UTC'],
+    ['etc/utc', 'Etc/UTC'],
+    ['gmt', 'GMT'],
+    ['europe/kyiv', 'Europe/Kyiv'],
+    ['Europe/Kiev', 'Europe/Kiev'],
+    ['us/eastern', 'US/Eastern'],
+    ['america/argentina/comodrivadavia', 'America/Argentina/ComodRivadavia'],
+    ['america/nuuk', 'America/Nuuk'],
+    ['asia/ho_chi_minh', 'Asia/Ho_Chi_Minh'],
+  ])('[BM-011] stores time zone %s as %s', (timeZone, expected) => {
+    expect(validateCreateHouseCommand({ name: 'House', timeZone }).timeZone).toBe(expected);
+  });
+
+  it('[BM-011] stores every time zone the runtime supports unchanged', () => {
+    for (const timeZone of Intl.supportedValuesOf('timeZone')) {
+      expect(validateCreateHouseCommand({ name: 'House', timeZone }).timeZone).toBe(timeZone);
+    }
+  });
+
+  it.each([
     [{ name: '   ', timeZone: 'UTC' }, 'name'],
     [{ name: 'x'.repeat(81), timeZone: 'UTC' }, 'name'],
     [{ name: 'House', description: 'x'.repeat(501), timeZone: 'UTC' }, 'description'],
     [{ name: 'House', timeZone: '+05:30' }, 'time zone'],
     [{ name: 'House', timeZone: 'Mars/Olympus_Mons' }, 'time zone'],
+    [{ name: 'House', timeZone: '' }, 'time zone'],
+    [{ name: 'House', timeZone: '   ' }, 'time zone'],
+    [{ name: 'House', timeZone: 'IST' }, 'time zone'],
+    [{ name: 'House', timeZone: 'Factory' }, 'time zone'],
   ])('[BM-011] rejects an invalid create command: %s', (command, field) => {
     expect(() => validateCreateHouseCommand(command)).toThrowError(
       expect.objectContaining<Partial<DomainError>>({

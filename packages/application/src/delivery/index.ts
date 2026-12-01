@@ -1,4 +1,5 @@
 export { createOutboxDispatcher } from './dispatcher';
+export { createOutboxRouter } from './router';
 export { createRealtimePublishConsumer, REALTIME_PUBLISH_TOPIC_SET } from './realtime';
 export type { RealtimePublishConsumerDependencies } from './realtime';
 export type { DispatchSummary, OutboxDispatcher, OutboxDispatcherOptions } from './dispatcher';
