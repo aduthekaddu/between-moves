@@ -304,4 +304,42 @@ describe('Night rail read order', () => {
   it('[BM-038] calls a read mixed when it is ahead on one sequence and behind on another', () => {
     expect(compareNightRailReads(at(1n, 2n), at(2n, 1n))).toBe('mixed');
   });
+
+  it('[BM-038] calls a read mixed when it brings a Game the rail on screen lacks and is behind on another', () => {
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    expect(
+      compareNightRailReads(
+        snapshot({ activeBoards: [{ ...board, sequence: 9n }, newGame] }),
+        at(12n),
+      ),
+    ).toBe('mixed');
+    const finishedNewGame = {
+      gameId: newGame.gameId,
+      sequence: 4n,
+      result: 'draw' as const,
+      resultReason: null,
+      completedAt: new Date('2026-09-04T15:00:00.000Z'),
+      white: board.white,
+      black: board.black,
+    };
+    expect(
+      compareNightRailReads(
+        snapshot({
+          activeBoards: [{ ...board, sequence: 9n }],
+          recentResults: [finishedNewGame],
+        }),
+        at(12n),
+      ),
+    ).toBe('mixed');
+  });
+
+  it('[BM-038] still calls a read older when the Game it lacks is only on the rail on screen', () => {
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    expect(
+      compareNightRailReads(
+        at(9n),
+        snapshot({ activeBoards: [{ ...board, sequence: 12n }, newGame] }),
+      ),
+    ).toBe('older');
+  });
 });
