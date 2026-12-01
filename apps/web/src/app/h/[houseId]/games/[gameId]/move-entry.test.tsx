@@ -397,6 +397,50 @@ describe('live move entry', () => {
     expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
   });
 
+  it('stops saying the Move is sending when the server refuses it (#146)', async () => {
+    await mount();
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      Promise.resolve(
+        options?.method === 'POST' ? json({ code: 'illegal_move' }, 422) : json(initial),
+      ),
+    );
+    await proposeMove();
+    expect(alertText()).toContain('That Move is not legal');
+    expect(liveStatus()).toBe('White to move.');
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('White to move.');
+  });
+
+  it('stops saying the Move is sending when another Move took its place (#146)', async () => {
+    await mount();
+    const afterD4: MoveEntryPosition = {
+      ...initial,
+      currentFen: requireFen('8/8/8/8/3P4/8/8/8 b - - 0 1'),
+      currentPly: 1,
+      sideToMove: 'black',
+      version: 1,
+      moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+    };
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      Promise.resolve(
+        options?.method === 'POST'
+          ? json(
+              {
+                code: 'move_conflict',
+                meta: { version: 1, currentPly: 1, fen: afterD4.currentFen },
+              },
+              409,
+            )
+          : json(afterD4),
+      ),
+    );
+    await proposeMove();
+    expect(alertText()).toBe("That position moved on. Here's the latest board.");
+    expect(liveStatus()).toBe('Black to move.');
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('Black to move.');
+  });
+
   it('keeps the same failed read banner while each poll reads again (#113)', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let answerRead: (response: Response) => void = () => {};
