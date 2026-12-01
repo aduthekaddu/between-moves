@@ -9,7 +9,7 @@ import { getHouseHome } from '../../../../server/house-home';
 import { getHouseSeason, getLastClosedSeason } from '../../../../server/seasons';
 import { getScheduledNights } from '../../../../server/nights';
 import { readStandingRows } from '../../../../modules/seasons/standings';
-import { houseLocalDate } from './season-opening';
+import { houseLocalDate } from '@between-moves/domain';
 import { SeasonView } from './season-view';
 
 export const dynamic = 'force-dynamic';

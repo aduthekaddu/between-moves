@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -8,6 +8,7 @@ import {
 } from '@between-moves/db/testing';
 import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
@@ -66,9 +67,16 @@ test.describe('Charter authoring and publication', () => {
   test('[BM-019] Owner publishes an accessible Charter and sees the active Season', async ({
     page,
     request,
+    origin,
   }) => {
     const seeded = fixture();
     const ownerCookie = await signedCookie(seeded.first.member.sessionToken);
+    const friday = new Date();
+    friday.setUTCDate(friday.getUTCDate() + ((5 - friday.getUTCDay() + 7) % 7) + 7);
+    friday.setUTCHours(0, 0, 0, 0);
+    const seasonDay = (days: number) => new Date(friday.getTime() + days * 86_400_000);
+    const dateInput = (days: number) => seasonDay(days).toISOString().slice(0, 10);
+    const nightStart = (days: number) => new Date(`${dateInput(days)}T14:00:00.000Z`);
     await page.setViewportSize({ width: 360, height: 900 });
     await page.setExtraHTTPHeaders({ cookie: ownerCookie, 'x-request-id': 'bm-019-owner-e2e' });
 
@@ -82,12 +90,29 @@ test.describe('Charter authoring and publication', () => {
     ).toBe(true);
 
     await page.getByLabel('Season title').fill('Autumn tables');
-    await page.getByLabel('Season starts').fill('2026-09-04');
-    await expect(page.getByText('2 October 2026', { exact: true })).toBeVisible();
+    await page.getByLabel('Season starts').fill(dateInput(-14));
     await page.getByLabel('Correspondence pace').fill('24');
     await page.getByLabel('Weekday').selectOption('5');
     await page.getByLabel('Local time').fill('19:30');
     await page.getByRole('button', { name: 'Open the Season' }).click();
+    const kolkataDay = (days: number) =>
+      new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Asia/Kolkata' }).format(
+        Date.now() + days * 86_400_000,
+      );
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText(
+      new RegExp(
+        `^The first Night has already started\\. Choose a start date of (${kolkataDay(0)}|${kolkataDay(1)}) or later\\.$`,
+      ),
+    );
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Open a Season');
+
+    await page.getByLabel('Season starts').fill(dateInput(0));
+    const endDateLabel = new Intl.DateTimeFormat('en-GB', {
+      dateStyle: 'long',
+      timeZone: 'UTC',
+    }).format(seasonDay(28));
+    await expect(page.getByText(endDateLabel, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Open the Season' }).press('Enter');
 
     await expect(page.getByText('Season active', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Autumn tables');
@@ -100,10 +125,17 @@ test.describe('Charter authoring and publication', () => {
 
     const firstNight = page.locator('.night-card').nth(0);
     await firstNight.getByText('Manage Night 1').click();
-    await firstNight.getByLabel('New start for Night 1 (Asia/Kolkata)').fill('2026-09-05T19:30');
-    await firstNight.getByLabel('New end for Night 1 (Asia/Kolkata)').fill('2026-09-05T21:30');
+    await firstNight
+      .getByLabel('New start for Night 1 (Asia/Kolkata)')
+      .fill(`${dateInput(1)}T19:30`);
+    await firstNight.getByLabel('New end for Night 1 (Asia/Kolkata)').fill(`${dateInput(1)}T21:30`);
     await firstNight.getByRole('button', { name: 'Reschedule' }).click();
-    await expect(firstNight.getByText('5 Sept 2026, 19:30', { exact: false })).toBeVisible();
+    const rescheduledLabel = new Intl.DateTimeFormat('en-GB', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Kolkata',
+    }).format(nightStart(1));
+    await expect(firstNight.getByText(rescheduledLabel, { exact: false })).toBeVisible();
 
     const secondNight = page.locator('.night-card').nth(1);
     await secondNight.getByText('Manage Night 2').click();
@@ -162,19 +194,19 @@ test.describe('Charter authoring and publication', () => {
     );
     expect(scheduledNights?.rows).toEqual([
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-05T14:00:00.000Z'),
+        scheduled_start: nightStart(1),
         state: 'scheduled',
       }),
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-11T14:00:00.000Z'),
+        scheduled_start: nightStart(7),
         state: 'cancelled',
       }),
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-18T14:00:00.000Z'),
+        scheduled_start: nightStart(14),
         state: 'scheduled',
       }),
       expect.objectContaining({
-        scheduled_start: new Date('2026-09-25T14:00:00.000Z'),
+        scheduled_start: nightStart(21),
         state: 'scheduled',
       }),
     ]);
@@ -191,7 +223,7 @@ test.describe('Charter authoring and publication', () => {
     const invalid = await request.post(
       `/api/houses/${seeded.first.houseId}/seasons/${seasonId}/charter`,
       {
-        headers: { cookie: ownerCookie, origin: 'http://127.0.0.1:3100' },
+        headers: { cookie: ownerCookie, origin },
         data: {
           correspondencePaceHours: 0,
           nightRecurrence: { weekday: 8, localTime: '25:00', count: 3 },
@@ -212,12 +244,12 @@ test.describe('Charter authoring and publication', () => {
       {
         headers: {
           cookie: await signedCookie(seeded.first.nonOwner.sessionToken),
-          origin: 'http://127.0.0.1:3100',
+          origin,
         },
         data: {
           title: 'Changed by a Member',
-          startsAt: '2026-09-04T00:00:00.000Z',
-          endsAt: '2026-10-02T00:00:00.000Z',
+          startsAt: seasonDay(0).toISOString(),
+          endsAt: seasonDay(28).toISOString(),
         },
       },
     );

@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -11,10 +11,10 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { test } from './support/app-origin';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
 const secret = 'e2e-better-auth-secret-at-least-32-characters';
-const origin = 'http://127.0.0.1:3100';
 const id = (value: number) => `01941f29-7c00-7000-8000-${String(value).padStart(12, '0')}`;
 const seasonId = id(4951);
 const charterId = id(4952);
@@ -310,6 +310,7 @@ test.describe('BM-048 Closing Book', () => {
   test('[BM-048] a closed Season’s book is published and every Member can read it', async ({
     browser,
     request,
+    origin,
   }) => {
     const { database: db, world: houses } = fixture();
     const { first } = houses;

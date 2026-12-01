@@ -4,6 +4,11 @@ import nextTypeScript from 'eslint-config-next/typescript';
 import { testDatabaseEnvRule } from '../../tooling/eslint-test-database-env.mjs';
 import { rejectVerifiedNudgeDeliveryAssertion } from '../../tooling/verified-nudge-delivery-lint.mjs';
 
+const restrictedSyntax = [
+  ...testDatabaseEnvRule.slice(1),
+  ...rejectVerifiedNudgeDeliveryAssertion.slice(1),
+];
+
 export default defineConfig([
   ...nextVitals,
   ...nextTypeScript,
@@ -11,10 +16,21 @@ export default defineConfig([
     files: ['**/*.{js,mjs,cjs,jsx,ts,tsx}'],
     rules: {
       'react/no-danger': 'error',
+      'no-restricted-syntax': ['error', ...restrictedSyntax],
+    },
+  },
+  {
+    files: ['e2e/**/*.ts'],
+    ignores: ['e2e/environment.ts'],
+    rules: {
       'no-restricted-syntax': [
         'error',
-        ...testDatabaseEnvRule.slice(1),
-        ...rejectVerifiedNudgeDeliveryAssertion.slice(1),
+        ...restrictedSyntax,
+        {
+          selector:
+            'Literal[value=/127[.]0[.]0[.]1:[0-9]/], TemplateElement[value.cooked=/127[.]0[.]0[.]1:[0-9]/]',
+          message: 'Use Playwright baseURL for the web server address or the E2E origin fixture.',
+        },
       ],
     },
   },

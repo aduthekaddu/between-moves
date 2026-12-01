@@ -44,7 +44,6 @@ function closingEvent(event: ClaimedOutboxEvent): ClosingEvent {
   return { houseId: event.houseId, seasonId: event.aggregateId, closingAt: instant };
 }
 
-/** Record a generation outcome without letting a diagnostics failure change the result. */
 function record(
   event: ClaimedOutboxEvent,
   outcome: ClosingBookOutcome,
@@ -74,7 +73,6 @@ export function createClosingBookConsumer(
   dependencies: ClosingBookConsumerDependencies,
 ): OutboxConsumer {
   return {
-    /** Generate the event's Season book if none exists, then publish it. */
     async consume(event) {
       let bookId: string | null = null;
       try {

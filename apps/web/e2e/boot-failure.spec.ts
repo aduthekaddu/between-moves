@@ -1,19 +1,24 @@
 import { spawn } from 'node:child_process';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { e2eEnvironment } from './environment';
+import { test } from './support/app-origin';
 
-test('[BM-003] app boot aborts and names only an invalid configuration key', async () => {
-  const environment = { ...e2eEnvironment } as NodeJS.ProcessEnv;
+test('[BM-003] app boot aborts and names only an invalid configuration key', async ({ origin }) => {
+  const environment = e2eEnvironment(origin);
   expect(environment.REALTIME_SERVER_KEY).toBeTruthy();
   // An explicit empty value stays invalid even when Next loads a local .env file.
   environment.REALTIME_SERVER_KEY = '';
 
   const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-    const child = spawn('pnpm', ['exec', 'next', 'start', '--port', '3199'], {
-      cwd: process.cwd(),
-      env: environment,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      'pnpm',
+      ['exec', 'next', 'start', '--hostname', new URL(origin).hostname, '--port', '0'],
+      {
+        cwd: process.cwd(),
+        env: { ...environment, NODE_ENV: 'production' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     let output = '';
     const timeout = setTimeout(() => {
       child.kill('SIGTERM');
@@ -37,11 +42,11 @@ test('[BM-003] app boot aborts and names only an invalid configuration key', asy
   expect(result.output).toContain('REALTIME_SERVER_KEY');
 
   const secretValues = [
-    e2eEnvironment.BETTER_AUTH_SECRET,
-    e2eEnvironment.RESEND_API_KEY,
-    e2eEnvironment.RESEND_WEBHOOK_SECRET,
-    e2eEnvironment.REALTIME_PUBLIC_KEY,
-    e2eEnvironment.ANALYSIS_WORKER_SECRET,
+    environment.BETTER_AUTH_SECRET,
+    environment.RESEND_API_KEY,
+    environment.RESEND_WEBHOOK_SECRET,
+    environment.REALTIME_PUBLIC_KEY,
+    environment.ANALYSIS_WORKER_SECRET,
   ];
   for (const value of secretValues) {
     expect(result.output).not.toContain(value);
