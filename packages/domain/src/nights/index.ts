@@ -11,6 +11,7 @@ export {
   houseLocalDate,
   houseLocalDateTimeToInstant,
   materializeNightSchedule,
+  nightFitsSeason,
   type MaterializedNight,
 } from './schedule';
 export {

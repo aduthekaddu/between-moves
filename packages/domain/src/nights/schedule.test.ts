@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { NightRecurrence } from '../seasons';
 import {
   houseDayStart,
   houseLocalDate,
   houseLocalDateTimeToInstant,
   materializeNightSchedule,
+  nightFitsSeason,
 } from './schedule';
 
 const ids = [
@@ -55,22 +57,62 @@ describe('Between Moves Night schedule materialization', () => {
     ]);
   });
 
-  it('[BM-020] still creates four local weeks when fall-back moves the last UTC instant past the absolute Season end', () => {
-    const schedule = materializeNightSchedule({
-      ids,
-      seasonStartsAt: new Date('2026-10-25T00:00:00.000Z'),
-      publishedAt: new Date('2026-10-25T00:00:00.000Z'),
-      seasonEndsAt: new Date('2026-11-22T00:00:00.000Z'),
-      recurrence: { weekday: 6, localTime: '19:30', count: 4 },
-      timeZone: 'America/Toronto',
-    });
+  it('[BM-020] refuses a Season whose last Night would start after the Season ends', () => {
+    expect(() =>
+      materializeNightSchedule({
+        ids,
+        seasonStartsAt: new Date('2026-10-25T00:00:00.000Z'),
+        publishedAt: new Date('2026-10-25T00:00:00.000Z'),
+        seasonEndsAt: new Date('2026-11-22T00:00:00.000Z'),
+        recurrence: { weekday: 6, localTime: '19:30', count: 4 },
+        timeZone: 'America/Toronto',
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: 'validation_failed',
+        message:
+          'The last Night would end after the Season ends. Choose a start date of 25 October 2026.',
+      }),
+    );
+  });
 
-    expect(schedule.map((night) => night.scheduledStart.toISOString())).toEqual([
-      '2026-10-31T23:30:00.000Z',
-      '2026-11-08T00:30:00.000Z',
-      '2026-11-15T00:30:00.000Z',
-      '2026-11-22T00:30:00.000Z',
-    ]);
+  it('[BM-020] counts a Night that ends at the Season end as inside it', () => {
+    expect(
+      nightFitsSeason(
+        {
+          scheduledStart: new Date('2026-10-01T22:00:00.000Z'),
+          scheduledEnd: new Date('2026-10-02T00:00:00.000Z'),
+        },
+        {
+          startsAt: new Date('2026-09-04T00:00:00.000Z'),
+          endsAt: new Date('2026-10-02T00:00:00.000Z'),
+        },
+      ),
+    ).toBe(true);
+    expect(
+      nightFitsSeason(
+        {
+          scheduledStart: new Date('2026-10-01T22:00:00.000Z'),
+          scheduledEnd: new Date('2026-10-02T00:00:00.001Z'),
+        },
+        {
+          startsAt: new Date('2026-09-04T00:00:00.000Z'),
+          endsAt: new Date('2026-10-02T00:00:00.000Z'),
+        },
+      ),
+    ).toBe(false);
+    expect(
+      nightFitsSeason(
+        {
+          scheduledStart: new Date('2026-09-03T23:59:59.999Z'),
+          scheduledEnd: new Date('2026-09-04T02:00:00.000Z'),
+        },
+        {
+          startsAt: new Date('2026-09-04T00:00:00.000Z'),
+          endsAt: new Date('2026-10-02T00:00:00.000Z'),
+        },
+      ),
+    ).toBe(false);
   });
 
   it('[BM-020] resolves a House-local reschedule minute to UTC', () => {
@@ -83,17 +125,24 @@ describe('Between Moves Night schedule materialization', () => {
 const fourWeeksMs = 28 * 86_400_000;
 const friday = { weekday: 5, localTime: '19:30', count: 4 } as const;
 
-function openingSchedule(startDate: string, publishedAt: Date, timeZone: string) {
+function openingSchedule(
+  startDate: string,
+  publishedAt: Date,
+  timeZone: string,
+  recurrence: NightRecurrence = friday,
+) {
   const seasonStartsAt = houseDayStart(startDate, timeZone);
   return materializeNightSchedule({
     ids,
     seasonStartsAt,
     seasonEndsAt: new Date(seasonStartsAt.getTime() + fourWeeksMs),
     publishedAt,
-    recurrence: friday,
+    recurrence,
     timeZone,
   });
 }
+
+const lateFriday = { weekday: 5, localTime: '23:30', count: 4 } as const;
 
 describe.each([
   { timeZone: 'Pacific/Pago_Pago', saturdayStart: '2026-09-05T11:00:00.000Z' },
@@ -135,8 +184,7 @@ describe.each([
     expect(() => openingSchedule('2026-09-04', publishedAt, timeZone)).toThrow(
       expect.objectContaining({
         code: 'validation_failed',
-        message:
-          'The first Night has already started. Choose a start date of 5 September 2026 or later.',
+        message: 'The first Night has already started. Choose a start date of 5 September 2026.',
       }),
     );
     expect(openingSchedule('2026-09-05', publishedAt, timeZone)[0]?.scheduledStart).toEqual(
@@ -146,8 +194,65 @@ describe.each([
 
   it('[BM-019] names today when an earlier start date put the first Night in the past', () => {
     expect(() => openingSchedule('2026-08-30', local('2026-09-10T12:00'), timeZone)).toThrow(
-      'Choose a start date of 10 September 2026 or later.',
+      'Choose a start date of 10 September 2026.',
     );
+  });
+
+  it('[BM-020] refuses a start date whose last Night would end after the Season ends, and names the next date that works', () => {
+    const publishedAt = local('2026-09-05T10:00');
+
+    expect(() => openingSchedule('2026-09-05', publishedAt, timeZone, lateFriday)).toThrow(
+      expect.objectContaining({
+        code: 'validation_failed',
+        message:
+          'The last Night would end after the Season ends. Choose a start date of 6 September 2026.',
+      }),
+    );
+    const schedule = openingSchedule('2026-09-06', publishedAt, timeZone, lateFriday);
+    expect(schedule.map((night) => night.scheduledStart)).toEqual([
+      local('2026-09-11T23:30'),
+      local('2026-09-18T23:30'),
+      local('2026-09-25T23:30'),
+      local('2026-10-02T23:30'),
+    ]);
+  });
+
+  it('[BM-019] names a start date past the day whose last Night would end after the Season', () => {
+    const publishedAt = local('2026-09-04T23:45');
+
+    expect(() => openingSchedule('2026-09-04', publishedAt, timeZone, lateFriday)).toThrow(
+      'The first Night has already started. Choose a start date of 6 September 2026.',
+    );
+    expect(() => openingSchedule('2026-09-05', publishedAt, timeZone, lateFriday)).toThrow(
+      'The last Night would end after the Season ends.',
+    );
+    expect(openingSchedule('2026-09-06', publishedAt, timeZone, lateFriday)).toHaveLength(4);
+  });
+});
+
+describe('Season opening across a fall-back', () => {
+  const timeZone = 'Europe/London';
+  const publishedAt = houseLocalDateTimeToInstant('2026-10-10T10:00', timeZone);
+
+  it('[BM-020] refuses a last Night that ends after the Season ends at 23:00 House time', () => {
+    expect(() =>
+      openingSchedule('2026-10-10', publishedAt, timeZone, {
+        weekday: 5,
+        localTime: '21:30',
+        count: 4,
+      }),
+    ).toThrow(
+      'The last Night would end after the Season ends. Choose a start date of 11 October 2026.',
+    );
+  });
+
+  it('[BM-020] opens when the last Night ends exactly at the Season end', () => {
+    const schedule = openingSchedule('2026-10-10', publishedAt, timeZone, {
+      weekday: 5,
+      localTime: '21:00',
+      count: 4,
+    });
+    expect(schedule[3]?.scheduledEnd).toEqual(new Date('2026-11-06T23:00:00.000Z'));
   });
 });
 
