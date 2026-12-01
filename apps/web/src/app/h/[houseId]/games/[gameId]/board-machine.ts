@@ -506,6 +506,13 @@ function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, backgroun
   ];
 }
 
+/** The banner a failed read raised goes once a read lands; a Move's own notice stays. */
+function withoutSyncAlert(alert: string): string {
+  return alert === SAVED_NOT_REFRESHED || alert === TAKEN_NOT_REFRESHED || alert === COULD_NOT_SYNC
+    ? ''
+    : alert;
+}
+
 function readAnswered(
   state: BoardState,
   requestId: number,
@@ -518,16 +525,19 @@ function readAnswered(
     const [applied, effects] = applySnapshot(state, snapshot, true);
     if (applied.sync.kind === 'fresh') return [applied, effects];
     const { ahead } = applied.sync;
-    return [
-      {
-        ...applied,
-        sync: {
-          ...applied.sync,
-          ahead: ahead !== null && ahead.version > snapshot.version ? ahead : null,
+    const kept = ahead !== null && ahead.version > snapshot.version ? ahead : null;
+    // A failed read left the board waiting for a snapshot; one as new as everything known repairs it.
+    if (applied.sync.kind === 'failed' && kept === null) {
+      return [
+        {
+          ...applied,
+          sync: { kind: 'fresh', reading: null },
+          alert: withoutSyncAlert(applied.alert),
         },
-      },
-      effects,
-    ];
+        effects,
+      ];
+    }
+    return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
   const background = sync.kind === 'fresh' || sync.background;
   const settle = sync.kind === 'stale' ? sync.settle : null;
@@ -551,12 +561,7 @@ function readAnswered(
   const landed: BoardState = {
     ...applied,
     sync: { kind: 'fresh', reading: null },
-    alert:
-      applied.alert === SAVED_NOT_REFRESHED ||
-      applied.alert === TAKEN_NOT_REFRESHED ||
-      applied.alert === COULD_NOT_SYNC
-        ? ''
-        : applied.alert,
+    alert: withoutSyncAlert(applied.alert),
   };
   if (sync.kind === 'stale' && sync.again) {
     const [reading, read] = readAfterAnswer(landed, null, settle);

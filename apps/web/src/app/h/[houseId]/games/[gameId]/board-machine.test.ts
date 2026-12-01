@@ -281,6 +281,51 @@ describe('board machine', () => {
     expect(placement(late.state)).toBe(e4Board);
   });
 
+  describe('an earlier read that lands after the current read failed', () => {
+    const live = { ...start, mode: 'live' as const };
+    const accepted = (version: number) => ({
+      kind: 'accepted' as const,
+      move: {
+        ply: 1,
+        uci: 'e2e4',
+        san: 'e4',
+        fenAfter: afterE4.currentFen,
+        sideToMove: 'black' as const,
+        version,
+      },
+    });
+    const failedRead = (answered: number) =>
+      run(initialBoardState(live), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'moveAnswered', requestId: 2, answer: accepted(answered) },
+        { type: 'readAnswered', requestId: 3, snapshot: null },
+      ]).state;
+
+    it('repairs the board when its snapshot is as new as everything the client knows', () => {
+      const failed = failedRead(1);
+      expect(failed.sync.kind).toBe('failed');
+      expect(failed.alert).toContain('could not be refreshed');
+
+      const { state } = run(failed, [
+        { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 3 } },
+      ]);
+      expect(state.snapshot.version).toBe(3);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(state.alert).toBe('');
+    });
+
+    it('stays failed while the Move answer knows a board the snapshot does not have', () => {
+      const failed = failedRead(2);
+      const { state } = run(failed, [
+        { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 1 } },
+      ]);
+      expect(state.snapshot.version).toBe(1);
+      expect(state.sync.kind).toBe('failed');
+      expect(liveBoard(state).version).toBe(2);
+    });
+  });
+
   it('ignores late answers that bring nothing newer, and timers for other Moves', () => {
     const staged = run(initialBoardState(start), playE4).state;
     expect(run(staged, [{ type: 'readAnswered', requestId: 9, snapshot: start }]).state).toBe(
