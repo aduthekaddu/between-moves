@@ -94,7 +94,6 @@ function logEvent(
   }
 }
 
-/** `2026-09-27` from an ISO instant, for the download's file name. */
 function exportFileName(exportedAt: string): string {
   return `between-moves-export-${exportedAt.slice(0, 10)}.json`;
 }
