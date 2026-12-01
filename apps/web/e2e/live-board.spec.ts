@@ -378,7 +378,6 @@ test.describe('[BM-042] live board', () => {
       (response) => response.url().endsWith(positionUrl()) && response.status() === 200,
     );
     await page.bringToFront();
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     const snapshot = await (await refreshed).json();
     const expectedSeconds = Math.ceil(
       (snapshot.liveClock.blackMs -
@@ -500,8 +499,8 @@ test.describe('[BM-042] live board', () => {
   }) => {
     await openGame(page);
     await page.route(`**${positionUrl()}`, (route) => route.fulfill({ status: 503, body: '{}' }));
-    // A focus while the read that follows the stream opening is still out starts no read (#137), and the
-    // poll that used to repair that is gone while the stream is open, so focus again until it does.
+    // A focus while the read that follows the stream opening is still out starts no read (#137), so
+    // focus again until it does.
     await expect(async () => {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible({
