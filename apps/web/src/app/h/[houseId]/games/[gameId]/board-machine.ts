@@ -202,13 +202,20 @@ export interface BoardAlert {
 export function boardAlert(state: BoardState): BoardAlert | null {
   const { notice, command, sync } = state;
   const retry = command.kind === 'retryable';
-  const refresh = sync.kind === 'failed';
+  // A background read of a fresh board stays fresh, so a stale background read follows a failed one.
+  // The line stays until that read lands, so a poll that fails again does not announce it again.
+  const unsynced =
+    sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
   const lines = [
     notice,
     retry ? NOT_SAVED : '',
-    !refresh ? '' : sync.settle === null ? COULD_NOT_SYNC : notRefreshed(sync.settle).alert,
+    unsynced === null
+      ? ''
+      : unsynced.settle === null
+        ? COULD_NOT_SYNC
+        : notRefreshed(unsynced.settle).alert,
   ].filter((line) => line !== '');
-  return lines.length === 0 ? null : { text: lines.join(' '), retry, refresh };
+  return lines.length === 0 ? null : { text: lines.join(' '), retry, refresh: unsynced !== null };
 }
 
 export function turnLabel(side: SideToMove): string {
@@ -466,6 +473,14 @@ function releaseStaged(state: BoardState, keepalive: boolean, env: Environment):
   return send({ ...state, command: noCommand }, state.command.command, keepalive, env);
 }
 
+/** The snapshot's Move that the command proposes, when a read already brought it in. */
+function heldMove(snapshot: MoveEntryPosition, command: SubmitCommand) {
+  const { from, to, promotion } = command.proposal;
+  return snapshot.moves.find(
+    (move) => move.ply === command.expectedPly + 1 && move.uci === `${from}${to}${promotion ?? ''}`,
+  );
+}
+
 function knownVersion(state: BoardState): number {
   return liveBoard(state).version;
 }
@@ -631,8 +646,14 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         },
         [],
       ];
-    case 'unreachable':
+    case 'unreachable': {
+      const held = heldMove(state.snapshot, command.command);
+      if (held !== undefined) {
+        const accepted: Settle = { kind: 'accepted', san: held.san };
+        return [{ ...answered, message: settledMessage(accepted, state.snapshot) }, []];
+      }
       return [{ ...answered, command: { kind: 'retryable', command: command.command } }, []];
+    }
   }
 }
 

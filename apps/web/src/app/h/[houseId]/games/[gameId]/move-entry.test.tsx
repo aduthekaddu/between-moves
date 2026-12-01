@@ -392,6 +392,55 @@ describe('live move entry', () => {
     expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
   });
 
+  it('keeps the same failed read banner while each poll reads again (#113)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let answerRead: (response: Response) => void = () => {};
+    fetchMock.mockResolvedValue(json({}, 503));
+    await mount();
+    const banner = container.querySelector('.move-entry__banner[role="alert"]');
+    expect(banner?.textContent).toContain('Could not sync the Game. Refresh before moving.');
+
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (answerRead = resolve)));
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(container.querySelector('.move-entry__banner[role="alert"]')).toBe(banner);
+    expect(buttonNamed('Refresh board')).toBeDefined();
+
+    await act(async () => answerRead(json({}, 503)));
+    expect(container.querySelector('.move-entry__banner[role="alert"]')).toBe(banner);
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (answerRead = resolve)));
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(container.querySelector('.move-entry__banner[role="alert"]')).toBe(banner);
+
+    await act(async () => answerRead(json(initial)));
+    expect(alertText()).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('shows no retry when a read that was out before the Move holds it and the send then fails (#113)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let answerRead: (response: Response) => void = () => {};
+    let failSend: (error: Error) => void = () => {};
+    await mount();
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      options?.method === 'POST'
+        ? new Promise<Response>((_, reject) => (failSend = reject))
+        : new Promise<Response>((resolve) => (answerRead = resolve)),
+    );
+    await act(async () => vi.advanceTimersByTime(3000));
+    await proposeMove();
+    expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(1);
+    await act(async () => answerRead(json(afterMove)));
+    await act(async () => failSend(new TypeError('Failed to fetch')));
+
+    expect(alertText()).toBeNull();
+    expect(container.textContent).not.toContain('Try again');
+    expect(container.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toBe(
+      'e4, white pawn',
+    );
+    expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
+    vi.useRealTimers();
+  });
+
   it('says what the board shows once Refresh board works after an accepted Move (#111)', async () => {
     await mount();
     const requests: string[] = [];
