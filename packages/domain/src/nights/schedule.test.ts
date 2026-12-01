@@ -276,3 +276,76 @@ describe('House-local calendar days', () => {
     );
   });
 });
+
+describe('A House-local minute that a spring-forward skips', () => {
+  it('[BM-020] moves to the same minute after the clock change', () => {
+    expect(houseLocalDateTimeToInstant('2026-03-08T02:30', 'America/New_York').toISOString()).toBe(
+      '2026-03-08T07:30:00.000Z',
+    );
+    expect(houseLocalDateTimeToInstant('2026-03-08T02:00', 'America/New_York').toISOString()).toBe(
+      '2026-03-08T07:00:00.000Z',
+    );
+    expect(
+      houseLocalDateTimeToInstant('2026-10-04T02:15', 'Australia/Lord_Howe').toISOString(),
+    ).toBe('2026-10-03T15:45:00.000Z');
+  });
+
+  const timeZone = 'America/New_York';
+  const sunday = { weekday: 0, localTime: '02:30', count: 4 } as const;
+  const open = (startDate: string, publishedAt: Date) => {
+    const seasonStartsAt = houseDayStart(startDate, timeZone);
+    return materializeNightSchedule({
+      ids,
+      seasonStartsAt,
+      seasonEndsAt: new Date(seasonStartsAt.getTime() + 28 * 86_400_000),
+      publishedAt,
+      recurrence: sunday,
+      timeZone,
+    });
+  };
+
+  it('[BM-020] holds a skipped Night one hour later on the House clock', () => {
+    expect(
+      open('2026-03-02', new Date('2026-03-01T08:00:00.000Z')).map((night) =>
+        night.scheduledStart.toISOString(),
+      ),
+    ).toEqual([
+      '2026-03-08T07:30:00.000Z',
+      '2026-03-15T06:30:00.000Z',
+      '2026-03-22T06:30:00.000Z',
+      '2026-03-29T06:30:00.000Z',
+    ]);
+  });
+
+  it('[BM-019] names a start date that then opens', () => {
+    const publishedAt = new Date('2026-03-01T08:00:00.000Z');
+
+    expect(() => open('2026-03-01', publishedAt)).toThrow(
+      'The first Night has already started. Choose a start date of 2 March 2026',
+    );
+    expect(open('2026-03-02', publishedAt)).toHaveLength(4);
+  });
+});
+
+describe('A House-local minute that is not on any calendar', () => {
+  it.each(['2026-02-30T10:00', '2026-04-31T10:00', '2026-06-15T24:00', '2026-06-15T10:60'])(
+    '[BM-020] refuses %s',
+    (minute) => {
+      expect(() => houseLocalDateTimeToInstant(minute, 'America/New_York')).toThrow(
+        expect.objectContaining({
+          code: 'validation_failed',
+          message: 'Night recurrence falls on an invalid local time',
+        }),
+      );
+    },
+  );
+
+  it('[BM-020] still moves a skipped minute forward and keeps a repeated one', () => {
+    expect(houseLocalDateTimeToInstant('2026-03-08T02:30', 'America/New_York').toISOString()).toBe(
+      '2026-03-08T07:30:00.000Z',
+    );
+    expect(houseLocalDateTimeToInstant('2026-11-01T01:30', 'America/New_York').toISOString()).toBe(
+      '2026-11-01T05:30:00.000Z',
+    );
+  });
+});
