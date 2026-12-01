@@ -52,7 +52,7 @@ export function AccountView({ summary }: { readonly summary: AccountSummary }) {
             <ul className="account-houses">
               {summary.houses.map((house) => (
                 <li key={house.houseId}>
-                  <a href={`/h/${encodeURIComponent(house.houseId)}`}>{house.name}</a>
+                  <Link href={`/h/${encodeURIComponent(house.houseId)}`}>{house.name}</Link>
                   <span className="account-houses__role">{ROLES[house.role]}</span>
                 </li>
               ))}
