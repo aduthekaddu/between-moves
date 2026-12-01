@@ -238,7 +238,7 @@ describe('CharterAuthoringForm', () => {
     '[BM-019] starts the chosen date at midnight in %s and retries with the date a refusal names',
     async (timeZone, saturday, sunday) => {
       const refusal =
-        'The first Night has already started. Choose a start date of 6 September 2026 or later.';
+        'The first Night has already started. Choose a start date of 6 September 2026.';
       fetchMock.mockImplementation(async (url: string) => {
         if (url.endsWith('/seasons')) return Response.json({ seasonId, state: 'draft' });
         if (url.endsWith('/charter')) return Response.json({ seasonId, version: 1 });

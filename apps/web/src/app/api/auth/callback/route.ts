@@ -1,6 +1,6 @@
-import { getConfig } from '../../../../config';
-import { getAuth } from '../../../../server/auth';
-import { verifyMagicLinkPurpose } from '../../../../server/magic-link-purpose';
+import { getConfig } from '@/config';
+import { getAuth } from '@/server/auth';
+import { verifyMagicLinkPurpose } from '@/server/magic-link-purpose';
 import { createMagicLinkCallbackHandler } from './handler';
 
 export const dynamic = 'force-dynamic';

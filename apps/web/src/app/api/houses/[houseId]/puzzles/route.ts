@@ -1,8 +1,8 @@
-import { publishHousePuzzle } from '../../../../../modules/stories/puzzles';
-import { createPuzzlePublishHandler } from '../../../../../server/puzzle-publish-handler';
-import { requireViewer } from '../../../../../server/viewer';
-import { getConfig } from '../../../../../config';
-import { getLogger } from '../../../../../server/logger';
+import { publishHousePuzzle } from '@/modules/stories/puzzles';
+import { createPuzzlePublishHandler } from '@/server/puzzle-publish-handler';
+import { requireViewer } from '@/server/viewer';
+import { getConfig } from '@/config';
+import { getLogger } from '@/server/logger';
 import { createPuzzleMetricStubs } from '@between-moves/observability';
 
 const metrics = createPuzzleMetricStubs();

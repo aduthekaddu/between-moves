@@ -99,6 +99,8 @@ A House stores its time zone as an IANA name, in IANA casing. `validateCreateHou
 pnpm time-zones:generate /usr/share/zoneinfo/tzdata.zi
 ```
 
+The command also writes `packages/domain/src/houses/current-time-zone-names.ts`, which lists the zones a browser reports under an old name, such as `Asia/Calcutta` for `Asia/Kolkata`, with each current name. `currentTimeZoneName` (`@between-moves/domain/time-zones`) uses it for the House form's blank time zone field, which sends the browser's own zone. A name the Owner types is stored as typed. The generator picks a tzdata link as a rename when `Intl` on the Node that runs it spells the current name as the old one, so run it with the Node from `.node-version`.
+
 ## Deploy
 
 Follow [ops/deploy.md](ops/deploy.md). The worker commands `trigger:dev` and `trigger:deploy` are scripts on `apps/worker`, not on the root package.

@@ -302,8 +302,7 @@ describe('PostgreSQL Season repository', () => {
 
       await expect(repository.publish(context, opening)).rejects.toMatchObject({
         code: 'validation_failed',
-        message:
-          'The first Night has already started. Choose a start date of 5 September 2026 or later.',
+        message: 'The first Night has already started. Choose a start date of 5 September 2026.',
       });
       await expect(repository.readCurrent(context)).resolves.toMatchObject({
         state: 'draft',

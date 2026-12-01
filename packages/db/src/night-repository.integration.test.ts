@@ -208,6 +208,56 @@ describe('PostgreSQL Between Moves Night schedule', () => {
     ).resolves.toMatchObject({ rows: [{ count: 0 }] });
   });
 
+  it('[BM-020] refuses a reschedule outside the Season window and writes no audit row', async () => {
+    const owner = fakeAuthorizationContext({
+      viewerId: world.first.member.userId,
+      houseId: world.first.houseId,
+    });
+    const reschedule = (auditId: string, scheduledStart: string, scheduledEnd: string) =>
+      nights.change(owner, {
+        nightId: nightIds[3],
+        auditId,
+        command: {
+          kind: 'reschedule',
+          scheduledStart: new Date(scheduledStart),
+          scheduledEnd: new Date(scheduledEnd),
+        },
+        changedAt: createdAt,
+      });
+
+    await expect(
+      reschedule(
+        '01941f29-7c00-7000-8000-000000000951',
+        '2026-10-01T23:00:00.000Z',
+        '2026-10-02T01:00:00.000Z',
+      ),
+    ).rejects.toMatchObject({
+      code: 'validation_failed',
+      message: 'A Night must start and end inside its Season',
+    });
+    await expect(
+      reschedule(
+        '01941f29-7c00-7000-8000-000000000952',
+        '2026-09-03T22:00:00.000Z',
+        '2026-09-04T00:00:00.000Z',
+      ),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    await expect(
+      database.query('select count(*)::int as count from night_audit'),
+    ).resolves.toMatchObject({ rows: [{ count: 0 }] });
+
+    await expect(
+      reschedule(
+        '01941f29-7c00-7000-8000-000000000953',
+        '2026-10-01T22:00:00.000Z',
+        '2026-10-02T00:00:00.000Z',
+      ),
+    ).resolves.toMatchObject({
+      changedNow: true,
+      night: { scheduledEnd: new Date('2026-10-02T00:00:00.000Z') },
+    });
+  });
+
   it('[BM-020] [DR-PERM-01] rejects a Member at the repository authority seam', async () => {
     const member = fakeAuthorizationContext({
       viewerId: world.first.nonOwner.userId,
