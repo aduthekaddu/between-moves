@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
-import { Piece } from '../../../../_components/piece';
+import { Piece } from '@/app/_components/piece';
 import { squareName, type BoardPiece, type BoardPieces } from './board-model';
 
 const ascendingFiles = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;

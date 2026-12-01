@@ -3,8 +3,8 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { AppMasthead } from '../../../_components/app-masthead';
-import { getConfig } from '../../../../config';
-import { readHouseClosingBook } from '../../../../modules/stories/closingBook';
+import { getConfig } from '@/config';
+import { readHouseClosingBook } from '@/modules/stories/closingBook';
 import { ClosingBookView } from './closing-book-view';
 
 export const dynamic = 'force-dynamic';

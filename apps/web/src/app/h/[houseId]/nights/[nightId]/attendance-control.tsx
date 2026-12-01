@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { postHouseCommand, problemDetail } from '../../../../_components/house-command';
+import { postHouseCommand, problemDetail } from '@/app/_components/house-command';
 
 /** The viewer's durable attendance as the server last saw it. */
 export interface RailAttendance {
