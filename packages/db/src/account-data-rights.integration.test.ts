@@ -2,6 +2,7 @@ import {
   AccountDeletionBlockedError,
   composeClosingBook,
   DomainError,
+  FORMER_MEMBER_DISPLAY_NAME,
   INVITATION_EMAIL_TOPIC,
   NIGHT_CHAT_POSTED_TOPIC,
   type AccountDeletionInput,
@@ -17,6 +18,7 @@ import { PgClosingBookRepository } from './pg-closing-book-repository';
 import { PgGameNoteRepository } from './pg-game-note-repository';
 import { PgGamePositionRepository } from './pg-game-position-repository';
 import { PgHouseChatRepository } from './pg-house-chat-repository';
+import { PgHousePuzzleRepository } from './pg-house-puzzle-repository';
 import { PgInvitationEmailDeliveryGate } from './pg-invitation-email-delivery-gate';
 import { PgSeasonRepository } from './pg-season-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
@@ -580,6 +582,54 @@ describe('BM-050 PostgreSQL account export and deletion', () => {
       houses: [{ houseId: world.first.houseId }],
     });
     await expect(accounts.readSummary(id(5099))).resolves.toBeNull();
+  });
+
+  it('uses the game display-name policy for chat, notes, and puzzles', async () => {
+    const reader = member(ada().userId);
+    const chat = new PgHouseChatRepository(database);
+    const notes = new PgGameNoteRepository(database);
+    const puzzles = new PgHousePuzzleRepository(database);
+    const games = new PgGamePositionRepository(database);
+
+    async function expectNames(state: string, name: string): Promise<void> {
+      const [chatView, notesView, puzzleBoard, game] = await Promise.all([
+        chat.readRecent(reader, nightIds[0]),
+        notes.readForGame(reader, checkmateGame),
+        puzzles.read(reader),
+        games.readGamePosition(reader, checkmateGame),
+      ]);
+      expect
+        .soft(
+          {
+            chat: chatView?.messages.find((message) => message.id === beaMessage)
+              ?.authorDisplayName,
+            note: notesView?.notes.find((note) => note.membershipId === bea().membershipId)
+              ?.authorDisplayName,
+            puzzle: puzzleBoard.published.find((puzzle) => puzzle.id === puzzleId)?.contributorName,
+            game: game?.black.name,
+          },
+          state,
+        )
+        .toEqual({ chat: name, note: name, puzzle: name, game: name });
+    }
+
+    await expectNames('active member with no snapshot', bea().displayName);
+
+    await database.query(`update memberships set status = 'left', left_at = $2 where id = $1`, [
+      bea().membershipId,
+      closedAt,
+    ]);
+    await expectNames('departed member with no snapshot', bea().displayName);
+
+    const snapshot = 'Bea at the Autumn tables';
+    await database.query(`update memberships set display_name_snapshot = $2 where id = $1`, [
+      bea().membershipId,
+      snapshot,
+    ]);
+    await expectNames('departed member with a snapshot', snapshot);
+
+    await accounts.deleteAccount(deletion(bea().userId));
+    await expectNames('deleted account with an anonymized snapshot', FORMER_MEMBER_DISPLAY_NAME);
   });
 
   it('[BM-050] removes profile data and sessions, ends memberships as left, and reads Former member', async () => {
