@@ -94,4 +94,28 @@ test.describe('client navigation', () => {
     await expect(page).toHaveURL(base);
     await expectMarkerKept(page);
   });
+
+  test('the closed New Game page sends the Member to the Season or Members page without a page load', async ({
+    page,
+  }) => {
+    const base = `/h/${world.first.houseId}`;
+    await page.goto(`${base}/games/new`);
+    await plantMarker(page);
+    const closed = page.locator('.new-game-closed__action');
+    const href = await closed.first().getAttribute('href');
+    await closed.first().click();
+    await expect(page).toHaveURL(href ?? '');
+    await expectMarkerKept(page);
+  });
+
+  test('the links around the House home move to their pages without a page load', async ({
+    page,
+  }) => {
+    const base = `/h/${world.first.houseId}`;
+    await page.goto(base);
+    await plantMarker(page);
+    await page.getByRole('link', { name: 'Open the Season table' }).click();
+    await expect(page).toHaveURL(`${base}/season`);
+    await expectMarkerKept(page);
+  });
 });
