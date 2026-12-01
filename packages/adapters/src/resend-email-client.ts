@@ -15,7 +15,7 @@ export interface ResendEmailMessage {
   readonly text: string;
 }
 
-/** [BM-030] Fixed-origin Resend request seam; bodies and addresses are never logged. */
+/** Fixed-origin Resend request seam; bodies and addresses are never logged. */
 export class ResendEmailClient {
   private readonly request: typeof fetch;
 

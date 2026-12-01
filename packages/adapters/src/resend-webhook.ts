@@ -77,7 +77,7 @@ function parsePayload(body: string, id: string): ResendWebhookEvent {
   };
 }
 
-/** [BM-008] Security §6.5 verifies Resend before parsing provider-controlled JSON. */
+/** Security §6.5 verifies Resend before parsing provider-controlled JSON. */
 export async function parseResendWebhook(input: ResendWebhookInput): Promise<ResendWebhookEvent> {
   const id = input.headers.get('svix-id');
   const timestampText = input.headers.get('svix-timestamp');
