@@ -55,7 +55,7 @@ export class PgHousePuzzleRepository {
         published_at: Date;
       }>(
         `select p.id::text, p.prompt, p.position_fen,
-                case when m.status='active' then u.display_name else 'Former member' end as contributor_name,
+                coalesce(m.display_name_snapshot, u.display_name) as contributor_name,
                 p.published_at
            from house_puzzles p
            join memberships actor on actor.house_id=p.house_id and actor.user_id=$2 and actor.status='active'

@@ -1,5 +1,5 @@
-import { cancelGameSeatCommandHandler } from '../../../../../../../server/game-seat-cancellation-handler';
-import { gameSeatCancellationHandlerDependencies } from '../../../../../../../server/games';
+import { cancelGameSeatCommandHandler } from '@/server/game-seat-cancellation-handler';
+import { gameSeatCancellationHandlerDependencies } from '@/server/games';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

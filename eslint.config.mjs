@@ -83,13 +83,14 @@ const lintedSources = [
   'apps/worker/src/**/*.ts',
   'packages/{domain,application,db,adapters,observability}/src/**/*.ts',
 ];
+const contractsSources = 'packages/contracts/src/**/*.ts';
 
 export default [
   {
     ignores: ['**/dist/**', '**/node_modules/**'],
   },
   {
-    files: lintedSources,
+    files: [...lintedSources, contractsSources],
     languageOptions: {
       parser: tsParser,
       parserOptions: {
@@ -186,7 +187,7 @@ export default [
     },
   },
   {
-    files: ['packages/observability/src/**/*.ts'],
+    files: [contractsSources, 'packages/observability/src/**/*.ts'],
     rules: {
       'no-restricted-imports': workspaceImportsAllowedFrom([]),
     },

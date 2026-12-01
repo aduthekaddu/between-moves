@@ -25,7 +25,6 @@ function errorOutcome(error: unknown): 'rejected' | 'error' {
 
 type TransitionDependencies = Pick<SeasonDependencies, 'transitions'>;
 
-/** Record a transition while suppressing recorder failures. */
 function recordTransition(
   dependencies: TransitionDependencies,
   observation: Parameters<SeasonDependencies['transitions']['record']>[0],
