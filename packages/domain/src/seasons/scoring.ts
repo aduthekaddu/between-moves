@@ -188,6 +188,7 @@ export function scoreCompletedGame(
   ];
 }
 
+/** [DR-SCORE-05/08] Apply the fixed qualified-Night award. */
 export function nightAttendanceScore(nightId: string, membershipId: string): SeasonScoreAward {
   const sourceKey = nightAttendanceSourceKey(nightId);
   return {

@@ -73,6 +73,7 @@ function validateTimeZone(value: string): string {
   return timeZone;
 }
 
+/** [DR-HOUSE-01] Validate server-authoritative House creation input. */
 export function validateCreateHouseCommand(
   command: CreateHouseCommand,
 ): ValidatedCreateHouseCommand {
