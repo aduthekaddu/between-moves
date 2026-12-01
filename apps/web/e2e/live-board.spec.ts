@@ -240,6 +240,13 @@ test.describe('[BM-042] live board', () => {
     await page.setExtraHTTPHeaders({
       cookie: await signedCookie(seeded.switchingMember.sessionToken),
     });
+    // The page polls every 3 s. Stop that timer here, so a read after the publish can only come
+    // from the stream.
+    await page.addInitScript(() => {
+      const setInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
+        timeout === 3000 ? 0 : setInterval(handler, timeout, ...args)) as typeof window.setInterval;
+    });
     const tokenResponse = page.waitForResponse((response) =>
       response.url().endsWith(`/api/houses/${seeded.first.houseId}/games/${gameId}/realtime-token`),
     );
@@ -283,8 +290,8 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    // The opening read has landed, so the next poll is 15 s away. One publish must change the
-    // board and start a Game read well inside that, which only the stream can do.
+    // The poll is stopped and the opening read has landed. One publish must change the board and
+    // start a Game read, which only the stream can do.
     const readAfterEvent = page.waitForRequest(isGameRead, { timeout: 2_000 });
     await publishMoveAccepted(page, origin);
     await readAfterEvent;
@@ -376,7 +383,6 @@ test.describe('[BM-042] live board', () => {
       (response) => response.url().endsWith(positionUrl()) && response.status() === 200,
     );
     await page.bringToFront();
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     const snapshot = await (await refreshed).json();
     const expectedSeconds = Math.ceil(
       (snapshot.liveClock.blackMs -

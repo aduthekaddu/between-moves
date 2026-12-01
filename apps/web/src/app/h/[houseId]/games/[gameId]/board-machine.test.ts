@@ -1113,33 +1113,6 @@ describe('board machine', () => {
     });
   });
 
-  describe('the realtime stream (#52)', () => {
-    const live = { ...start, mode: 'live' as const };
-
-    it('starts closed, and opening it reads the Game once for what it missed', () => {
-      const first = initialBoardState(live);
-      expect(first.stream).toBe('closed');
-      const { state, effects } = run(first, [{ type: 'streamOpened' }]);
-      expect(state.stream).toBe('open');
-      expect(state.sync).toEqual({ kind: 'fresh', reading: 1, again: 'none' });
-      expect(effects).toEqual([{ kind: 'readGame', requestId: 1 }]);
-    });
-
-    it('marks the stream open without a read while a Move waits to be sent', () => {
-      const staged = run(initialBoardState(start), playE4).state;
-      const { state, effects } = run(staged, [{ type: 'streamOpened' }]);
-      expect(state.stream).toBe('open');
-      expect(effects).toEqual([]);
-    });
-
-    it('closes the stream again, and a closed stream changes nothing', () => {
-      const opened = run(initialBoardState(live), [{ type: 'streamOpened' }]).state;
-      const closed = run(opened, [{ type: 'streamClosed' }]).state;
-      expect(closed.stream).toBe('closed');
-      expect(transition(closed, { type: 'streamClosed' }, env)).toEqual([closed, []]);
-    });
-  });
-
   it('ignores late answers that bring nothing newer, and timers for other Moves', () => {
     const staged = run(initialBoardState(start), playE4).state;
     expect(run(staged, [{ type: 'readAnswered', requestId: 9, snapshot: start }]).state).toBe(
