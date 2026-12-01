@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { opaqueRealtimeChannelId, signRealtimePublish } from '@between-moves/adapters';
 import { createDatabase, type Database } from '@between-moves/db/database';
@@ -135,18 +136,15 @@ async function seedMoveThroughCommand(
   expect(response.status()).toBe(200);
 }
 
-let eventNumber = 0;
-
 /** What the outbox worker does after a Move commits: a signed publish onto the Game's channel. */
 async function publishMoveAccepted(page: Page, origin: string): Promise<void> {
   const serverKey = e2eEnvironment(origin).REALTIME_SERVER_KEY!;
   const seeded = fixture();
-  eventNumber += 1;
   const body = JSON.stringify({
-    id: `01941f29-7c00-7000-8000-${String(900_000 + eventNumber).padStart(12, '0')}`,
+    id: randomUUID(),
     channel: opaqueRealtimeChannelId(serverKey, 'game', seeded.first.houseId, gameId),
     name: 'game.move-accepted',
-    sequence: String(eventNumber),
+    sequence: String(Date.now()),
     data: { houseId: seeded.first.houseId, aggregateId: gameId },
     occurredAt: new Date().toISOString(),
   });
@@ -167,6 +165,10 @@ function clockSeconds(text: string | null): number {
 
 function positionUrl() {
   return `/api/houses/${fixture().first.houseId}/games/${gameId}`;
+}
+
+function isGameRead(message: { url(): string }): boolean {
+  return message.url().endsWith(positionUrl());
 }
 
 async function submitE4(page: Page) {
@@ -249,10 +251,12 @@ test.describe('[BM-042] live board', () => {
     const streamResponse = page.waitForResponse((response) =>
       response.url().includes(`/api/houses/${seeded.first.houseId}/games/${gameId}/live?token=`),
     );
+    const openingRead = page.waitForResponse(isGameRead);
     const response = await page.goto(`/h/${seeded.first.houseId}/games/${gameId}/live`);
     expect(response?.status()).toBe(200);
     expect((await tokenResponse).status()).toBe(200);
     expect((await streamResponse).status()).toBe(200);
+    await openingRead;
     await expect(page.getByText("Only seated players can move. You're spectating.")).toBeVisible();
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
@@ -284,10 +288,15 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
+    // The opening read has landed, so the next poll is 15 s away. One publish must change the
+    // board and start a Game read well inside that, which only the stream can do.
+    const readAfterEvent = page.waitForRequest(isGameRead, { timeout: 2_000 });
     await publishMoveAccepted(page, origin);
+    await readAfterEvent;
     await expect(page.locator('[data-square="e4"]')).toHaveAttribute(
       'aria-label',
       'e4, white pawn',
+      { timeout: 2_000 },
     );
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await page.screenshot({
