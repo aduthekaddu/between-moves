@@ -241,11 +241,17 @@ test.describe('[BM-042] live board', () => {
       cookie: await signedCookie(seeded.switchingMember.sessionToken),
     });
     // The page polls every 3 s. Stop that timer here, so a read after the publish can only come
-    // from the stream.
+    // from the stream. The script counts what it swallows, and the test asserts that count, so a
+    // changed poll interval fails here and does not let the poll supply the read.
     await page.addInitScript(() => {
+      const swallowed = { count: 0 };
+      Object.assign(window, { swallowedPolls: swallowed });
       const setInterval = window.setInterval.bind(window);
-      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
-        timeout === 3000 ? 0 : setInterval(handler, timeout, ...args)) as typeof window.setInterval;
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        if (timeout !== 3000) return setInterval(handler, timeout, ...args);
+        swallowed.count += 1;
+        return 0;
+      }) as typeof window.setInterval;
     });
     const tokenResponse = page.waitForResponse((response) =>
       response.url().endsWith(`/api/houses/${seeded.first.houseId}/games/${gameId}/realtime-token`),
@@ -259,6 +265,12 @@ test.describe('[BM-042] live board', () => {
     expect((await tokenResponse).status()).toBe(200);
     expect((await streamResponse).status()).toBe(200);
     await openingRead;
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { swallowedPolls: { count: number } }).swallowedPolls.count,
+      ),
+      'the init script stopped the 3 s live poll exactly once',
+    ).toBe(1);
     await expect(page.getByText("Only seated players can move. You're spectating.")).toBeVisible();
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
