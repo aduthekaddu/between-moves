@@ -13,7 +13,6 @@ export interface NightAttendanceEventRecorderOptions {
   readonly requestId: string;
 }
 
-/** [BM-033] Record metadata-only attendance scoring-source emission. */
 export function createNightAttendanceEventRecorder(options: NightAttendanceEventRecorderOptions) {
   return {
     record(observation: NightAttendanceEventObservation): void {

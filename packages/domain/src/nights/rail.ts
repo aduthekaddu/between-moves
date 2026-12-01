@@ -290,20 +290,22 @@ export type NightRailReadOrder = 'same-or-newer' | 'older' | 'mixed';
 
 /**
  * [BM-038] Order a rail read against the rail on screen by the Night sequence and every Game
- * sequence both hold. A mixed read is newer on one and older on another, so neither side is whole.
+ * sequence both hold. A Game only the read holds is news the screen lacks, so it counts as ahead.
+ * A mixed read is ahead on one part and behind on another, so neither side is whole.
  */
 export function compareNightRailReads(
   incoming: NightRailSnapshot,
   current: NightRailSnapshot,
 ): NightRailReadOrder {
-  const pairs: (readonly [bigint, bigint])[] = [[incoming.nightSequence, current.nightSequence]];
+  let ahead = incoming.nightSequence > current.nightSequence;
+  let behind = incoming.nightSequence < current.nightSequence;
   for (const game of [...incoming.activeBoards, ...incoming.recentResults]) {
     const shown = boardById(current, game.gameId);
-    if (shown !== undefined) pairs.push([game.sequence, shown.sequence]);
+    if (shown === undefined || game.sequence > shown.sequence) ahead = true;
+    else if (game.sequence < shown.sequence) behind = true;
   }
-  const older = pairs.some(([read, shown]) => read < shown);
-  if (!older) return 'same-or-newer';
-  return pairs.some(([read, shown]) => read > shown) ? 'mixed' : 'older';
+  if (!behind) return 'same-or-newer';
+  return ahead ? 'mixed' : 'older';
 }
 
 /** [BM-038] Night aggregate sequence committed with start/end outbox events. */

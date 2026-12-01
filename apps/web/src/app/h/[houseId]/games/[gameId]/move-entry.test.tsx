@@ -111,6 +111,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  delete (document as { elementFromPoint?: unknown }).elementFromPoint;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -130,6 +131,33 @@ async function click(selector: string) {
 async function proposeMove() {
   await click('[data-square="e2"]');
   await click('[data-square="e4"]');
+}
+
+function alertText() {
+  return container.querySelector('.move-entry__banner[role="alert"]')?.textContent ?? null;
+}
+
+function liveStatus() {
+  return container.querySelector('[aria-live="polite"]')?.textContent;
+}
+
+/** Drags the piece on `from` with a mouse and lets go over `to`. */
+async function drag(from: string, to: string) {
+  const piece = container.querySelector<HTMLElement>(`[data-square="${from}"]`)!;
+  const target = container.querySelector<HTMLElement>(`[data-square="${to}"]`);
+  document.elementFromPoint = () => target;
+  const pointer = (type: string, x: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      button: 0,
+      pointerId: 1,
+      pointerType: 'mouse',
+      clientX: x,
+      clientY: 0,
+    });
+  await act(async () => piece.dispatchEvent(pointer('pointerdown', 0)));
+  await act(async () => piece.dispatchEvent(pointer('pointermove', 40)));
+  await act(async () => piece.dispatchEvent(pointer('pointerup', 40)));
 }
 
 describe('live move entry', () => {
@@ -335,7 +363,9 @@ describe('live move entry', () => {
     expect(container.querySelector('[data-movable]')).toBeNull();
 
     await click('.move-entry__banner button');
+    expect(requests).toEqual(['POST', 'GET', 'GET']);
     await act(async () => read(json(afterMove)));
+    expect(requests).toEqual(['POST', 'GET', 'GET']);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toBe(
       'e4, white pawn',
@@ -343,6 +373,106 @@ describe('live move entry', () => {
     expect(container.querySelector('[data-testid="turn-status"]')?.textContent).toBe(
       'Black to move',
     );
+    expect(liveStatus()).toBe('Your Move reached the server. Black to move.');
+  });
+
+  it('keeps Try again when a focus read finds the Game where the failed Move left it (#102)', async () => {
+    await mount();
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      options?.method === 'POST'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve(json(initial)),
+    );
+    await proposeMove();
+    expect(alertText()).toContain("Your last change wasn't saved");
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(alertText()).toContain("Your last change wasn't saved");
+    await act(async () => buttonNamed('Try again').click());
+    expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
+  });
+
+  it('keeps the same failed read banner while each poll reads again (#113)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let answerRead: (response: Response) => void = () => {};
+    fetchMock.mockResolvedValue(json({}, 503));
+    await mount();
+    const banner = container.querySelector('.move-entry__banner[role="alert"]');
+    expect(banner?.textContent).toContain('Could not sync the Game. Refresh before moving.');
+
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (answerRead = resolve)));
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(container.querySelector('.move-entry__banner[role="alert"]')).toBe(banner);
+    expect(buttonNamed('Refresh board')).toBeDefined();
+
+    await act(async () => answerRead(json({}, 503)));
+    expect(container.querySelector('.move-entry__banner[role="alert"]')).toBe(banner);
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (answerRead = resolve)));
+    await act(async () => vi.advanceTimersByTime(3000));
+    expect(container.querySelector('.move-entry__banner[role="alert"]')).toBe(banner);
+
+    await act(async () => answerRead(json(initial)));
+    expect(alertText()).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('shows no retry when a read that was out before the Move holds it and the send then fails (#113)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let answerRead: (response: Response) => void = () => {};
+    let failSend: (error: Error) => void = () => {};
+    await mount();
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      options?.method === 'POST'
+        ? new Promise<Response>((_, reject) => (failSend = reject))
+        : new Promise<Response>((resolve) => (answerRead = resolve)),
+    );
+    await act(async () => vi.advanceTimersByTime(3000));
+    await proposeMove();
+    expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(1);
+    await act(async () => answerRead(json(afterMove)));
+    await act(async () => failSend(new TypeError('Failed to fetch')));
+
+    expect(alertText()).toBeNull();
+    expect(container.textContent).not.toContain('Try again');
+    expect(container.querySelector('[data-square="e4"]')?.getAttribute('aria-label')).toBe(
+      'e4, white pawn',
+    );
+    expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
+    vi.useRealTimers();
+  });
+
+  it('says what the board shows once Refresh board works after an accepted Move (#111)', async () => {
+    await mount();
+    const requests: string[] = [];
+    let reads = 0;
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+      requests.push(options?.method ?? 'GET');
+      if (options?.method === 'POST') {
+        return Promise.resolve(
+          json(
+            {
+              ply: 1,
+              uci: 'e2e4',
+              san: 'e4',
+              fenAfter: afterMove.currentFen,
+              sideToMove: 'black',
+              version: 1,
+            },
+            201,
+          ),
+        );
+      }
+      reads += 1;
+      return Promise.resolve(reads === 1 ? json({}, 503) : json(afterMove));
+    });
+    await proposeMove();
+    expect(alertText()).toContain('The Move was saved, but the full Game could not be refreshed.');
+    expect(liveStatus()).toBe('Move accepted: e4. Refresh the Game before moving again.');
+
+    await act(async () => buttonNamed('Refresh board').click());
+    expect(requests).toEqual(['POST', 'GET', 'GET']);
+    expect(alertText()).toBeNull();
+    expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
   });
 
   it('reads the Game when a flag fall comes back unreadable (#65)', async () => {
@@ -677,6 +807,50 @@ describe('correspondence move entry', () => {
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(container.textContent).toContain('Could not sync the Game. Refresh before moving.');
     expect(square('e2')?.getAttribute('aria-label')).toBe('e2, white pawn');
+  });
+
+  it('keeps Try again when a failed read is followed by a good one and the Move is not saved (#102)', async () => {
+    await mount(correspondence);
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      options?.method === 'POST'
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve(json({}, 503)),
+    );
+    await proposeMove();
+    await act(async () => vi.advanceTimersByTime(UNDO_WINDOW_MS));
+    expect(alertText()).toContain("Your last change wasn't saved");
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(alertText()).toContain('Could not sync the Game.');
+
+    fetchMock.mockResolvedValue(json(correspondence));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(alertText()).toContain("Your last change wasn't saved");
+    expect(alertText()).not.toContain('Could not sync');
+    expect(square('e2')?.getAttribute('aria-label')).toBe('e2, white pawn');
+
+    await act(async () => buttonNamed('Try again').click());
+    expect(posts()).toHaveLength(2);
+    expect(postedBody(1).clientCommandId).toBe(postedBody(0).clientCommandId);
+  });
+
+  it.each([
+    ['plays a dragged Move', 'd4', 'You played d4'],
+    ['drops a piece back on its square', 'd2', 'd2 selected'],
+  ])('clears an old alert when the player %s, as a tap does (#104)', async (_, to, status) => {
+    await mount(correspondence);
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      Promise.resolve(
+        options?.method === 'POST' ? json({ code: 'illegal_move' }, 422) : json(correspondence),
+      ),
+    );
+    await proposeMove();
+    await act(async () => vi.advanceTimersByTime(UNDO_WINDOW_MS));
+    expect(alertText()).toContain('That Move is not legal');
+
+    await drag('d2', to);
+    expect(container.textContent + (liveStatus() ?? '')).toContain(status);
+    expect(alertText()).toBeNull();
   });
 
   it('marks the check a staged Move gives', async () => {

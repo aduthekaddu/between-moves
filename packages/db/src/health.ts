@@ -45,14 +45,13 @@ function safeErrorCode(error: unknown): string | undefined {
   return typeof code === 'string' && /^[A-Z0-9_]+$/i.test(code) ? code : undefined;
 }
 
-/** [BM-004] Report utilization as a bounded, low-cardinality gauge value. */
 export function poolSaturation(pool: HealthPool): number {
   if (pool.maxConnections <= 0) return 0;
   const activeConnections = pool.totalCount - pool.idleCount;
   return Math.min(1, Math.max(0, activeConnections / pool.maxConnections));
 }
 
-/** [BM-004] Probe PostgreSQL without throwing or serializing connection details. */
+/** Probe PostgreSQL without throwing or serializing connection details. */
 export async function checkDatabaseHealth(
   pool: HealthPool,
   dependencies: { readonly logger?: DatabaseLogger; readonly gauge?: Gauge } = {},

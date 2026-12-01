@@ -4,7 +4,6 @@ import type {
   ReadGamePositionQuery,
 } from '@between-moves/domain';
 
-/** [BM-027] [DR-SEC-01] Authorize and read one route-scoped canonical Game position. */
 export async function readGamePosition(
   query: ReadGamePositionQuery,
   dependencies: ReadGamePositionDependencies,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boardAlert,
   initialBoardState,
   liveBoard,
   shownPosition,
@@ -105,7 +106,13 @@ describe('board machine', () => {
 
   it('shows the newest board after a failed send, not the board from before it (#63)', () => {
     const live = { ...start, mode: 'live' as const };
-    const elsewhere = { ...afterE4, mode: 'live' as const, version: 2 };
+    const elsewhere: MoveEntryPosition = {
+      ...afterE4,
+      mode: 'live',
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b KQkq - 0 1'),
+      version: 2,
+      moves: [{ ply: 1, uci: 'e2e3', san: 'e3' }],
+    };
     const { state } = run(initialBoardState(live), [
       ...playE4,
       { type: 'refreshRequested' },
@@ -113,7 +120,7 @@ describe('board machine', () => {
       { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
     ]);
     expect(state.command.kind).toBe('retryable');
-    expect(placement(state)).toBe(e4Board);
+    expect(placement(state)).toBe('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR');
     expect(liveBoard(state).version).toBe(2);
   });
 
@@ -192,26 +199,128 @@ describe('board machine', () => {
     });
   });
 
-  it('keeps a retried send in flight if a previously open promotion is chosen', () => {
+  it('drops a failed send and its alert when a drag opens a promotion, as a tap does (#104)', () => {
     const promotionStart = {
       ...start,
       currentFen: requireFen('4k3/P7/8/8/8/8/4P3/4K3 w - - 0 1'),
     };
-    const { state: picking } = run(initialBoardState(promotionStart), [
+    const { state: failed } = run(initialBoardState(promotionStart), [
       ...playE4,
       { type: 'undoWindowEnded', clientCommandId: 'c1' },
       { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+    ]);
+    expect(boardAlert(failed)).toMatchObject({ retry: true });
+    const picking = run(failed, [
+      { type: 'dragStarted', square: 'a7' },
       { type: 'pieceDropped', from: 'a7', to: 'a8', commandId: 'c2' },
-    ]);
+    ]).state;
     expect(picking.selection.kind).toBe('promotion');
-    const retried = run(picking, [{ type: 'retryPressed' }]);
-    expect(retried.effects).toMatchObject([
-      { kind: 'sendMove', requestId: 2, command: { clientCommandId: 'c1' } },
+    expect(boardAlert(picking)).toBeNull();
+    expect(run(picking, [{ type: 'retryPressed' }]).effects).toEqual([]);
+    const chosen = run(picking, [{ type: 'promotionChosen', piece: 'q', commandId: 'c2' }]);
+    expect(chosen.state.command).toMatchObject({
+      kind: 'staged',
+      command: { clientCommandId: 'c2', proposal: { from: 'a7', to: 'a8', promotion: 'q' } },
+    });
+  });
+
+  it('keeps the not-saved alert and the failed read alert apart, each while its state lasts (#102)', () => {
+    const failedSend = run(initialBoardState(start), [
+      ...playE4,
+      { type: 'undoWindowEnded', clientCommandId: 'c1' },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 2, snapshot: null },
+    ]).state;
+    expect(boardAlert(failedSend)).toEqual({
+      text: "Something went wrong. Your last change wasn't saved — try again. Could not sync the Game. Refresh before moving.",
+      retry: true,
+      refresh: true,
+    });
+    const synced = run(failedSend, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 3, snapshot: start },
+    ]).state;
+    expect(boardAlert(synced)).toEqual({
+      text: "Something went wrong. Your last change wasn't saved — try again.",
+      retry: true,
+      refresh: false,
+    });
+  });
+
+  it('shows no not-saved line once a newer snapshot drops the retry it described', () => {
+    const live = { ...start, mode: 'live' as const };
+    const failedSend = run(initialBoardState(live), [
+      ...playE4,
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+    ]).state;
+    expect(boardAlert(failedSend)).toMatchObject({ retry: true });
+    const { state } = run(failedSend, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 2, snapshot: { ...live, version: 5 } },
     ]);
-    const chosen = run(retried.state, [{ type: 'promotionChosen', piece: 'q', commandId: 'c2' }]);
-    expect(chosen.state.command).toEqual(retried.state.command);
-    expect(chosen.effects).toEqual([]);
-    expect(chosen.state.selection.kind).toBe('none');
+    expect(state.command.kind).toBe('none');
+    expect(boardAlert(state)).toBeNull();
+  });
+
+  it('keeps the failed read line while the poll that follows a failed read is out', () => {
+    const live = { ...start, mode: 'live' as const };
+    const failed = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 1, snapshot: null },
+    ]).state;
+    expect(boardAlert(failed)).toMatchObject({ refresh: true });
+    const polling = run(failed, [{ type: 'reconcileWanted', background: true }]).state;
+    expect(polling.sync).toMatchObject({ kind: 'stale', reading: 2 });
+    expect(boardAlert(polling)).toEqual(boardAlert(failed));
+    const stillFailing = run(polling, [
+      { type: 'readAnswered', requestId: 2, snapshot: null },
+    ]).state;
+    expect(boardAlert(stillFailing)).toEqual(boardAlert(failed));
+    const landed = run(polling, [{ type: 'readAnswered', requestId: 2, snapshot: live }]).state;
+    expect(boardAlert(landed)).toBeNull();
+  });
+
+  it('drops the retry when a read that was out before the send holds the Move (#113)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const sending = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+    ]);
+    expect(sending.state.command.kind).toBe('sending');
+    const landed = run(sending.state, [
+      { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live' } },
+    ]).state;
+    const failed = run(landed, [
+      { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+    ]).state;
+    expect(failed.command.kind).toBe('none');
+    expect(boardAlert(failed)).toBeNull();
+    expect(placement(failed)).toBe(e4Board);
+    const later = run(failed, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 3, snapshot: { ...afterE4, mode: 'live' } },
+      { type: 'retryPressed' },
+    ]);
+    expect(boardAlert(later.state)).toBeNull();
+    expect(later.effects.filter((effect) => effect.kind === 'sendMove')).toHaveLength(0);
+  });
+
+  it('keeps the retry when the board holds a different Move than the unsent one', () => {
+    const live = { ...start, mode: 'live' as const };
+    const elsewhere: MoveEntryPosition = {
+      ...afterE4,
+      mode: 'live',
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b KQkq - 0 1'),
+      moves: [{ ply: 1, uci: 'e2e3', san: 'e3' }],
+    };
+    const failed = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'readAnswered', requestId: 1, snapshot: elsewhere },
+      { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+    ]).state;
+    expect(failed.command.kind).toBe('retryable');
   });
 
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
@@ -305,14 +414,16 @@ describe('board machine', () => {
     it('repairs the board when its snapshot is as new as everything the client knows', () => {
       const failed = failedRead(1);
       expect(failed.sync.kind).toBe('failed');
-      expect(failed.alert).toContain('could not be refreshed');
+      expect(boardAlert(failed)?.text).toContain('could not be refreshed');
+      expect(failed.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
 
       const { state } = run(failed, [
         { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 3 } },
       ]);
       expect(state.snapshot.version).toBe(3);
       expect(state.sync).toEqual({ kind: 'fresh', reading: null });
-      expect(state.alert).toBe('');
+      expect(boardAlert(state)).toBeNull();
+      expect(state.message).toBe('Move accepted: e4. Black to move.');
     });
 
     it('stays failed while the Move answer knows a board the snapshot does not have', () => {

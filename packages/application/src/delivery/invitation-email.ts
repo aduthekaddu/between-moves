@@ -14,7 +14,7 @@ function sealedPayload(event: ClaimedOutboxEvent): string {
   return event.payload.sealed;
 }
 
-/** [BM-030] Delivers encrypted Invitation email with provider event-ID deduplication. */
+/** Delivers encrypted Invitation email with provider event-ID deduplication. */
 export function createInvitationEmailConsumer(dependencies: {
   readonly codec: InvitationEmailDeliveryCodec;
   readonly invitations: InvitationEmailDeliveryGate;

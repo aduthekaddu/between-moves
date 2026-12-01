@@ -47,7 +47,7 @@ function parseHouseHome(row: HouseHomeRow): HouseHome {
   };
 }
 
-/** [BM-013] [DR-MEM-04] Read through House, viewer, and active-membership predicates. */
+/** Read through House, viewer, and active-membership predicates. */
 export class PgHouseHomeRepository implements HouseHomeReadRepository {
   constructor(private readonly database: Pool) {}
 

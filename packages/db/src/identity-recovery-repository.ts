@@ -12,7 +12,7 @@ interface RevocationRow {
   readonly revoked_session_count: number;
 }
 
-/** [BM-010] [DR-ID-02] PostgreSQL authority for account recovery and session revocation. */
+/** PostgreSQL authority for account recovery and session revocation. */
 export class PgIdentityRecoveryRepository
   implements
     AccountRecoveryReader,

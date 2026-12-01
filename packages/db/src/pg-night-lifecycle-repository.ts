@@ -124,7 +124,6 @@ async function applyLifecycle(
   return { night, changedNow: true };
 }
 
-/** [BM-035] [DR-NIGHT-01/03] [DR-PERM-02] Start, end, and temporary Night host assignment. */
 export class PgNightLifecycleRepository
   implements NightLifecycleRepository, HouseNightHostAssignmentRepository
 {
