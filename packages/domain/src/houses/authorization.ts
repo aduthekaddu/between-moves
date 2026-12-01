@@ -106,7 +106,7 @@ export class HouseAuthorizationDeniedError extends AuthorizationDeniedError {
   }
 }
 
-/** [BM-012] [DR-PERM-01..03] Evaluate one active House membership against the matrix. */
+/** [DR-PERM-01..03] Evaluate one active House membership against the matrix. */
 export function houseAuthorizationDenialReason(
   action: HouseAuthorizationEvaluation,
   membership: HouseAuthorizationMembership,

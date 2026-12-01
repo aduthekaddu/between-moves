@@ -6,11 +6,10 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const id = (number: number) => `01941f29-7c00-7000-8000-${String(number).padStart(12, '0')}`;
 let database: Database | undefined;
 let world: TwoHousesWithMembers | undefined;
@@ -89,7 +88,7 @@ test.describe('BM-046 House Puzzle publication', () => {
     page,
   }) => {
     const first = world!.first;
-    const cookie = `between-moves.session_token=${first.member.sessionToken}.${await makeSignature(first.member.sessionToken, secret)}`;
+    const cookie = await signedCookie(first.member.sessionToken);
     await page.setExtraHTTPHeaders({ cookie });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/h/${first.houseId}/puzzles`);

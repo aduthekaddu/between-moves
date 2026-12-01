@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element -- Native images avoid Next/Image inline styles under strict CSP. */
 import type { HouseHome } from '@between-moves/domain';
-import knightsDuel from '../../../../_art/knights-duel.webp';
-import { AppMasthead } from '../../../../_components/app-masthead';
+import knightsDuel from '@/app/_art/knights-duel.webp';
+import { AppMasthead } from '@/app/_components/app-masthead';
 import { NewGameForm, type Opponent } from './new-game-form';
 
 /** [BM-022] The page around the seat form: a Season must be running before anyone can play. */

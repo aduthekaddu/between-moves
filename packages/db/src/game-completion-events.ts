@@ -16,7 +16,7 @@ export interface CompletionEventInput {
   readonly firstSequence: bigint;
 }
 
-/** [BM-028] Completion, scoring, and optional analysis signals share the state transaction. */
+/** Completion, scoring, and optional analysis signals share the state transaction. */
 export async function enqueueGameCompletionEvents(
   context: AuthorizationContext,
   input: CompletionEventInput,

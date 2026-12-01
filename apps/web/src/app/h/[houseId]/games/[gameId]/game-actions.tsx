@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { postHouseCommand, problemDetail } from '../../../../_components/house-command';
+import { postHouseCommand, problemDetail } from '@/app/_components/house-command';
 import { generateClientCommandId } from './client-command-id';
 import { viewerMembershipId, type MoveEntryPosition } from './move-entry-wire';
 

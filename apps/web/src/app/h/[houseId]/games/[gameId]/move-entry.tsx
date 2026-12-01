@@ -3,7 +3,7 @@
 import { isGameRealtimeTopic, type ChessSquare, type SideToMove } from '@between-moves/domain';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { Piece } from '../../../../_components/piece';
+import { Piece } from '@/app/_components/piece';
 import {
   boardAlert,
   canMove as boardTakesMove,

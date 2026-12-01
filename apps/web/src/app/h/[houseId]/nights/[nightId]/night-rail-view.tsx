@@ -6,8 +6,8 @@ import type {
 } from '@between-moves/contracts';
 import { NIGHT_ATTENDANCE_THRESHOLD_SECONDS } from '@between-moves/domain';
 import { useEffect, useRef, useState } from 'react';
-import { AppMasthead } from '../../../../_components/app-masthead';
-import { Piece } from '../../../../_components/piece';
+import { AppMasthead } from '@/app/_components/app-masthead';
+import { Piece } from '@/app/_components/piece';
 import { parseFenPieces, squareName } from '../../games/[gameId]/board-model';
 import { AttendanceControl, type RailAttendance } from './attendance-control';
 import {

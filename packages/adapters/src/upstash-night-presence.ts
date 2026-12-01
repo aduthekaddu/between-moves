@@ -53,7 +53,7 @@ function publicIdentity(entry: StoredPresenceEntry): SignedRealtimePresence {
   };
 }
 
-/** [BM-039] Shared, expiring Night presence for serverless and multi-instance deployments. */
+/** Shared, expiring Night presence for serverless and multi-instance deployments. */
 export class UpstashNightPresenceStore implements NightPresenceRepository {
   private readonly client: NightPresenceRedisClient;
 

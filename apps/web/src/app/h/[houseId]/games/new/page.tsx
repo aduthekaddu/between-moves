@@ -2,11 +2,11 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { getConfig } from '../../../../../config';
-import { getHouseRoster } from '../../../../../modules/houses/roster';
-import { getHouseHome } from '../../../../../server/house-home';
-import { getScheduledNights } from '../../../../../server/nights';
-import { getHouseSeason } from '../../../../../server/seasons';
+import { getConfig } from '@/config';
+import { getHouseRoster } from '@/modules/houses/roster';
+import { getHouseHome } from '@/server/house-home';
+import { getScheduledNights } from '@/server/nights';
+import { getHouseSeason } from '@/server/seasons';
 import { NewGameView } from './new-game-view';
 
 export const dynamic = 'force-dynamic';

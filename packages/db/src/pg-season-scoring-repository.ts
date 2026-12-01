@@ -287,7 +287,6 @@ async function enqueueScoringResult(
   );
 }
 
-/** [BM-034] [DR-SCORE-01..08] PostgreSQL ledger, cap, source, and standings adapter. */
 export class PgSeasonScoringRepository implements SeasonScoringRepository {
   constructor(private readonly database: Pool) {}
 

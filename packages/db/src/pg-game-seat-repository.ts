@@ -185,7 +185,7 @@ async function createInTransaction(
   };
 }
 
-/** [BM-022] House-scoped atomic Game/Open-seat transaction. */
+/** House-scoped atomic Game/Open-seat transaction. */
 export class PgGameSeatRepository implements GameSeatCreationRepository {
   constructor(private readonly database: Pool) {}
 

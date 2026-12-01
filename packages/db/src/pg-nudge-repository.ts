@@ -63,7 +63,6 @@ async function lockCurrentNudge(client: PoolClient, nudge: DueNudge, now: Date):
   return result.rowCount === 1;
 }
 
-/** [BM-029] PostgreSQL scan and atomic Nudge/outbox natural-key adapter. */
 export class PgNudgeRepository implements NudgeRepository {
   constructor(private readonly database: Pool) {}
 

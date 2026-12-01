@@ -27,7 +27,6 @@ async function authorizedInput(
   };
 }
 
-/** [BM-028] [DR-GAME-05] Complete an active Game when a seated Member resigns. */
 export async function resignGame(
   request: ResignGameRequest,
   dependencies: GameCompletionDependencies,
@@ -36,7 +35,6 @@ export async function resignGame(
   return retryTransaction(() => dependencies.completions.resign(context, input));
 }
 
-/** [BM-028] [DR-DRAW-01/02] Offer, accept, or decline one House-scoped draw offer. */
 export async function handleDraw(
   request: DrawGameRequest,
   dependencies: GameCompletionDependencies,

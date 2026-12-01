@@ -4,7 +4,6 @@ import type {
   ReadHouseHomeQuery,
 } from '@between-moves/domain';
 
-/** [BM-013] [DR-MEM-04] Authorize and read one route-scoped House home. */
 export async function readHouseHome(
   query: ReadHouseHomeQuery,
   dependencies: ReadHouseHomeDependencies,

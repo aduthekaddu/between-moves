@@ -21,7 +21,7 @@ function parseInvitationEmail(value: unknown): InvitationEmail {
   return { email, invitationUrl: url.toString() };
 }
 
-/** [BM-030] Keeps the Invitation token and intended email encrypted at rest in the outbox. */
+/** Keeps the Invitation token and intended email encrypted at rest in the outbox. */
 export class AesGcmInvitationEmailDeliveryCodec implements InvitationEmailDeliveryCodec {
   private readonly codec: AesGcmDeliveryCodec<InvitationEmail>;
 
@@ -45,7 +45,6 @@ export interface ResendInvitationEmailSenderOptions {
   readonly metrics: EmailMetrics;
 }
 
-/** [BM-030] Resend adapter for email-restricted House Invitations. */
 export class ResendInvitationEmailSender implements InvitationEmailSender {
   private readonly client: ResendEmailClient;
 

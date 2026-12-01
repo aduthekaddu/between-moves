@@ -84,7 +84,7 @@ function parseCompletedGame(row: MoveShelfRow): MoveShelfCompletedGame {
   };
 }
 
-/** [BM-026] [DR-SHELF-01] Read ordered correspondence groups through one tenant predicate. */
+/** Read ordered correspondence groups through one tenant predicate. */
 export class PgMoveShelfRepository implements MoveShelfReadRepository {
   constructor(private readonly database: Pool) {}
 

@@ -79,7 +79,7 @@ export interface MoveConflictSnapshot {
   readonly fen: string;
 }
 
-/** [BM-024] [DR-MOVE-05] A stale Move carries the durable position needed to reconcile. */
+/** [DR-MOVE-05] A stale Move carries the durable position needed to reconcile. */
 export class MoveConflictError extends DomainError {
   override readonly name = 'MoveConflictError';
 

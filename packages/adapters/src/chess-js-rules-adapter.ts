@@ -8,7 +8,6 @@ import type {
 } from '@between-moves/domain';
 import { Chess, type Move } from 'chess.js';
 
-/** [BM-021] [DR-GAME-04] Pinned chess.js implementation of the trusted rules port. */
 export class ChessJsRulesAdapter implements RulesAdapter {
   applyMove(
     fen: string,
