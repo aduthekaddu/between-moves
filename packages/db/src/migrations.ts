@@ -64,7 +64,7 @@ async function withMigrationLock<T>(pool: Pool, operation: (client: PoolClient) 
   }
 }
 
-/** [BM-004] Apply each pending, hand-reviewed migration exactly once. */
+/** Apply each pending, hand-reviewed migration exactly once. */
 export async function migrateUp(pool: Pool, options: MigrationOptions): Promise<string[]> {
   const migrations = await readMigrations(options.migrationsDirectory);
   return withMigrationLock(pool, async (client) => {
@@ -82,7 +82,7 @@ export async function migrateUp(pool: Pool, options: MigrationOptions): Promise<
   });
 }
 
-/** [BM-004] Reverse the latest migration (or all migrations) in non-production workflows. */
+/** Reverse the latest migration (or all migrations) in non-production workflows. */
 export async function migrateDown(pool: Pool, options: MigrationOptions): Promise<string[]> {
   const migrations = await readMigrations(options.migrationsDirectory);
   const byName = new Map(migrations.map((migration) => [migration.name, migration]));

@@ -7,7 +7,7 @@ export interface HouseAuthorizationMetricStubs {
   snapshot(): HouseAuthorizationMetricSnapshot;
 }
 
-/** [BM-012] Operations section 4.2 counter with its required cross_house label. */
+/** Operations section 4.2 counter with its required cross_house label. */
 export function createHouseAuthorizationMetricStubs(): HouseAuthorizationMetricStubs {
   const denied = { false: 0, true: 0 };
 

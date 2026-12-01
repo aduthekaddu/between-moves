@@ -37,7 +37,7 @@ export interface ClaimOutboxBatch {
   readonly maxAttempts: number;
 }
 
-/** [BM-006] DR-DELIV-01 persistence port for lease-based at-least-once dispatch. */
+/** DR-DELIV-01 persistence port for lease-based at-least-once dispatch. */
 export interface OutboxRepository {
   claimBatch(request: ClaimOutboxBatch): Promise<readonly ClaimedOutboxEvent[]>;
   markSent(eventId: string, sentAt: Date): Promise<void>;
@@ -66,7 +66,7 @@ export interface RealtimePublishMessage {
   readonly occurredAt: Date;
 }
 
-/** [BM-038] Hosted realtime publish port; implementations must be idempotent on eventId. */
+/** Hosted realtime publish port; implementations must be idempotent on eventId. */
 export interface RealtimePublisher {
   publish(message: RealtimePublishMessage): Promise<RealtimePublishResult>;
 }
@@ -139,7 +139,7 @@ export interface ResendDeliveryEvent {
 
 export type EmailDeliveryEventRecordResult = 'processed' | 'duplicate';
 
-/** [BM-030] Durable provider-event ledger for idempotent Resend webhooks. */
+/** Durable provider-event ledger for idempotent Resend webhooks. */
 export interface EmailDeliveryEventRepository {
   record(event: ResendDeliveryEvent, receivedAt: Date): Promise<EmailDeliveryEventRecordResult>;
 }
@@ -172,7 +172,7 @@ export interface FindDueNudges {
 
 export type NudgeOutboxEvent = Omit<NewOutboxEvent, 'sequence'>;
 
-/** [BM-029] [DR-CORR-04] Natural-key-safe persistence for scheduled Nudges. */
+/** [DR-CORR-04] Natural-key-safe persistence for scheduled Nudges. */
 export interface NudgeRepository {
   findDue(request: FindDueNudges): Promise<readonly DueNudge[]>;
   enqueue(nudge: DueNudge, event: NudgeOutboxEvent): Promise<boolean>;
@@ -192,12 +192,12 @@ export interface NudgeEmail {
   readonly moveDueAt: Date | null;
 }
 
-/** [BM-029] A Nudge email that passed the delivery gate. Only a `NudgeDeliveryGate` issues one. */
+/** A Nudge email that passed the delivery gate. Only a `NudgeDeliveryGate` issues one. */
 export interface VerifiedNudgeDelivery extends NudgeEmail {
   readonly [nudgeDeliveryGateBrand]: true;
 }
 
-/** [BM-029] Reads current state at `now` and returns the email only while the Nudge is still due. */
+/** Reads current state at `now` and returns the email only while the Nudge is still due. */
 export interface NudgeDeliveryGate {
   pass(event: ClaimedOutboxEvent, now: Date): Promise<VerifiedNudgeDelivery | null>;
 }

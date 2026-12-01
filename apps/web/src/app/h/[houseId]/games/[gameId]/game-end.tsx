@@ -6,7 +6,7 @@ import {
   newIdempotencyKey,
   postHouseCommand,
   problemDetail,
-} from '../../../../_components/house-command';
+} from '@/app/_components/house-command';
 import { AcceptSeatButton } from '../../accept-seat-button';
 import { shareResult } from './share-result';
 

@@ -5,12 +5,11 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000000801';
 const charterId = '01941f29-7c00-7000-8000-000000000802';
 let database: Database | undefined;
@@ -19,10 +18,6 @@ let world: TwoHousesWithMembers | undefined;
 function fixture(): TwoHousesWithMembers {
   if (world === undefined) throw new Error('Game acceptance E2E fixture is not ready');
   return world;
-}
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
 }
 
 test.describe('Open-seat acceptance', () => {

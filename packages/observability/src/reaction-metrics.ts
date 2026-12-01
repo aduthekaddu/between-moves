@@ -9,7 +9,6 @@ export interface ReactionMetricStubs {
   snapshot(): ReactionMetricSnapshot;
 }
 
-/** [BM-031] In-process seam for Reaction and Reaction rate-limit counters. */
 export function createReactionMetricStubs(): ReactionMetricStubs {
   let reactionSets = 0;
   let rateLimitHits = 0;

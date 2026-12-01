@@ -7,7 +7,7 @@ export type DomainErrorCode =
   | 'not_found'
   | 'validation_failed';
 
-/** [BM-005] Stable error codes let application seams map failures without string matching. */
+/** Stable error codes let application seams map failures without string matching. */
 export class DomainError extends Error {
   override readonly name: string = 'DomainError';
 

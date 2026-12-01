@@ -1,4 +1,5 @@
 import type { ChessSquare } from '@between-moves/domain';
+import { fenPlacement } from '@/lib/fen-placement';
 
 export type PieceColor = 'white' | 'black';
 export type PieceKind = 'king' | 'queen' | 'rook' | 'bishop' | 'knight' | 'pawn';
@@ -28,29 +29,19 @@ function square(fileIndex: number, rank: number): ChessSquare {
 
 /** [BM-027] Parse only the piece-placement field; all other FEN truth stays server-owned. */
 export function parseFenPieces(fen: string): BoardPieces {
-  const placement = fen.split(' ')[0];
-  const ranks = placement?.split('/');
-  if (ranks === undefined || ranks.length !== 8) throw new Error('Invalid Game FEN');
+  const placement = fenPlacement(fen, 'strict');
+  if (placement === null) throw new Error('Invalid Game FEN');
   const pieces: BoardPieces = {};
-
-  ranks.forEach((rankValue, rankIndex) => {
-    let fileIndex = 0;
-    for (const token of rankValue) {
-      if (/^[1-8]$/.test(token)) {
-        fileIndex += Number(token);
-        continue;
-      }
-      const kind = fenKinds[token.toLowerCase()];
-      if (kind === undefined || fileIndex >= 8) throw new Error('Invalid Game FEN');
+  placement.forEach((cells, rankIndex) => {
+    cells.forEach((cell, fileIndex) => {
+      const kind = fenKinds[cell.toLowerCase()];
+      if (kind === undefined) return;
       pieces[square(fileIndex, 8 - rankIndex)] = {
-        color: token === token.toUpperCase() ? 'white' : 'black',
+        color: cell === cell.toUpperCase() ? 'white' : 'black',
         kind,
       };
-      fileIndex += 1;
-    }
-    if (fileIndex !== 8) throw new Error('Invalid Game FEN');
+    });
   });
-
   return pieces;
 }
 

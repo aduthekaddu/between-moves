@@ -7,9 +7,9 @@ import {
 import { expect, test } from '@playwright/test';
 import { createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { e2eAuthSecret } from './environment';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const inviteeEmail = 'bm-016-invitee@example.test';
 let database: Database | undefined;
 let world: TwoHousesWithMembers | undefined;
@@ -41,7 +41,7 @@ async function latestSealedMagicLink(): Promise<string | null> {
 
 function openMagicLink(sealed: string): MagicLinkMessage {
   const envelope = Buffer.from(sealed, 'base64url');
-  const key = createHash('sha256').update(secret, 'utf8').digest();
+  const key = createHash('sha256').update(e2eAuthSecret, 'utf8').digest();
   const decipher = createDecipheriv('aes-256-gcm', key, envelope.subarray(0, 12), {
     authTagLength: 16,
   });

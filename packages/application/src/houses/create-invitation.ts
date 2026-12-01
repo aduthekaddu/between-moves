@@ -5,7 +5,7 @@ import type {
 } from '@between-moves/domain';
 import { INVITATION_EMAIL_TOPIC } from '@between-moves/domain';
 
-/** [BM-014] [DR-INVITE-02/06] Authorize and create one digest-only Invitation. */
+/** Authorize and create one digest-only Invitation. */
 export async function createInvitation(
   request: CreateInvitationRequest,
   dependencies: InvitationCreationDependencies,

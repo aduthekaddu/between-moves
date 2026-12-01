@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-/** [BM-044] Sign the exact callback body; the engine shares this secret with the app. */
+/** Sign the exact callback body; the engine shares this secret with the app. */
 export function signAnalysisCallback(secret: string, body: string): string {
   return createHmac('sha256', secret).update(body, 'utf8').digest('hex');
 }

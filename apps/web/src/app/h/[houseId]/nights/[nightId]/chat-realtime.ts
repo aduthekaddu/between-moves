@@ -5,10 +5,7 @@ import {
   retainNewerHouseChat,
   type ChatRealtimeEvent,
 } from '@between-moves/domain';
-import {
-  parseHouseChatSnapshot,
-  serializeHouseChatSnapshot,
-} from '../../../../../modules/nights/chat-snapshot';
+import { parseHouseChatSnapshot, serializeHouseChatSnapshot } from '@/modules/nights/chat-snapshot';
 
 export interface ChatWireEvent {
   readonly topic: string;

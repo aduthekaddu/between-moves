@@ -103,7 +103,7 @@ export interface ReadLastClosedSeasonDependencies {
   readonly seasons: ClosedSeasonReadRepository;
 }
 
-/** [BM-047] Rank ledger totals deterministically; ties share a competition rank. */
+/** Rank ledger totals deterministically; ties share a competition rank. */
 export function rankFinalStandings(
   standings: readonly SeasonStanding[],
 ): readonly RankedSeasonStanding[] {
