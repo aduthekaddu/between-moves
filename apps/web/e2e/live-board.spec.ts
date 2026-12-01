@@ -160,17 +160,6 @@ async function publishMoveAccepted(page: Page, origin: string): Promise<void> {
   expect(response.status()).toBe(204);
 }
 
-/**
- * An event that arrives while a read is out starts no new read (#137), so publish again until the
- * board shows what the event announced.
- */
-async function publishUntil(page: Page, origin: string, shown: () => Promise<void>): Promise<void> {
-  await expect(async () => {
-    await publishMoveAccepted(page, origin);
-    await shown();
-  }).toPass({ timeout: 15_000, intervals: [250, 500, 1000] });
-}
-
 function clockSeconds(text: string | null): number {
   const [minutes = NaN, seconds = NaN] = (text ?? '').split(':').map(Number);
   return minutes * 60 + seconds;
@@ -295,10 +284,10 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    await publishUntil(page, origin, () =>
-      expect(page.locator('[data-square="e4"]')).toHaveAttribute('aria-label', 'e4, white pawn', {
-        timeout: 1500,
-      }),
+    await publishMoveAccepted(page, origin);
+    await expect(page.locator('[data-square="e4"]')).toHaveAttribute(
+      'aria-label',
+      'e4, white pawn',
     );
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await page.screenshot({
@@ -427,9 +416,8 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    await publishUntil(page, origin, () =>
-      expect(page.getByTestId('turn-status')).toHaveText('Black to move', { timeout: 1500 }),
-    );
+    await publishMoveAccepted(page, origin);
+    await expect(page.getByTestId('turn-status')).toHaveText('Black to move');
     await expect(page.locator('[role="gridcell"][aria-selected="true"]')).toHaveCount(0);
     await seedMoveThroughCommand(page, {
       origin,
@@ -439,9 +427,8 @@ test.describe('[BM-042] live board', () => {
       from: 'e7',
       to: 'e5',
     });
-    await publishUntil(page, origin, () =>
-      expect(page.getByTestId('turn-status')).toHaveText('White to move', { timeout: 1500 }),
-    );
+    await publishMoveAccepted(page, origin);
+    await expect(page.getByTestId('turn-status')).toHaveText('White to move');
     await expect(page.locator('[data-square="e5"]')).toHaveAttribute(
       'aria-label',
       'e5, black pawn',
@@ -481,7 +468,8 @@ test.describe('[BM-042] live board', () => {
       readFinished?.();
     });
     // Hold the read the realtime event starts, leaving move entry available.
-    await publishUntil(page, origin, async () => expect(readHeld).toBe(true));
+    await publishMoveAccepted(page, origin);
+    await expect.poll(() => readHeld).toBe(true);
     await submitE4(page);
     releaseRead?.();
     await finished;
@@ -505,14 +493,8 @@ test.describe('[BM-042] live board', () => {
   }) => {
     await openGame(page);
     await page.route(`**${positionUrl()}`, (route) => route.fulfill({ status: 503, body: '{}' }));
-    // A focus while the read that follows the stream opening is still out starts no read (#137), and the
-    // poll that used to repair that is gone while the stream is open, so focus again until it does.
-    await expect(async () => {
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible({
-        timeout: 1000,
-      });
-    }).toPass({ timeout: 10_000, intervals: [250, 500, 1000] });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible();
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
     await page.unroute(`**${positionUrl()}`);
     await page.route(`**${positionUrl()}`, async (route) => {

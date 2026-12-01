@@ -139,11 +139,11 @@ describe('board machine', () => {
     it('waits for the read that is out, then reads again, so the board shows the action', () => {
       const asked = run(polling(), [{ type: 'refreshRequested' }]);
       expect(asked.effects).toEqual([]);
-      expect(asked.state.sync).toMatchObject({ kind: 'stale', reading: 1, again: true });
+      expect(asked.state.sync).toMatchObject({ kind: 'stale', reading: 1, again: 'foreground' });
 
       const earlier = run(asked.state, [{ type: 'readAnswered', requestId: 1, snapshot: start }]);
       expect(readsOf(earlier.effects)).toEqual([{ kind: 'readGame', requestId: 2 }]);
-      expect(earlier.state.sync).toMatchObject({ kind: 'stale', reading: 2, again: false });
+      expect(earlier.state.sync).toMatchObject({ kind: 'stale', reading: 2, again: 'none' });
 
       const later = run(earlier.state, [
         { type: 'readAnswered', requestId: 2, snapshot: resigned },
@@ -533,7 +533,7 @@ describe('board machine', () => {
 
       const { state } = run(polling, [{ type: 'readAnswered', requestId: 1, snapshot: landed }]);
       expect(boardAlert(state)).toBeNull();
-      expect(state.sync).toEqual({ kind: 'fresh', reading: 4 });
+      expect(state.sync).toEqual({ kind: 'fresh', reading: 4, again: 'none' });
       expect(state.message).toBe('Move accepted: e4. Black to move.');
     });
 
@@ -624,6 +624,98 @@ describe('board machine', () => {
     });
   });
 
+  describe('an event or focus that arrives while a read is out (#137)', () => {
+    const polling = (): BoardState =>
+      run(initialBoardState(start), [{ type: 'reconcileWanted', background: true }]).state;
+    const readsOf = (effects: readonly BoardEffect[]) =>
+      effects.filter((effect) => effect.kind === 'readGame');
+
+    it('reads once more after the read that left before the event, so the board ends at the new version', () => {
+      const event = run(polling(), [{ type: 'reconcileWanted', background: true }]);
+      expect(event.effects).toEqual([]);
+
+      const old = run(event.state, [{ type: 'readAnswered', requestId: 1, snapshot: start }]);
+      expect(readsOf(old.effects)).toEqual([{ kind: 'readGame', requestId: 2 }]);
+      expect(old.state.sync.kind).toBe('fresh');
+      expect(liveBoard(old.state).version).toBe(0);
+
+      const newer = run(old.state, [{ type: 'readAnswered', requestId: 2, snapshot: afterE4 }]);
+      expect(newer.state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(liveBoard(newer.state).version).toBe(1);
+      expect(placement(newer.state)).toBe(e4Board);
+    });
+
+    it('asks for one more read however many events arrive', () => {
+      const { state, effects } = run(polling(), [
+        { type: 'reconcileWanted', background: true },
+        { type: 'reconcileWanted', background: false },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(readsOf(effects)).toHaveLength(1);
+      const settled = run(state, [{ type: 'readAnswered', requestId: 2, snapshot: start }]);
+      expect(readsOf(settled.effects)).toEqual([]);
+    });
+
+    it('keeps the board usable while the extra read is out', () => {
+      const { state } = run(polling(), [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(state.sync.kind).toBe('fresh');
+      expect(boardAlert(state)).toBeNull();
+    });
+
+    it('reads again after a background read that follows a failed read', () => {
+      const failed = run(polling(), [{ type: 'readAnswered', requestId: 1, snapshot: null }]).state;
+      const out = run(failed, [{ type: 'reconcileWanted', background: true }]).state;
+      expect(out.sync).toMatchObject({ kind: 'stale', reading: 2, background: true });
+      const event = run(out, [{ type: 'reconcileWanted', background: true }]);
+      expect(event.effects).toEqual([]);
+      const landed = run(event.state, [{ type: 'readAnswered', requestId: 2, snapshot: start }]);
+      expect(readsOf(landed.effects)).toEqual([{ kind: 'readGame', requestId: 3 }]);
+      const newer = run(landed.state, [{ type: 'readAnswered', requestId: 3, snapshot: afterE4 }]);
+      expect(liveBoard(newer.state).version).toBe(1);
+      expect(newer.state.sync).toEqual({ kind: 'fresh', reading: null });
+    });
+
+    it('reads again in the background after a refresh read, without holding the board', () => {
+      const { state, effects } = run(initialBoardState(start), [
+        { type: 'refreshRequested' },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(readsOf(effects)).toEqual([
+        { kind: 'readGame', requestId: 1 },
+        { kind: 'readGame', requestId: 2 },
+      ]);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: 2, again: 'none' });
+    });
+
+    it('lets a refresh asked after the event still read in the foreground', () => {
+      const { state } = run(polling(), [
+        { type: 'reconcileWanted', background: true },
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(state.sync).toMatchObject({ kind: 'stale', reading: 2, background: false });
+    });
+
+    it('does not read again when the read that was out fails', () => {
+      const { state, effects } = run(polling(), [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+      ]);
+      expect(readsOf(effects)).toEqual([]);
+      expect(state.sync.kind).toBe('failed');
+    });
+
+    it('ignores an event while a Move waits to be sent, as before', () => {
+      const staged = run(polling(), playE4).state;
+      expect(run(staged, [{ type: 'reconcileWanted', background: true }]).state).toBe(staged);
+    });
+  });
+
   describe('the realtime stream (#52)', () => {
     const live = { ...start, mode: 'live' as const };
 
@@ -632,7 +724,7 @@ describe('board machine', () => {
       expect(first.stream).toBe('closed');
       const { state, effects } = run(first, [{ type: 'streamOpened' }]);
       expect(state.stream).toBe('open');
-      expect(state.sync).toEqual({ kind: 'fresh', reading: 1 });
+      expect(state.sync).toEqual({ kind: 'fresh', reading: 1, again: 'none' });
       expect(effects).toEqual([{ kind: 'readGame', requestId: 1 }]);
     });
 
