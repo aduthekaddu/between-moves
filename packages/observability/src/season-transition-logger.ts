@@ -18,7 +18,7 @@ export interface SeasonTransitionRecorderOptions {
   readonly requestId: string;
 }
 
-/** [BM-018] [DR-SEC-06] Record PII-free Season transition metadata. */
+/** Record PII-free Season transition metadata. */
 export function createSeasonTransitionRecorder(options: SeasonTransitionRecorderOptions) {
   return {
     record(observation: SeasonTransitionObservation): void {
