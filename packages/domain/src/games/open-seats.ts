@@ -11,7 +11,7 @@ export interface OpenSeatMember {
 }
 
 /**
- * [BM-022] [BM-023] A Game waiting for its second player. `offeredColor` is the side the Member
+ * A Game waiting for its second player. `offeredColor` is the side the Member
  * who takes the seat plays; `any` means the colours were drawn by lot when the seat opened.
  */
 export interface OpenSeatListing {
@@ -31,7 +31,7 @@ export interface OpenSeatListing {
 }
 
 /**
- * [BM-023] [DR-SEC-01] Open seats the viewer may see: every open seat in the active Season, and
+ * [DR-SEC-01] Open seats the viewer may see: every open seat in the active Season, and
  * the direct challenges they made or received. Live seats are listed only while their Night is
  * live, oldest first.
  */

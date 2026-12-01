@@ -41,7 +41,7 @@ interface GameLifecycleRequest {
 
 export type ResignGameRequest = GameLifecycleRequest;
 
-/** [BM-028] [DR-DRAW-02] Offer, accept, or decline; the opponent answers an offer on their turn. */
+/** [DR-DRAW-02] Offer, accept, or decline; the opponent answers an offer on their turn. */
 export type DrawAction = 'offer' | 'accept' | 'decline';
 
 export interface DrawGameRequest extends GameLifecycleRequest {

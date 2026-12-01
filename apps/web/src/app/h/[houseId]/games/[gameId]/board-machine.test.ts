@@ -248,6 +248,31 @@ describe('board machine', () => {
     });
   });
 
+  it('keeps a send with no answer retryable through a failed check and Refresh board (#103)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const checking = run(initialBoardState(live), [
+      ...playE4,
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+    ]);
+    expect(checking.effects).toContainEqual({ kind: 'readGame', requestId: 2 });
+    expect(boardAlert(checking.state)).toBeNull();
+    const failed = run(checking.state, [{ type: 'readAnswered', requestId: 2, snapshot: null }]);
+    expect(boardAlert(failed.state)).toEqual({
+      text: 'Your Move got no answer, and the Game could not be refreshed.',
+      retry: true,
+      refresh: true,
+    });
+    const refreshed = run(failed.state, [
+      { type: 'refreshRequested' },
+      { type: 'readAnswered', requestId: 3, snapshot: live },
+    ]);
+    expect(refreshed.state.command.kind).toBe('retryable');
+    expect(boardAlert(refreshed.state)?.text).toBe(
+      "Something went wrong. Your last change wasn't saved — try again.",
+    );
+    expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
+  });
+
   it('shows no not-saved line once a newer snapshot drops the retry it described', () => {
     const live = { ...start, mode: 'live' as const };
     const failedSend = run(initialBoardState(live), [
@@ -304,6 +329,50 @@ describe('board machine', () => {
     ]);
     expect(boardAlert(later.state)).toBeNull();
     expect(later.effects.filter((effect) => effect.kind === 'sendMove')).toHaveLength(0);
+  });
+
+  it('shows the Move, not a retry, when a read that was out before the send landed it and the send times out (#103)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const landed = { ...afterE4, mode: 'live' as const };
+    const checking = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'readAnswered', requestId: 1, snapshot: landed },
+      { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+    ]);
+    expect(checking.state.command.kind).toBe('none');
+    expect(boardAlert(checking.state)).toBeNull();
+    expect(checking.effects).toContainEqual({ kind: 'readGame', requestId: 3 });
+    const checked = run(checking.state, [
+      { type: 'readAnswered', requestId: 3, snapshot: landed },
+    ]).state;
+    expect(checked.command.kind).toBe('none');
+    expect(boardAlert(checked)).toBeNull();
+    expect(checked.message).toBe('Move accepted: e4. Black to move.');
+  });
+
+  it('does not take a different promotion on the same squares for the unsent Move', () => {
+    const promotionStart = {
+      ...start,
+      mode: 'live' as const,
+      currentFen: requireFen('4k3/P7/8/8/8/8/8/4K3 w - - 0 1'),
+    };
+    const knight: MoveEntryPosition = {
+      ...promotionStart,
+      currentFen: requireFen('N3k3/8/8/8/8/8/8/4K3 b - - 0 1'),
+      currentPly: 1,
+      sideToMove: 'black',
+      version: 1,
+      moves: [{ ply: 1, uci: 'a7a8n', san: 'a8=N' }],
+    };
+    const checked = run(initialBoardState(promotionStart), [
+      { type: 'dragStarted', square: 'a7' },
+      { type: 'pieceDropped', from: 'a7', to: 'a8', commandId: 'c1' },
+      { type: 'promotionChosen', piece: 'q', commandId: 'c1' },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+      { type: 'readAnswered', requestId: 2, snapshot: knight },
+    ]).state;
+    expect(checked.message).not.toContain('Move accepted');
   });
 
   it('keeps the retry when the board holds a different Move than the unsent one', () => {

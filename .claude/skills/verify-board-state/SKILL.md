@@ -39,17 +39,19 @@ The pass config `BoardState.cfg` checks all of them with `Variant = "machine"`. 
 Each action in `BoardState.tla` names, in a comment above it, the reducer case or server code it mirrors. The model covers:
 
 - `board-machine.ts`: `transition` and every case it calls, `liveBoard`, `shownPosition`, `canMove`.
-- `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`).
-- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure.
+- `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`). Both requests share one deadline, and a send that hits it comes back as timed out.
+- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game, unless a read already brought the command's Move into the snapshot, when it drops the command. Like every read, that read drops the retry only when the Game moved on.
 - `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
 
-Synced at commit 92ffc62. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
+Synced at commit 208b336. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
 
 ## What it leaves out
 
 - Message and alert text, selection, slides and sounds. The model sees the board, the Move waiting, and the read state.
 - Real positions. A position is a ply of one fixed line of Moves, and a version is a number that only grows. Bounds are in `BoardState.cfg`.
 - Game end, clocks, the live viewport and going offline. The model's page is always online, visible and wide enough.
+- A timed-out send that the server takes only after the client gave up. The client never reads that answer, so it looks like `ServerMoves`, except that a retry gets the first answer back. Modelling it made the graph about four times larger.
+- Anything that needs two network failures, such as a timed-out send whose check read also fails. `board-machine.test.ts` covers that path.
 - The page's buttons appear as action guards: a poll waits while a Move is staged or sending, a foreground read happens only in live play, and stepping back needs at least one Move.
 - The old-code variants use the drawn board's version where the old code kept a separate `positionVersion`. They differ only after a 409.
 
@@ -57,7 +59,7 @@ Synced at commit 92ffc62. The model describes those files as of that commit. Aft
 
 Run these from the repo root. The first needs no Java. The others need Java 17 or newer, or Docker.
 
-1. `pnpm --filter @between-moves/web exec vitest run board-machine move-entry` runs the reducer tests, the page tests that replay past bugs, and the conformance walk. The walk takes about 25 seconds.
+1. `pnpm --filter @between-moves/web exec vitest run board-machine move-entry` runs the reducer tests, the page tests that replay past bugs, and the conformance walk. The walk takes about 45 seconds.
 2. `pnpm formal:check` runs TLC on the pass config and every bug config. About 30 seconds.
 3. `pnpm formal:board-conformance` hashes the graph TLC finds at the bounds in `board-conformance.json`. About 15 seconds.
 

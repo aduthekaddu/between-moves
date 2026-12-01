@@ -53,7 +53,8 @@ export interface MoveConflict {
 /**
  * What a Move submission came back as. `taken` is a 2xx the client cannot read: the server took
  * the request, so the board reads the Game rather than offering a resend. `unreachable` covers a
- * network error, or an error status whose body is not JSON.
+ * network error, or an error status whose body is not JSON. `timedOut` is no answer before the
+ * deadline: the server may still have the Move, so the board reads the Game to find out.
  */
 export type MoveAnswer =
   | { readonly kind: 'accepted'; readonly move: AcceptedMoveBody }
@@ -61,7 +62,8 @@ export type MoveAnswer =
   | { readonly kind: 'taken' }
   | { readonly kind: 'conflict'; readonly position: MoveConflict | null }
   | { readonly kind: 'rejected'; readonly illegal: boolean }
-  | { readonly kind: 'unreachable' };
+  | { readonly kind: 'unreachable' }
+  | { readonly kind: 'timedOut' };
 
 /** `body` is undefined when the answer was not JSON. */
 export function moveAnswer(status: number, body: unknown): MoveAnswer {

@@ -255,6 +255,8 @@ function answerOf(message: Message): MoveAnswer {
       return { kind: 'taken' };
     case 'rejected':
       return { kind: 'rejected', illegal: false };
+    case 'timeout':
+      return { kind: 'timedOut' };
     default:
       return { kind: 'unreachable' };
   }
@@ -441,6 +443,16 @@ function environmentSteps(world: World): [string, World][] {
       }
       if (message.type === 'postr' && (message.kind === 'accepted' || message.kind === 'flag')) {
         steps.push(['Next', withNet({ ...message, kind: 'taken', v: 0, p: 0 }, failed)]);
+      }
+      if (message.type === 'post') {
+        steps.push(['Next', withNet({ ...message, type: 'postr', kind: 'timeout' }, failed)]);
+      }
+      if (
+        message.type === 'postr' &&
+        message.kind !== 'unreachable' &&
+        message.kind !== 'timeout'
+      ) {
+        steps.push(['Next', withNet({ ...message, kind: 'timeout', v: 0, p: 0 }, failed)]);
       }
     }
   }
