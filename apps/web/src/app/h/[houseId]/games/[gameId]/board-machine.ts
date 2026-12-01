@@ -9,8 +9,10 @@ export const UNDO_WINDOW_MS = 5_000;
 
 const COULD_NOT_SYNC = 'Could not sync the Game. Refresh before moving.';
 const NOT_SAVED = "Something went wrong. Your last change wasn't saved — try again.";
+const NOT_CONFIRMED = 'Something went wrong. Your last change could not be confirmed — try again.';
 const MOVED_ON = "That position moved on. Here's the latest board.";
 const GAME_CHANGED = "That Game changed. Here's the latest board.";
+const CHECKING = 'Your Move got no answer. Checking the Game.';
 
 export interface SubmitCommand {
   readonly proposal: ChessMoveProposal;
@@ -37,8 +39,20 @@ export type Command =
   | { readonly kind: 'none' }
   | { readonly kind: 'staged'; readonly command: SubmitCommand; readonly san: string }
   | { readonly kind: 'sending'; readonly command: SubmitCommand; readonly requestId: number }
-  /** The send did not reach the server; Try again sends the same command. */
-  | { readonly kind: 'retryable'; readonly command: SubmitCommand };
+  /** The send got no answer the player can use; Try again sends the same command. */
+  | {
+      readonly kind: 'retryable';
+      readonly command: SubmitCommand;
+      readonly outcome: Unsent;
+    };
+
+/**
+ * What the player can know about a Move that got no answer. The server may hold it until a read
+ * that started after the failure shows it missing, so `unknown` waits for a read with a request
+ * id from `readsFrom` on.
+ */
+export type Unsent =
+  { readonly kind: 'unknown'; readonly readsFrom: number } | { readonly kind: 'absent' };
 
 /**
  * What to tell the player once the read after a Move answer settles. `taken` is a 2xx the client
@@ -100,8 +114,13 @@ function settledMessage(unsettled: Settle, landed: BoardState): string {
       return 'Time expired. Game complete.';
     case 'taken':
       return `Your Move reached the server. ${after}`;
-    case 'unanswered':
-      return landed.command.kind === 'retryable' ? `Your Move was not saved. ${after}` : after;
+    case 'unanswered': {
+      const { command } = landed;
+      if (command.kind !== 'retryable') return after;
+      return command.outcome.kind === 'absent'
+        ? `Your Move was not saved. ${after}`
+        : `Your Move could not be confirmed. ${after}`;
+    }
   }
 }
 
@@ -258,7 +277,11 @@ export function boardAlert(state: BoardState): BoardAlert | null {
   const unanswered = sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered';
   const lines = [
     notice,
-    retry && !unanswered ? NOT_SAVED : '',
+    command.kind !== 'retryable' || unanswered
+      ? ''
+      : command.outcome.kind === 'absent'
+        ? NOT_SAVED
+        : NOT_CONFIRMED,
     unsynced === null
       ? ''
       : unsynced.settle === null
@@ -594,9 +617,41 @@ function closedNotice(snapshot: MoveEntryPosition, command: SubmitCommand): stri
 function notSent(state: BoardState, command: SubmitCommand): BoardState {
   const open = stillOpen(state.snapshot, command);
   const next: BoardState = open
-    ? { ...state, command: { kind: 'retryable', command } }
+    ? {
+        ...state,
+        command: {
+          kind: 'retryable',
+          command,
+          outcome: { kind: 'unknown', readsFrom: state.nextRequestId },
+        },
+      }
     : { ...state, notice: closedNotice(state.snapshot, command) };
-  return { ...next, message: settledMessage({ kind: 'unanswered', command }, next) };
+  return { ...next, message: unsentMessage(next, command) };
+}
+
+/**
+ * The status line for a Move that got no answer. While a check of the Game is out or has failed,
+ * it says what the banner says; otherwise it says only what the player can know.
+ */
+function unsentMessage(state: BoardState, command: SubmitCommand): string {
+  const { sync } = state;
+  if (sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered') {
+    return sync.kind === 'failed' ? notRefreshed(sync.settle, state.snapshot).message : CHECKING;
+  }
+  return settledMessage({ kind: 'unanswered', command }, state);
+}
+
+/**
+ * A read that started after a send failed with no word shows its Move missing, which the settled
+ * message then says. An earlier read proves nothing: the server may have taken the Move since.
+ */
+function unsentSettle(state: BoardState, readId: number): Settle | null {
+  const { command } = state;
+  return command.kind === 'retryable' &&
+    command.outcome.kind === 'unknown' &&
+    readId >= command.outcome.readsFrom
+    ? { kind: 'unanswered', command: command.command }
+    : null;
 }
 
 /** A notice that a Move was not saved goes when the snapshot turns out to hold it. */
@@ -606,11 +661,19 @@ function noticeAfter(notice: string, settle: Settle, snapshot: MoveEntryPosition
     : notice;
 }
 
-function settledState(state: BoardState, settle: Settle): BoardState {
+function settledState(state: BoardState, settle: Settle, readId: number): BoardState {
+  const { command } = state;
+  const checked: BoardState =
+    settle.kind === 'unanswered' &&
+    command.kind === 'retryable' &&
+    command.outcome.kind === 'unknown' &&
+    readId >= command.outcome.readsFrom
+      ? { ...state, command: { ...command, outcome: { kind: 'absent' } } }
+      : state;
   return {
-    ...state,
-    message: settledMessage(settle, state),
-    notice: noticeAfter(state.notice, settle, state.snapshot),
+    ...checked,
+    message: settledMessage(settle, checked),
+    notice: noticeAfter(checked.notice, settle, checked.snapshot),
   };
 }
 
@@ -693,7 +756,7 @@ function readAnswered(
             : { kind: 'fresh', reading: null },
       };
       if (settle === null) return [repaired, effects];
-      return [settledState(repaired, settle), effects];
+      return [settledState(repaired, settle, requestId), effects];
     }
     return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
@@ -724,7 +787,8 @@ function readAnswered(
     const [reading, read] = readAfterAnswer(landed, null, settle);
     return [reading, [...effects, ...read]];
   }
-  const settled = settle === null ? landed : settledState(landed, settle);
+  const unsent = settle ?? unsentSettle(landed, requestId);
+  const settled = unsent === null ? landed : settledState(landed, unsent, requestId);
   if (again === 'background') {
     const [reading, read] = startRead(settled, true);
     return [reading, [...effects, ...read]];

@@ -234,7 +234,7 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 2, snapshot: null },
     ]).state;
     expect(boardAlert(failedSend)).toEqual({
-      text: "Something went wrong. Your last change wasn't saved — try again. Could not sync the Game. Refresh before moving.",
+      text: 'Something went wrong. Your last change could not be confirmed — try again. Could not sync the Game. Refresh before moving.',
       retry: true,
       refresh: true,
     });

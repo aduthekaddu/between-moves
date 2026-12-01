@@ -681,7 +681,7 @@ describe('live move entry', () => {
       await click('[data-square="e8"]');
       await act(async () => buttonNamed('Queen').click());
       await act(async () => held.sends[0]!.fail());
-      expect(alertText()).toContain("Your last change wasn't saved");
+      expect(alertText()).toContain('Your last change could not be confirmed');
       expect(buttonNamed('Try again')).toBeDefined();
 
       await act(async () => vi.advanceTimersByTime(3000));
