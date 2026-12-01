@@ -723,11 +723,13 @@ describe('live move entry', () => {
       }
     }
 
-    async function mountWithStream() {
-      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    async function mountWithStream(issued = token) {
+      vi.useFakeTimers({
+        toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      });
       vi.stubGlobal('EventSource', FakeEventSource);
       fetchMock.mockImplementation((url: string) =>
-        Promise.resolve(json(url.endsWith('/realtime-token') ? token : initial)),
+        Promise.resolve(json(url.endsWith('/realtime-token') ? issued : initial)),
       );
       await mount();
       return FakeEventSource.instances[0]!;
@@ -757,6 +759,24 @@ describe('live move entry', () => {
       const afterReopen = readsOfTheGame();
       await advance(BACKUP_MS - 1000);
       expect(readsOfTheGame()).toBe(afterReopen);
+    });
+
+    it('polls every 3 s while a new stream token is still being fetched', async () => {
+      const source = await mountWithStream({
+        ...token,
+        expiresAt: new Date(Date.now() + 61_000).toISOString(),
+      });
+      await act(async () => source.onopen?.());
+      fetchMock.mockImplementation((url: string) =>
+        url.endsWith('/realtime-token')
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(json(initial)),
+      );
+      await advance(1000);
+      expect(source.close).toHaveBeenCalledTimes(1);
+      const afterRenewalStarts = readsOfTheGame();
+      await advance(POLL_MS);
+      expect(readsOfTheGame()).toBe(afterRenewalStarts + 1);
     });
 
     it('keeps one read every 15 s while the stream is open, for events it missed', async () => {
