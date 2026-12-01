@@ -11,7 +11,7 @@ export interface RequestAccountRecoveryDependencies {
   readonly sendRecoveryLink: (email: string) => Promise<void>;
 }
 
-/** [BM-010] [DR-ID-02] Unknown accounts complete without sending, preserving non-disclosure. */
+/** Unknown accounts complete without sending, preserving non-disclosure. */
 export function createRequestAccountRecovery(
   dependencies: RequestAccountRecoveryDependencies,
 ): (email: string) => Promise<void> {
@@ -27,7 +27,7 @@ export interface CompleteAccountRecoveryDependencies {
   readonly sessions: RecoverySessionRepository;
 }
 
-/** [BM-010] [DR-ID-02] Makes the recovered session the only active session for its account. */
+/** Makes the recovered session the only active session for its account. */
 export function createCompleteAccountRecovery(
   dependencies: CompleteAccountRecoveryDependencies,
 ): (currentSessionToken: string) => Promise<AccountRecoveryResult> {
@@ -46,7 +46,7 @@ export interface DiscardRecoveredSessionDependencies {
   readonly sessions: RecoverySessionCleaner;
 }
 
-/** [BM-010] Fail closed when a provider session exists but recovery cannot complete. */
+/** Fail closed when a provider session exists but recovery cannot complete. */
 export function createDiscardRecoveredSession(
   dependencies: DiscardRecoveredSessionDependencies,
 ): (sessionToken: string) => Promise<void> {

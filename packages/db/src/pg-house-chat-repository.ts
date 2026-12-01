@@ -103,7 +103,7 @@ async function lockLiveNight(
   return row;
 }
 
-/** [BM-040] PostgreSQL House chat with durable write then outbox publish. */
+/** PostgreSQL House chat with durable write then outbox publish. */
 export class PgHouseChatRepository implements HouseChatRepository {
   constructor(private readonly database: Pool) {}
 

@@ -13,7 +13,7 @@ export interface ResendMagicLinkEmailSenderOptions {
   readonly metrics: EmailMetrics;
 }
 
-/** [BM-008] Fixed-origin Resend adapter; request bodies are never logged. */
+/** Fixed-origin Resend adapter; request bodies are never logged. */
 export class ResendMagicLinkEmailSender implements MagicLinkEmailSender {
   private readonly client: ResendEmailClient;
 
@@ -42,7 +42,6 @@ export interface TestMagicLinkDelivery {
   readonly message: MagicLinkEmail;
 }
 
-/** [BM-008] Offline transport for deterministic full-flow tests. */
 export class TestMagicLinkEmailSender implements MagicLinkEmailSender {
   private readonly sent = new Map<string, MagicLinkEmail>();
 

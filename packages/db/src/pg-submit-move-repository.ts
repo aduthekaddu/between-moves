@@ -596,7 +596,7 @@ function transactionError(error: unknown): unknown {
   return error;
 }
 
-/** [BM-024] [DR-MOVE-02..07] Locks, validates, records, snapshots, and enqueues atomically. */
+/** Locks, validates, records, snapshots, and enqueues atomically. */
 export class PgSubmitMoveRepository implements SubmitMoveRepository {
   constructor(private readonly database: Pool) {}
 

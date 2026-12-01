@@ -6,14 +6,13 @@ import {
 } from '@between-moves/db/testing';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { expect, test, type Page } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
+import { signedCookie } from './support/auth';
 
 /**
  * An internal link must navigate in the client. A full document load wipes anything the page
  * holds in memory, so each check plants a marker on `window` and asserts it survives the click.
  */
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const marker = 'client-navigation-marker';
 let database: Database;
 let world: TwoHousesWithMembers;
@@ -55,7 +54,7 @@ test.describe('client navigation', () => {
   test.beforeEach(async ({ page }) => {
     const token = world.first.member.sessionToken;
     await page.setExtraHTTPHeaders({
-      cookie: `between-moves.session_token=${token}.${await makeSignature(token, secret)}`,
+      cookie: await signedCookie(token),
     });
   });
 

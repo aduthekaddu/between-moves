@@ -125,7 +125,7 @@ function moveHistory(value: unknown): readonly GamePositionMove[] {
   });
 }
 
-/** [BM-027] [DR-SEC-01] Read canonical Game state behind House and membership predicates. */
+/** Read canonical Game state behind House and membership predicates. */
 export class PgGamePositionRepository implements GamePositionReadRepository {
   constructor(private readonly database: Pool) {}
 

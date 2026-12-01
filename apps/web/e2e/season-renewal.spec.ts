@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
@@ -6,23 +5,20 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { makeSignature } from 'better-auth/crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
+import { expectAccessible } from './support/accessibility';
+import { signedCookie } from './support/auth';
+import { purgeFixtureLedger } from './support/ledger';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const id = (value: number) => `01941f29-7c00-7000-8000-${String(value).padStart(12, '0')}`;
 const autumnId = id(4971);
 const charterId = id(4972);
 const gameId = id(4973);
-const fixtureHouseIds = [
-  '01941f29-7c00-7000-8000-000000000601',
-  '01941f29-7c00-7000-8000-000000000602',
-];
 let database: Database | undefined;
 let world: TwoHousesWithMembers | undefined;
 
@@ -32,32 +28,6 @@ function fixture(): { database: Database; world: TwoHousesWithMembers } {
     throw new Error('Season renewal E2E fixture is not ready');
   }
   return { database, world };
-}
-
-/**
- * The points ledger is immutable by design, so a Season that scored can never be deleted.
- * Test cleanup alone lifts the trigger for one transaction to let the shared reset run again.
- */
-async function purgeFixtureLedger(db: Database): Promise<void> {
-  const client = await db.pool.connect();
-  try {
-    await client.query('begin');
-    await client.query('set local session_replication_role = replica');
-    await client.query('delete from season_score_ledger where house_id = any($1::uuid[])', [
-      fixtureHouseIds,
-    ]);
-    await client.query('commit');
-  } catch (error) {
-    await client.query('rollback');
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-/** A Better Auth session cookie for a fixture Member's session token. */
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
 }
 
 /** A narrow, recorded browser for one Member, so the loop leaves a video for review. */
@@ -74,19 +44,6 @@ async function closeRecorded(context: BrowserContext, page: Page, name: string):
   const video = page.video();
   await context.close();
   if (video !== null) await test.info().attach(name, { path: await video.path() });
-}
-
-/** Fail on serious or critical axe violations and on horizontal overflow. */
-async function expectAccessible(page: Page): Promise<void> {
-  const scan = await new AxeBuilder({ page }).analyze();
-  expect(
-    scan.violations.filter(
-      (violation) => violation.impact === 'serious' || violation.impact === 'critical',
-    ),
-  ).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
 }
 
 /** A UTC calendar date `days` from today, as a date input expects it. */

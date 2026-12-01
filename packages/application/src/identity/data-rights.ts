@@ -8,7 +8,6 @@ import {
 } from '@between-moves/domain';
 import { retryTransaction } from '../shared/retry-transaction';
 
-/** [BM-050] The signed-in person's name and active Houses, for the account page. */
 export function createReadAccountSummary(
   dependencies: Pick<AccountDataRightsDependencies, 'accounts'>,
 ): (request: AccountDataRightsRequest) => Promise<AccountSummary | null> {

@@ -79,7 +79,7 @@ export function findOwnershipTransferReplayInPostgres(
   return findReplay(database, context, query);
 }
 
-/** [BM-015] [DR-HOUSE-02] Transfer the sole Owner under one House lock. */
+/** Transfer the sole Owner under one House lock. */
 export async function transferOwnershipInPostgres(
   database: Pool,
   context: AuthorizationContext,

@@ -37,6 +37,9 @@ test('[BM-051:AC-1] landing page hydrates without CSP violations', async ({ page
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Between Moves', exact: true })).toBeVisible();
-  await page.waitForTimeout(500);
+  // The hero stage sets one of these once its scene has loaded or fallen back to the still.
+  await expect(
+    page.locator('.lp-stage[data-ready="true"], .lp-stage[data-fallback="true"]'),
+  ).toBeVisible();
   expect(violations).toEqual([]);
 });
