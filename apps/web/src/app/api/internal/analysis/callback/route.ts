@@ -1,4 +1,4 @@
-import { handleAnalysisCallback } from '../../../../../server/analysis-callback-handler';
+import { handleAnalysisCallback } from '@/server/analysis-callback-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

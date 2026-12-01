@@ -101,7 +101,7 @@ test.describe('Charter authoring and publication', () => {
       );
     await expect(page.getByRole('main').getByRole('alert')).toHaveText(
       new RegExp(
-        `^The first Night has already started\\. Choose a start date of (${kolkataDay(0)}|${kolkataDay(1)}) or later\\.$`,
+        `^The first Night has already started\\. Choose a start date of (${kolkataDay(0)}|${kolkataDay(1)})\\.$`,
       ),
     );
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Open a Season');

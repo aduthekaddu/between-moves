@@ -8,7 +8,7 @@ import {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
-import { problemResponse as problem } from '../../../../../../../kernel/request';
+import { problemResponse as problem } from '@/kernel/request';
 
 const routeParametersSchema = z.object({
   houseId: z.string().uuid(),
