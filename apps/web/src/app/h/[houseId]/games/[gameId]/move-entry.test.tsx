@@ -1232,6 +1232,17 @@ describe('correspondence move entry', () => {
     expect(liveStatus()).toBe('White to move.');
   });
 
+  it('drops the hint to choose a piece when a read ends the Game (#150)', async () => {
+    await mount(correspondence);
+    await click('[data-square="e3"]');
+    expect(liveStatus()).toBe('Choose one of your pieces.');
+    fetchMock.mockResolvedValue(
+      json({ ...correspondence, version: 1, state: 'completed', result: 'black_win' }),
+    );
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('Game complete.');
+  });
+
   it('asks for a refresh when the server sends a board it cannot read', async () => {
     await mount(correspondence);
     fetchMock.mockResolvedValue(json({ ...correspondence, version: 1, currentFen: 'not a board' }));

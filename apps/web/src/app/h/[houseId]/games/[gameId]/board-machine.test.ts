@@ -13,7 +13,7 @@ import {
 } from './board-machine';
 import { requireFen } from './board-model';
 import { replayPositions } from './game-review';
-import type { MoveEntryPosition } from './move-entry-wire';
+import type { MoveAnswer, MoveEntryPosition } from './move-entry-wire';
 
 const env: Environment = { online: true, visible: true, wideEnough: true };
 
@@ -1018,6 +1018,134 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
       ]);
       expect(statusLine(state)).toBe('Black to move.');
+    });
+  });
+
+  describe('a failed-read line ends with the failed read, not with the answer that copied it (#146)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const liveE4: MoveEntryPosition = { ...afterE4, mode: 'live' };
+    const d4: MoveEntryPosition = {
+      ...afterE4,
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+      moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+    };
+    const liveD4: MoveEntryPosition = { ...d4, mode: 'live' };
+    const liveResigned: MoveEntryPosition = {
+      ...live,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const conflictAt = (position: MoveEntryPosition): MoveAnswer => ({
+      kind: 'conflict',
+      position: {
+        version: position.version,
+        currentPly: position.currentPly,
+        currentFen: position.currentFen,
+        sideToMove: position.sideToMove,
+      },
+    });
+    const accepted = {
+      ply: 1,
+      uci: 'e2e4',
+      san: 'e4',
+      fenAfter: afterE4.currentFen,
+      sideToMove: 'black' as const,
+      version: 1,
+    };
+
+    it('says Black to move once a conflict read lands after a failed check and Try again', () => {
+      const failedCheck = run(initialBoardState(start), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+        { type: 'retryPressed' },
+      ]).state;
+      expect(statusLine(failedCheck)).toBe('Sending e2 to e4.');
+      const { state } = run(failedCheck, [
+        { type: 'moveAnswered', requestId: 3, answer: conflictAt(d4) },
+        { type: 'readAnswered', requestId: 4, snapshot: d4 },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 5, snapshot: d4 },
+      ]);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(state.command.kind).toBe('none');
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    /** Answers the read that is out, or starts one first, until the board is fresh. */
+    function landReads(from: BoardState, snapshot: MoveEntryPosition): BoardState {
+      let state = from;
+      for (let step = 0; step < 4 && (state.sync.kind !== 'fresh' || state.sync.reading !== null); step++) {
+        if (state.sync.kind === 'failed' || state.sync.reading === null) {
+          state = run(state, [{ type: 'reconcileWanted', background: false }]).state;
+        }
+        const { sync } = state;
+        if (sync.kind === 'failed' || sync.reading === null) throw new Error('no read is out');
+        state = run(state, [{ type: 'readAnswered', requestId: sync.reading, snapshot }]).state;
+      }
+      return state;
+    }
+
+    it.each<[string, MoveAnswer, MoveEntryPosition]>([
+      ['accepted', { kind: 'accepted', move: accepted }, liveE4],
+      ['flagFall', { kind: 'flagFall' }, liveResigned],
+      ['taken', { kind: 'taken' }, liveE4],
+      ['conflict', conflictAt(liveD4), liveD4],
+      ['rejected', { kind: 'rejected', illegal: false }, live],
+      ['unreachable', { kind: 'unreachable' }, live],
+      ['timedOut', { kind: 'timedOut' }, live],
+    ])(
+      'never keeps a failed-read line on a fresh board after a %s answer to the retry',
+      (_name, answer, server) => {
+        const failedCheck = run(initialBoardState(live), [
+          ...playE4,
+          { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+          { type: 'readAnswered', requestId: 2, snapshot: null },
+          { type: 'retryPressed' },
+        ]).state;
+        expect(boardAlert(failedCheck)?.text).toContain('could not be refreshed');
+        const answered = run(failedCheck, [{ type: 'moveAnswered', requestId: 3, answer }]).state;
+        const landed = landReads(answered, server);
+        expect(landed.sync.kind).toBe('fresh');
+        expect(statusLine(landed)).not.toMatch(/could not be refreshed|Refresh the Game/);
+        expect(boardAlert(landed)?.text ?? '').not.toContain('could not be refreshed');
+      },
+    );
+  });
+
+  describe('a hint to the player ends with the Game (#150)', () => {
+    const resigned: MoveEntryPosition = {
+      ...start,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const polled = (state: BoardState, snapshot: MoveEntryPosition): BoardState =>
+      run(state, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot },
+      ]).state;
+
+    it('stops telling the player to choose a piece when a read ends the Game', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(tapped)).toBe('Choose one of your pieces.');
+      expect(statusLine(polled(tapped, { ...start, version: 1 }))).toBe(
+        'Choose one of your pieces.',
+      );
+      expect(statusLine(polled(tapped, resigned))).toBe('Game complete.');
+    });
+
+    it('stops saying the selection was cleared when a read ends the Game', () => {
+      const cleared = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e2', commandId: 'c1' },
+        { type: 'squareTapped', square: 'e2', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(cleared)).toBe('Selection cleared.');
+      expect(statusLine(polled(cleared, resigned))).toBe('Game complete.');
     });
   });
 
