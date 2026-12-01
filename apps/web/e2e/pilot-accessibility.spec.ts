@@ -6,11 +6,10 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, test } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000000971';
 const correspondenceId = '01941f29-7c00-7000-8000-000000000972';
 const liveId = '01941f29-7c00-7000-8000-000000000973';
@@ -76,7 +75,7 @@ test.describe('[BM-052] pilot core page accessibility', () => {
       await page.setViewportSize({ width, height: 900 });
       const token = world.first.member.sessionToken;
       await page.setExtraHTTPHeaders({
-        cookie: `between-moves.session_token=${token}.${await makeSignature(token, secret)}`,
+        cookie: await signedCookie(token),
       });
       const paths = [
         '/account',
