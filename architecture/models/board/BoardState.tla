@@ -371,5 +371,8 @@ MoveNotLost ==
        \/ cmd.kind = "staged" /\ Undo
        \/ cmd.kind = "sending" /\ \E m \in net : m.type = "postr" /\ m.id = cmd.id /\ m \notin net']_vars
 
-Settles == []<>(sync.kind = "fresh" /\ snap = server /\ ~Pending)
+\* A Refresh press during a read asks for one more read, so presses that never stop keep the board
+\* from settling. A reader presses finitely often.
+Settles ==
+  <>[][~RefreshPressed]_vars => []<>(sync.kind = "fresh" /\ snap = server /\ ~Pending)
 ====
