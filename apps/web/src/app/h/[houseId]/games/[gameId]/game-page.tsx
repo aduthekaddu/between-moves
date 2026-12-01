@@ -30,13 +30,12 @@ export async function renderGamePage({ params }: GamePageProps, liveOnly = false
   const request = new Request(url, { headers: requestHeaders });
   const position = await getGamePosition(request, houseId, gameId);
   if (position === null || (liveOnly && position.mode !== 'live')) return notFound();
-  const currentReaction =
-    position.state === 'completed' ? await getCurrentGameReaction(request, houseId, gameId) : null;
-  const gameNotes =
-    position.state === 'completed' ? await getGameNotes(request, houseId, gameId) : null;
-  const [season, seats] = await Promise.all([
+  const completed = position.state === 'completed';
+  const [currentReaction, gameNotes, season, seats] = await Promise.all([
+    completed ? getCurrentGameReaction(request, houseId, gameId) : null,
+    completed ? getGameNotes(request, houseId, gameId) : null,
     getHouseSeason(request, houseId),
-    position.state === 'completed' ? getOpenSeats(request, houseId) : Promise.resolve([]),
+    completed ? getOpenSeats(request, houseId) : [],
   ]);
   const viewer = position.viewerColor;
   const opponent = viewer === null ? null : position[viewer === 'white' ? 'black' : 'white'];
