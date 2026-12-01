@@ -9,6 +9,7 @@ import {
   type NightState,
 } from '@between-moves/domain';
 import type { FormEvent, ReactNode } from 'react';
+import Link from 'next/link';
 import { useState } from 'react';
 
 function houseLocalInput(date: Date, timeZone: string): string {
@@ -321,12 +322,12 @@ export function NightSchedule({
                 {timeZone} · {stateLabel(night.state)}
               </p>
               {night.state !== 'cancelled' ? (
-                <a
+                <Link
                   className="night-card__rail"
                   href={`/h/${encodeURIComponent(houseId)}/nights/${encodeURIComponent(night.nightId)}`}
                 >
                   Join the Night
-                </a>
+                </Link>
               ) : null}
               <NightLifecycleControls
                 key={`${night.nightId}-${night.state}-${night.hostMembershipId ?? 'none'}`}

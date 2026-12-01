@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { weeklyNight, type SetupStep, type SetupStepId } from './house-guide';
 import { OpenSeasonButton } from './open-season-button';
 import type { SeasonOpening, SeasonOpeningProgress } from './season/season-opening';
@@ -29,9 +30,9 @@ function StepAction({
     case 'invite':
       return (
         <div className="house-setup__action">
-          <a className={linkClass} href={`${base}/members#invite`}>
+          <Link className={linkClass} href={`${base}/members#invite`}>
             Invite people
-          </a>
+          </Link>
         </div>
       );
     case 'season':
@@ -47,9 +48,9 @@ function StepAction({
     case 'game':
       return (
         <div className="house-setup__action">
-          <a className={linkClass} href={`${base}/games/new`}>
+          <Link className={linkClass} href={`${base}/games/new`}>
             Start a game
-          </a>
+          </Link>
         </div>
       );
     default: {
