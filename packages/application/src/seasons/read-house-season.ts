@@ -7,7 +7,6 @@ import type {
   ReadLastClosedSeasonRequest,
 } from '@between-moves/domain';
 
-/** [BM-019] [PR-JRN-03] Read the current Season through House membership authority. */
 export async function readHouseSeason(
   request: ReadHouseSeasonRequest,
   dependencies: ReadHouseSeasonDependencies,

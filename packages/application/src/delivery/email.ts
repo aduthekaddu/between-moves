@@ -18,7 +18,6 @@ export interface EmailDeliveryConsumers {
 /** Resend keeps idempotency keys for 24h; reserve one hour for queue/clock skew. */
 export const EMAIL_PROVIDER_RETRY_WINDOW_MS = 23 * 60 * 60 * 1_000;
 
-/** [BM-030] [DR-DELIV-01] Routes every email event through one outbox consumer seam. */
 export function createEmailDeliveryConsumer(consumers: EmailDeliveryConsumers): OutboxConsumer {
   const retryWindowMs = consumers.retryWindowMs ?? EMAIL_PROVIDER_RETRY_WINDOW_MS;
   if (!Number.isSafeInteger(retryWindowMs) || retryWindowMs <= 0) {

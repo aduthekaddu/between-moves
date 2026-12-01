@@ -5,7 +5,7 @@ import {
 } from '@between-moves/domain';
 import { retryTransaction } from '../shared/retry-transaction';
 
-/** [BM-024] [DR-MOVE-01/02] The sole durable Move application path for both Game modes. */
+/** The sole durable Move application path for both Game modes. */
 export async function submitMove(
   request: SubmitMoveRequest,
   dependencies: SubmitMoveDependencies,
