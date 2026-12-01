@@ -4,7 +4,9 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS Variant, Modes, MaxVersion, MaxPly, MaxCommands, MaxFailures
 
 \* "dropsEvent" is the machine at 08c7363 (#137): a Reconcile that finds a read out is forgotten.
-Machine == Variant \in {"machine", "dropsEvent"}
+\* "keepsRetryAtTakenPly" is the machine at 58a6f0a (#143): a failed send keeps its retry unless the
+\* snapshot holds this very Move, so another Move at the same ply leaves Try again offered.
+Machine == Variant \in {"machine", "dropsEvent", "keepsRetryAtTakenPly"}
 NotReviewing == MaxPly + 1
 NoAhead == [has |-> FALSE, v |-> 0, p |-> 0]
 NoCommand == [kind |-> "none", id |-> 0, base |-> 0]
@@ -67,7 +69,7 @@ StartRead(bg) ==
   THEN /\ UNCHANGED net
        \* A poll, focus or event that finds a read out: the read may have left before whatever
        \* prompted it, so the machine asks for one more background read after the answer.
-       /\ sync' = IF Variant = "machine" /\ sync.again = "none"
+       /\ sync' = IF Machine /\ Variant # "dropsEvent" /\ sync.again = "none"
                   THEN [sync EXCEPT !.again = "background"]
                   ELSE sync
        /\ owed' = Machine
@@ -248,6 +250,17 @@ NetworkFails(m) ==
 RetryCleared(bg, v) ==
   IF cmd.kind = "retryable" /\ (v # Known \/ (~Machine /\ ~bg)) THEN NoCommand ELSE cmd
 
+\* The snapshot holds this command's own Move. The server takes a command at most once, so another
+\* Move at the same ply is a snapshot past cmd.base while accepted[cmd.id] is not in it.
+HoldsOwnMove == accepted[cmd.id].has /\ snap.p >= accepted[cmd.id].p
+
+\* A failed send keeps its retry only while the Game still waits for a Move at cmd.base. The
+\* machine drops it as soon as the snapshot is past that ply, whoever played there.
+RetryAfterFailure ==
+  IF (IF Variant = "keepsRetryAtTakenPly" THEN HoldsOwnMove ELSE snap.p > cmd.base)
+  THEN NoCommand
+  ELSE [cmd EXCEPT !.kind = "retryable"]
+
 ReadFails(m) == ~m.ok \/ (IF Machine THEN sync.ahead.has /\ m.v < sync.ahead.v ELSE m.v < canon.v)
 
 \* The current read landed and a refresh or an event asked for one more read after it.
@@ -325,8 +338,7 @@ MoveArrives(m) ==
                     /\ cmd' = NoCommand /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "timeout" ->
-                    /\ cmd' = IF snap.p > cmd.base THEN NoCommand
-                              ELSE [cmd EXCEPT !.kind = "retryable"]
+                    /\ cmd' = RetryAfterFailure
                     /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "rejected" ->
@@ -335,8 +347,7 @@ MoveArrives(m) ==
                [] OTHER ->
                     \* The unsent Move is already in the snapshot when a read that was out
                     \* before the send landed it, so there is nothing left to retry.
-                    /\ cmd' = IF snap.p > cmd.base THEN NoCommand
-                              ELSE [cmd EXCEPT !.kind = "retryable"]
+                    /\ cmd' = RetryAfterFailure
                     /\ net' = n
                     /\ UNCHANGED <<snap, sync, owed, canon, captured, drawn>>
         ELSE CASE m.kind \in {"accepted", "conflict"} ->
@@ -406,6 +417,10 @@ AgainOnlyWhileReading ==
 \* An event, focus or poll that finds a read out is not dropped: it leaves the board a read that
 \* starts after it, so the board does not wait for the next poll to see a Move the read missed.
 EventNotDropped == owed => sync.reading
+
+\* Try again is never offered for a ply another Move already holds, so it cannot send a Move the
+\* server will refuse.
+NoRetryAtTakenPly == cmd.kind = "retryable" => snap.p <= cmd.base
 
 MoveNotLost ==
   [][Pending /\ cmd' # cmd =>

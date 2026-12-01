@@ -22,19 +22,21 @@ Each rule is an invariant or property in `BoardState.tla`. The harm says what a 
 | `FreshHasNoAhead`      | An up-to-date board has no Move answer newer than its snapshot.                                                                       | The board unlocks while it still shows a half-known position.                                                |
 | `MoveNotLost`          | A staged Move leaves only by Undo or by being sent; a sending Move leaves only by its answer.                                         | A Move vanishes with no message.                                                                             |
 | `EventNotDropped`      | A poll, focus or realtime event that finds a read out leaves the board a read that starts after it. The model's `owed` flag holds it. | A Move that commits right after a read was answered stays hidden until the next poll, up to 15 s (#137).     |
+| `NoRetryAtTakenPly`    | Try again is offered only while the snapshot is not past the ply of the unsent Move.                                                  | Try again sends a Move for a ply another Move already holds, and the server refuses it (#143).               |
 | `Settles`              | Once the server and the network go quiet, the board ends up to date, matching the server, with no Move waiting.                       | The board stays on "Refreshing the board" for good. A reducer that does nothing would pass every other rule. |
 
 The pass config `BoardState.cfg` checks all of them with `Variant = "machine"`. Each `BoardState.bug-<slug>.cfg` sets `Variant` to the old code and checks one rule, which must fail:
 
-| Config                      | Old code                | Rule                   |
-| --------------------------- | ----------------------- | ---------------------- |
-| `bug-refresh-wipes-staged`  | before 80fbdd8          | `StagedMoveStaysShown` |
-| `bug-staging-drops-read`    | 80fbdd8, before 0840393 | `NoAnswerDropped`      |
-| `bug-stale-rollback`        | main at 8bece64 (#63)   | `IdleBoardShowsNewest` |
-| `bug-refresh-wipes-sending` | main at 8bece64         | `StagedMoveStaysShown` |
-| `bug-send-drops-read`       | main at 8bece64         | `NoAnswerDropped`      |
-| `bug-review-dot`            | main at 8bece64 (#66)   | `DotFollowsBoard`      |
-| `bug-event-during-read`     | 08c7363 (#137)          | `EventNotDropped`      |
+| Config                         | Old code                | Rule                   |
+| ------------------------------ | ----------------------- | ---------------------- |
+| `bug-refresh-wipes-staged`     | before 80fbdd8          | `StagedMoveStaysShown` |
+| `bug-staging-drops-read`       | 80fbdd8, before 0840393 | `NoAnswerDropped`      |
+| `bug-stale-rollback`           | main at 8bece64 (#63)   | `IdleBoardShowsNewest` |
+| `bug-refresh-wipes-sending`    | main at 8bece64         | `StagedMoveStaysShown` |
+| `bug-send-drops-read`          | main at 8bece64         | `NoAnswerDropped`      |
+| `bug-review-dot`               | main at 8bece64 (#66)   | `DotFollowsBoard`      |
+| `bug-event-during-read`        | 08c7363 (#137)          | `EventNotDropped`      |
+| `bug-keeps-retry-at-taken-ply` | 58a6f0a (#143)          | `NoRetryAtTakenPly`    |
 
 ## Coverage
 
@@ -42,16 +44,16 @@ Each action in `BoardState.tla` names, in a comment above it, the reducer case o
 
 - `board-machine.ts`: `transition` and every case it calls, `liveBoard`, `shownPosition`, `canMove`.
 - `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`). Both requests share one deadline, and a send that hits it comes back as timed out.
-- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game, unless a read already brought the command's Move into the snapshot, when it drops the command. Like every read, that read drops the retry only when the Game moved on.
+- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then reads the Game and keeps the command retryable only while the snapshot is not past the command's ply, so a read that already brought any Move at that ply drops it (an unreachable send does the same). Like every read, that read drops the retry only when the Game moved on.
 - `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. With a read out it asks for one more background read (`again`), which Refresh board upgrades to a foreground one. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
 
-Synced at commit c919447. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
+Synced at commit 61b2fc6. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
 
 ## What it leaves out
 
-- Message and alert text, selection, slides and sounds. The model sees the board, the Move waiting, and the read state.
+- Message and alert text, selection, slides and sounds. The model sees the board, the Move waiting, and the read state. So it cannot see that a read which drops Try again leaves a notice and a status line that fit the board (#143); `board-machine.test.ts` covers that. It also cannot see what a failed send says about its Move: after a send with no usable answer, the line and the banner say the Move could not be confirmed until a read that started after the failure shows it missing (`outcome` on a retryable command). The tests cover that too.
 - Real positions. A position is a ply of one fixed line of Moves, and a version is a number that only grows. Bounds are in `BoardState.cfg`.
-- Game end, clocks, the live viewport and going offline. The model's page is always online, visible and wide enough.
+- Game end (the reducer also drops Try again when the snapshot is completed; the model has no such state), clocks, the live viewport and going offline. The model's page is always online, visible and wide enough.
 - A timed-out send that the server takes only after the client gave up. The client never reads that answer, so it looks like `ServerMoves`, except that a retry gets the first answer back. Modelling it made the graph about four times larger.
 - Anything that needs two network failures, such as a timed-out send whose check read also fails. `board-machine.test.ts` covers that path.
 - The page's buttons appear as action guards: a poll waits while a Move is staged or sending, a foreground read happens only in live play, and stepping back needs at least one Move.

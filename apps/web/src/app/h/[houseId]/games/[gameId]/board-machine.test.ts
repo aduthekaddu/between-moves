@@ -119,7 +119,8 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 2, snapshot: elsewhere },
       { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
     ]);
-    expect(state.command.kind).toBe('retryable');
+    expect(state.command.kind).toBe('none');
+    expect(boardAlert(state)?.retry).toBe(false);
     expect(placement(state)).toBe('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR');
     expect(liveBoard(state).version).toBe(2);
   });
@@ -233,7 +234,7 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 2, snapshot: null },
     ]).state;
     expect(boardAlert(failedSend)).toEqual({
-      text: "Something went wrong. Your last change wasn't saved — try again. Could not sync the Game. Refresh before moving.",
+      text: 'Something went wrong. Your last change could not be confirmed — try again. Could not sync the Game. Refresh before moving.',
       retry: true,
       refresh: true,
     });
@@ -273,7 +274,7 @@ describe('board machine', () => {
     expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
   });
 
-  it('shows no not-saved line once a newer snapshot drops the retry it described', () => {
+  it('replaces the not-saved line with the reason once a newer snapshot drops the retry it described', () => {
     const live = { ...start, mode: 'live' as const };
     const failedSend = run(initialBoardState(live), [
       ...playE4,
@@ -285,7 +286,11 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 2, snapshot: { ...live, version: 5 } },
     ]);
     expect(state.command.kind).toBe('none');
-    expect(boardAlert(state)).toBeNull();
+    expect(boardAlert(state)).toEqual({
+      text: "That Game changed. Here's the latest board.",
+      retry: false,
+      refresh: false,
+    });
   });
 
   it('keeps the failed read line while the poll that follows a failed read is out', () => {
@@ -375,7 +380,7 @@ describe('board machine', () => {
     expect(checked.message).not.toContain('Move accepted');
   });
 
-  it('keeps the retry when the board holds a different Move than the unsent one', () => {
+  it('offers no retry and no accepted Move when the board holds a different Move than the unsent one', () => {
     const live = { ...start, mode: 'live' as const };
     const elsewhere: MoveEntryPosition = {
       ...afterE4,
@@ -389,7 +394,8 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 1, snapshot: elsewhere },
       { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
     ]).state;
-    expect(failed.command.kind).toBe('retryable');
+    expect(failed.command.kind).toBe('none');
+    expect(failed.message).toBe('Black to move.');
   });
 
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
@@ -621,6 +627,161 @@ describe('board machine', () => {
         retry: false,
         refresh: true,
       });
+    });
+  });
+
+  describe('Try again, the status and the banner agree with the board after overlapping reads (#143)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const landed = { ...afterE4, mode: 'live' as const, version: 2 };
+    const afterD4: MoveEntryPosition = {
+      ...afterE4,
+      mode: 'live',
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+      moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+    };
+    const drawOffered: MoveEntryPosition = { ...live, version: 1 };
+    const resigned: MoveEntryPosition = {
+      ...live,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const movedOn = {
+      text: "That position moved on. Here's the latest board.",
+      retry: false,
+      refresh: false,
+    };
+    const gameChanged = {
+      text: "That Game changed. Here's the latest board.",
+      retry: false,
+      refresh: false,
+    };
+    /** A poll is out when the player sends e4, so its answer can land during or after the send. */
+    const sendingWhilePolling = () =>
+      run(initialBoardState(live), [{ type: 'reconcileWanted', background: true }, ...playE4])
+        .state;
+    const sendsOf = (effects: readonly BoardEffect[]) =>
+      effects.filter((effect) => effect.kind === 'sendMove');
+    const readsOf = (effects: readonly BoardEffect[]) =>
+      effects.filter((effect) => effect.kind === 'readGame');
+
+    it('tells the player when a read that only shows a draw offer drops Try again', () => {
+      const { state } = run(sendingWhilePolling(), [
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 1, snapshot: drawOffered },
+        { type: 'readAnswered', requestId: 3, snapshot: drawOffered },
+      ]);
+      expect(state.command.kind).toBe('none');
+      expect(boardAlert(state)).toEqual(gameChanged);
+      expect(state.message).toBe('White to move.');
+    });
+
+    it('does not say the Move was not saved after a draw offer when the check read shows it', () => {
+      const { state } = run(sendingWhilePolling(), [
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 1, snapshot: drawOffered },
+        { type: 'readAnswered', requestId: 3, snapshot: landed },
+      ]);
+      expect(boardAlert(state)).toBeNull();
+      expect(state.message).toBe('Move accepted: e4. Black to move.');
+    });
+
+    it('says the Move could not be confirmed, not that it is sending, when the send is unreachable', () => {
+      const { state } = run(sendingWhilePolling(), [
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+      ]);
+      expect(state.command.kind).toBe('retryable');
+      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+    });
+
+    it('says the Move was not saved only once a read that started after the failed send shows it missing', () => {
+      const failed = run(sendingWhilePolling(), [
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+      ]).state;
+      const early = run(failed, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: live },
+      ]);
+      expect(readsOf(early.effects)).toEqual([{ kind: 'readGame', requestId: 3 }]);
+      expect(early.state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(boardAlert(early.state)?.text).toContain('could not be confirmed');
+
+      const late = run(early.state, [{ type: 'readAnswered', requestId: 3, snapshot: live }]);
+      expect(late.state.command.kind).toBe('retryable');
+      expect(late.state.message).toBe('Your Move was not saved. White to move.');
+      expect(boardAlert(late.state)).toEqual({
+        text: "Something went wrong. Your last change wasn't saved — try again.",
+        retry: true,
+        refresh: false,
+      });
+    });
+
+    it('does not call an unreachable send not saved in the banner either, until a read shows it missing', () => {
+      const { state } = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      ]);
+      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(boardAlert(state)).toEqual({
+        text: 'Something went wrong. Your last change could not be confirmed — try again.',
+        retry: true,
+        refresh: false,
+      });
+    });
+
+    it('gives the status and the banner one answer when a retry fails after a failed check', () => {
+      const { state } = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+        { type: 'retryPressed' },
+        { type: 'moveAnswered', requestId: 3, answer: { kind: 'unreachable' } },
+      ]);
+      expect(state.command.kind).toBe('retryable');
+      expect(boardAlert(state)?.text).toBe(
+        'Your Move got no answer, and the Game could not be refreshed.',
+      );
+      expect(state.message).toBe(boardAlert(state)?.text);
+    });
+
+    it('resets the status when a read drops the retry of an unreachable send', () => {
+      const { state } = run(sendingWhilePolling(), [
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+        { type: 'readAnswered', requestId: 1, snapshot: afterD4 },
+      ]);
+      expect(state.command.kind).toBe('none');
+      expect(boardAlert(state)).toEqual(movedOn);
+      expect(state.message).toBe('Black to move.');
+    });
+
+    it('offers no Try again when a timed-out send finds another Move at its ply', () => {
+      const answered = run(sendingWhilePolling(), [
+        { type: 'readAnswered', requestId: 1, snapshot: afterD4 },
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+      ]);
+      expect(answered.state.command.kind).toBe('none');
+      expect(boardAlert(answered.state)).toEqual(movedOn);
+
+      const checked = run(answered.state, [
+        { type: 'readAnswered', requestId: 3, snapshot: afterD4 },
+        { type: 'retryPressed' },
+      ]);
+      expect(boardAlert(checked.state)).toEqual(movedOn);
+      expect(checked.state.message).toBe('Black to move.');
+      expect(sendsOf(checked.effects)).toHaveLength(0);
+    });
+
+    it('offers no Try again when a read already ended the Game before the send fails', () => {
+      const { state, effects } = run(sendingWhilePolling(), [
+        { type: 'readAnswered', requestId: 1, snapshot: resigned },
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 3, snapshot: resigned },
+        { type: 'retryPressed' },
+      ]);
+      expect(state.command.kind).toBe('none');
+      expect(boardAlert(state)).toEqual(gameChanged);
+      expect(state.message).toBe('Game complete.');
+      expect(sendsOf(effects)).toHaveLength(0);
     });
   });
 
