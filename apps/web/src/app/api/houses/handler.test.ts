@@ -33,7 +33,7 @@ function dependencies(overrides: Record<string, unknown> = {}) {
       ownerMembershipId: '01941f29-7c00-7000-8000-000000000202',
       slug: '01941f29-7c00-7000-8000-000000000201',
       emblemSeed: 'house:01941f29-7c00-7000-8000-000000000201',
-      timeZone: 'Asia/Calcutta',
+      timeZone: 'Asia/Kolkata',
     })),
     logger: { log: vi.fn() } satisfies StructuredLogger,
     clock: {

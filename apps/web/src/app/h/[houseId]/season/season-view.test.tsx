@@ -347,6 +347,51 @@ describe('SeasonView', () => {
     }
   });
 
+  it.each([
+    ['Pacific/Pago_Pago', '2026-09-05T11:00:00.000Z'],
+    ['Asia/Kolkata', '2026-09-04T18:30:00.000Z'],
+  ])(
+    '[BM-019] dates a Season that starts at midnight in %s by the House calendar',
+    (timeZone, start) => {
+      const startsAt = new Date(start);
+      const html = renderToStaticMarkup(
+        <SeasonView
+          houseId="01941f29-7c00-7000-8000-000000000201"
+          today="2026-09-05"
+          membershipRole="member"
+          season={{
+            ...activeSeason,
+            startsAt,
+            endsAt: new Date(startsAt.getTime() + 28 * 86_400_000),
+          }}
+          timeZone={timeZone}
+        />,
+      );
+
+      expect(html).toContain('5 Sept 2026 – 3 Oct 2026');
+    },
+  );
+
+  it('[BM-019] ends a closed Season four House-calendar weeks after it starts across a clock change', () => {
+    const html = renderToStaticMarkup(
+      <SeasonView
+        houseId="01941f29-7c00-7000-8000-000000000201"
+        today="2026-11-08"
+        membershipRole="member"
+        season={null}
+        lastClosed={{
+          ...lastClosed,
+          startsAt: new Date('2026-10-09T23:00:00.000Z'),
+          endsAt: new Date('2026-11-06T23:00:00.000Z'),
+          closedAt: new Date('2026-11-07T09:00:00.000Z'),
+        }}
+        timeZone="Europe/London"
+      />,
+    );
+
+    expect(html).toContain('10 Oct 2026 – 7 Nov 2026 · closed 7 Nov 2026');
+  });
+
   it('[BM-047] shows a Member the last closed Season with tied competition ranks', () => {
     const html = renderToStaticMarkup(
       <SeasonView
