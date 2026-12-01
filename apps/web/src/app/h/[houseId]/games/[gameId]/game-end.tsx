@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import type { GamePositionMove, SideToMove } from '@between-moves/domain';
 import { useRef, useState } from 'react';
 import {
@@ -119,9 +120,9 @@ export function GameEnd({
         </button>
       )}
       {error === '' ? null : <p role="alert">{error}</p>}
-      <a className="game-end__home" href={house}>
+      <Link className="game-end__home" href={house}>
         Back to the House
-      </a>
+      </Link>
     </div>
   );
 }

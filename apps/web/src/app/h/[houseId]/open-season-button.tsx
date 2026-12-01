@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import {
@@ -72,9 +73,9 @@ export function OpenSeasonButton({
           {error.pickDate ? (
             <>
               {' '}
-              <a href={`/h/${encodeURIComponent(houseId)}/season`}>
+              <Link href={`/h/${encodeURIComponent(houseId)}/season`}>
                 Choose the date on the Season page.
-              </a>
+              </Link>
             </>
           ) : null}
         </p>

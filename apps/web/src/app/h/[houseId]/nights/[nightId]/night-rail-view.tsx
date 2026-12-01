@@ -5,6 +5,7 @@ import type {
   NightRailSnapshotResponse,
 } from '@between-moves/contracts';
 import { NIGHT_ATTENDANCE_THRESHOLD_SECONDS } from '@between-moves/domain';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AppMasthead } from '@/app/_components/app-masthead';
 import { Piece } from '@/app/_components/piece';
@@ -180,12 +181,12 @@ export function NightRailView({
             <section aria-labelledby="rail-boards-title">
               <h2 id="rail-boards-title">Boards in play</h2>
               {snapshot.state === 'live' ? (
-                <a
+                <Link
                   className="night-rail__start"
                   href={`/h/${encodeURIComponent(houseId)}/games/new?mode=live`}
                 >
                   Start a live game
-                </a>
+                </Link>
               ) : null}
               {snapshot.activeBoards.length === 0 ? (
                 <p className="night-rail__empty">No boards are in play yet.</p>
@@ -193,7 +194,7 @@ export function NightRailView({
                 <ul className="night-rail__boards">
                   {snapshot.activeBoards.map((board) => (
                     <li key={board.gameId}>
-                      <a
+                      <Link
                         href={`/h/${encodeURIComponent(houseId)}/games/${encodeURIComponent(board.gameId)}`}
                       >
                         <p className="night-rail__players">
@@ -206,7 +207,7 @@ export function NightRailView({
                           {board.sideToMove === 'white' ? 'White' : 'Black'} to move
                           {board.lastSan === null ? '' : ` · ${board.lastSan}`}
                         </p>
-                      </a>
+                      </Link>
                     </li>
                   ))}
                 </ul>
@@ -220,11 +221,11 @@ export function NightRailView({
                 <ol className="night-rail__results">
                   {snapshot.recentResults.map((result) => (
                     <li key={result.gameId}>
-                      <a
+                      <Link
                         href={`/h/${encodeURIComponent(houseId)}/games/${encodeURIComponent(result.gameId)}`}
                       >
                         {result.white.name} versus {result.black.name}: {resultLabel(result)}
-                      </a>
+                      </Link>
                     </li>
                   ))}
                 </ol>
