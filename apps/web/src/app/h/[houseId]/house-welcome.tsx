@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { welcomeCookieName } from './house-guide';
 
@@ -35,9 +36,9 @@ export function HouseWelcome({
         ))}
       </ul>
       <div className="house-guide__actions">
-        <a className="house-guide__primary" href={action.href}>
+        <Link className="house-guide__primary" href={action.href}>
           {action.label}
-        </a>
+        </Link>
         <button type="button" onClick={dismiss}>
           Got it
         </button>

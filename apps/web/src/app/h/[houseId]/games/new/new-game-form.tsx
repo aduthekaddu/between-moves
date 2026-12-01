@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import {
@@ -290,9 +291,9 @@ export function NewGameForm({
               ? `Challenge ${challenged?.displayName ?? 'a Member'}`
               : 'Open the seat'}
         </button>
-        <a className="new-game-form__cancel" href={`/h/${encodeURIComponent(houseId)}`}>
+        <Link className="new-game-form__cancel" href={`/h/${encodeURIComponent(houseId)}`}>
           Back to the House
-        </a>
+        </Link>
       </div>
     </form>
   );

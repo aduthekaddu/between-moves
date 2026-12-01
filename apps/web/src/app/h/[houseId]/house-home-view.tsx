@@ -7,6 +7,7 @@ import type {
   OpenSeatListing,
 } from '@between-moves/domain';
 import type { StandingRow } from '../../../modules/seasons/standing-rows';
+import Link from 'next/link';
 import { AppMasthead } from '../../_components/app-masthead';
 import { HouseEmblem } from '../../_components/house-emblem';
 import { houseGuide, welcomeLines } from './house-guide';
@@ -115,7 +116,7 @@ export function HouseHomeView({
         </section>
 
         {liveNightId === null ? null : (
-          <a
+          <Link
             className="house-live-night"
             href={`${base}/nights/${encodeURIComponent(liveNightId)}`}
           >
@@ -127,7 +128,7 @@ export function HouseHomeView({
             <span className="house-live-night__arrow" aria-hidden="true">
               →
             </span>
-          </a>
+          </Link>
         )}
 
         <div className="house-home__grid">
@@ -171,7 +172,7 @@ export function HouseHomeView({
                   <dd>{home.timeZone}</dd>
                 </div>
               </dl>
-              <a
+              <Link
                 className={
                   guide.kind === 'setup'
                     ? 'house-status__action house-status__action--quiet'
@@ -180,25 +181,25 @@ export function HouseHomeView({
                 href={`${base}/games/new`}
               >
                 Start a game
-              </a>
-              <a
+              </Link>
+              <Link
                 className="house-status__action house-status__action--quiet"
                 href={`${base}/season`}
               >
                 Open the Season table
-              </a>
-              <a
+              </Link>
+              <Link
                 className="house-status__action house-status__action--quiet"
                 href={`${base}/members`}
               >
                 {home.membershipRole === 'member' ? 'Members' : 'Members and invitations'}
-              </a>
-              <a
+              </Link>
+              <Link
                 className="house-status__action house-status__action--quiet"
                 href={`${base}/puzzles`}
               >
                 House Puzzles
-              </a>
+              </Link>
             </aside>
           </div>
         </div>
