@@ -73,6 +73,8 @@ interface World {
   readonly nextCmd: number;
   readonly fails: number;
   readonly heard: number;
+  /** An event or poll found a read out, and no read has started since. */
+  readonly owed: boolean;
 }
 
 const getRequest: Message = {
@@ -163,6 +165,7 @@ function abstract(world: World) {
     drawn: { kind: 'live', p: 0 },
     fails: world.fails,
     heard: world.heard,
+    owed: world.owed,
     mode: board.live ? 'live' : 'correspondence',
     net: asSet(
       world.net.map(({ request, ...message }) => ({
@@ -192,12 +195,19 @@ function abstract(world: World) {
             reading: sync.kind === 'fresh' && sync.reading !== null,
             bg: true,
             ahead,
-            again: false,
+            again: sync.kind === 'fresh' && sync.reading !== null ? sync.again : 'none',
           },
   };
 }
 
 const env = { online: true, visible: true, wideEnough: true };
+
+function readingOf(board: BoardState): number | null {
+  return board.sync.kind === 'failed' ? null : board.sync.reading;
+}
+function pendingOf(board: BoardState): boolean {
+  return board.command.kind === 'staged' || board.command.kind === 'sending';
+}
 
 /** Runs client events and turns the reducer's effects into messages, as board-store.ts sends them. */
 function dispatch(world: World, events: readonly BoardEvent[], extra: Partial<World> = {}): World {
@@ -222,7 +232,19 @@ function dispatch(world: World, events: readonly BoardEvent[], extra: Partial<Wo
           ]
         : [],
   );
-  return { ...world, ...extra, board, net: asSet([...(extra.net ?? world.net), ...sent]) };
+  const reads = effects.some((effect) => effect.kind === 'readGame');
+  const { sync } = board;
+  const startedWithReadOut = readingOf(world.board) !== null;
+  // The model's `owed`: an event that found a read out stays owed until a read starts or the sync fails.
+  const owed =
+    reads || sync.kind === 'failed'
+      ? false
+      : events.some((event) => event.type === 'reconcileWanted') &&
+          startedWithReadOut &&
+          pendingOf(world.board) === false
+        ? true
+        : world.owed;
+  return { ...world, ...extra, board, owed, net: asSet([...(extra.net ?? world.net), ...sent]) };
 }
 
 function answerOf(message: Message): MoveAnswer {
@@ -478,6 +500,7 @@ function explore() {
       nextCmd: 1,
       fails: 0,
       heard: 0,
+      owed: false,
     };
     const key = id(canonical(abstract(world)));
     lines.add(`init ${key}`);
@@ -514,5 +537,5 @@ describe('board machine conformance', () => {
       edges: summary.edges,
       sha256: summary.sha256,
     });
-  }, 120_000);
+  }, 240_000);
 });

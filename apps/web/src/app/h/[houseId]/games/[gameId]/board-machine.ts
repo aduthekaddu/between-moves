@@ -105,21 +105,32 @@ function settledMessage(unsettled: Settle, landed: BoardState): string {
 }
 
 /**
+ * One more read of the Game wanted after the read that is out, because that read left before
+ * whatever prompted the ask. `background` is for a poll, focus or realtime event: the board stays
+ * usable. `foreground` is for a refresh the player asked for: the board waits for it.
+ */
+export type Again = 'none' | 'background' | 'foreground';
+
+/**
  * Whether the snapshot can be trusted. `reading` is the one current read of the Game; an answer to
  * an earlier read still applies when it is newer than the snapshot. `ahead` is a board from a Move
  * answer that the snapshot does not have yet; only a read that lands at its version or later
- * clears it, so a fresh board never has one. `again` is a refresh asked while this read was out: the
- * read left before whatever prompted the refresh, so one more read follows its answer.
+ * clears it, so a fresh board never has one. `again` is the one more read wanted after this one.
  */
 export type Sync =
-  | { readonly kind: 'fresh'; readonly reading: number | null }
+  | { readonly kind: 'fresh'; readonly reading: null }
+  | {
+      readonly kind: 'fresh';
+      readonly reading: number;
+      readonly again: Exclude<Again, 'foreground'>;
+    }
   | {
       readonly kind: 'stale';
       readonly reading: number;
       readonly background: boolean;
       readonly settle: Settle | null;
       readonly ahead: KnownBoard | null;
-      readonly again: boolean;
+      readonly again: Again;
     }
   /** `settle` stays from the read that failed, so the read that repairs it can still say it. */
   | { readonly kind: 'failed'; readonly settle: Settle | null; readonly ahead: KnownBoard | null };
@@ -253,8 +264,8 @@ function aheadOf(sync: Sync): KnownBoard | null {
   return sync.kind === 'fresh' ? null : sync.ahead;
 }
 
-function readingOf(sync: Sync): number | null {
-  return sync.kind === 'failed' ? null : sync.reading;
+function againOf(sync: Sync): Again {
+  return sync.kind === 'failed' || sync.reading === null ? 'none' : sync.again;
 }
 
 /** The newest board this client knows: a Move answer's board, or the snapshot's. */
@@ -344,21 +355,32 @@ function pick(state: BoardState, square: ChessSquare, legal: LegalMoves): BoardS
   };
 }
 
+/** Reads the Game. Only for a board with no read out. */
 function startRead(state: BoardState, background: boolean): Step {
-  if (readingOf(state.sync) !== null) return [state, []];
   const requestId = state.nextRequestId;
   const sync: Sync =
     background && state.sync.kind === 'fresh'
-      ? { kind: 'fresh', reading: requestId }
+      ? { kind: 'fresh', reading: requestId, again: 'none' }
       : {
           kind: 'stale',
           reading: requestId,
           background,
           settle: state.sync.kind === 'failed' ? state.sync.settle : null,
           ahead: aheadOf(state.sync),
-          again: false,
+          again: 'none',
         };
   return [{ ...state, nextRequestId: requestId + 1, sync }, [{ kind: 'readGame', requestId }]];
+}
+
+/**
+ * A poll, focus or realtime event reads the Game. When a read is already out, that read may have
+ * left before whatever prompted this one, so it asks for one more read after the answer.
+ */
+function reconcile(state: BoardState, background: boolean): Step {
+  const { sync } = state;
+  if (sync.kind === 'failed' || sync.reading === null) return startRead(state, background);
+  if (sync.again !== 'none') return [state, []];
+  return [{ ...state, sync: { ...sync, again: 'background' } }, []];
 }
 
 /** A refresh reads the Game, or joins the read already out and asks for one more after it. */
@@ -370,14 +392,14 @@ function refresh(state: BoardState): Step {
       ...state,
       sync:
         sync.kind === 'stale'
-          ? { ...sync, background: false, again: true }
+          ? { ...sync, background: false, again: 'foreground' }
           : {
               kind: 'stale',
               reading: sync.reading,
               background: false,
               settle: null,
               ahead: null,
-              again: true,
+              again: 'foreground',
             },
     },
     [],
@@ -398,7 +420,7 @@ function readAfterAnswer(state: BoardState, ahead: KnownBoard | null, settle: Se
         background: false,
         settle,
         ahead: kept,
-        again: false,
+        again: 'none',
       },
     },
     [{ kind: 'readGame', requestId }],
@@ -605,9 +627,17 @@ function readAnswered(
       applied.sync.kind === 'failed' || (applied.sync.kind === 'stale' && applied.sync.background);
     if (waiting && kept === null) {
       const { settle } = applied.sync;
+      const { sync: waited } = applied;
       const repaired: BoardState = {
         ...applied,
-        sync: { kind: 'fresh', reading: readingOf(applied.sync) },
+        sync:
+          waited.kind === 'stale'
+            ? {
+                kind: 'fresh',
+                reading: waited.reading,
+                again: waited.again === 'background' ? 'background' : 'none',
+              }
+            : { kind: 'fresh', reading: null },
       };
       if (settle === null) return [repaired, effects];
       return [{ ...repaired, message: settledMessage(settle, repaired) }, effects];
@@ -629,12 +659,17 @@ function readAnswered(
       ? applySnapshot(state, snapshot, background)
       : [state, []];
   const landed: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
-  if (sync.kind === 'stale' && sync.again) {
+  const again = againOf(sync);
+  if (again === 'foreground') {
     const [reading, read] = readAfterAnswer(landed, null, settle);
     return [reading, [...effects, ...read]];
   }
-  if (settle === null) return [landed, effects];
-  return [{ ...landed, message: settledMessage(settle, landed) }, effects];
+  const settled = settle === null ? landed : { ...landed, message: settledMessage(settle, landed) };
+  if (again === 'background') {
+    const [reading, read] = startRead(settled, true);
+    return [reading, [...effects, ...read]];
+  }
+  return [settled, effects];
 }
 
 function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer): Step {
@@ -806,7 +841,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
       return refresh(state);
     case 'reconcileWanted':
       if (!env.visible || !env.online || pendingCommand(state) !== null) return [state, []];
-      return startRead(state, event.background);
+      return reconcile(state, event.background);
     case 'readAnswered':
       return readAnswered(state, event.requestId, event.snapshot);
     case 'moveAnswered':

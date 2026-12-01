@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { opaqueRealtimeChannelId, signRealtimePublish } from '@between-moves/adapters';
 import { createDatabase, type Database } from '@between-moves/db/database';
@@ -7,7 +8,6 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, type Page } from '@playwright/test';
-import { randomUUID } from 'node:crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { e2eEnvironment } from './environment';
 import { test } from './support/app-origin';
@@ -131,19 +131,15 @@ async function seedMoveThroughCommand(
   expect(response.status()).toBe(200);
 }
 
-let eventNumber = 0;
-
 /** What the outbox worker does after a Move commits: a signed publish onto the Game's channel. */
 async function publishMoveAccepted(page: Page, origin: string): Promise<void> {
   const serverKey = e2eEnvironment(origin).REALTIME_SERVER_KEY!;
   const seeded = fixture();
-  eventNumber += 1;
   const body = JSON.stringify({
-    // A retried test starts a new worker with the counter at 0, and the server remembers every id.
     id: randomUUID(),
     channel: opaqueRealtimeChannelId(serverKey, 'game', seeded.first.houseId, gameId),
     name: 'game.move-accepted',
-    sequence: String(eventNumber),
+    sequence: String(Date.now()),
     data: { houseId: seeded.first.houseId, aggregateId: gameId },
     occurredAt: new Date().toISOString(),
   });
@@ -157,17 +153,6 @@ async function publishMoveAccepted(page: Page, origin: string): Promise<void> {
   expect(response.status()).toBe(204);
 }
 
-/**
- * An event that arrives while a read is out starts no new read (#137), so publish again until the
- * board shows what the event announced.
- */
-async function publishUntil(page: Page, origin: string, shown: () => Promise<void>): Promise<void> {
-  await expect(async () => {
-    await publishMoveAccepted(page, origin);
-    await shown();
-  }).toPass({ timeout: 15_000, intervals: [250, 500, 1000] });
-}
-
 function clockSeconds(text: string | null): number {
   const [minutes = NaN, seconds = NaN] = (text ?? '').split(':').map(Number);
   return minutes * 60 + seconds;
@@ -175,6 +160,10 @@ function clockSeconds(text: string | null): number {
 
 function positionUrl() {
   return `/api/houses/${fixture().first.houseId}/games/${gameId}`;
+}
+
+function isGameRead(message: { url(): string }): boolean {
+  return message.url().endsWith(positionUrl());
 }
 
 async function submitE4(page: Page) {
@@ -251,16 +240,37 @@ test.describe('[BM-042] live board', () => {
     await page.setExtraHTTPHeaders({
       cookie: await signedCookie(seeded.switchingMember.sessionToken),
     });
+    // The page polls every 3 s. Stop that timer here, so a read after the publish can only come
+    // from the stream. The script counts what it swallows, and the test asserts that count, so a
+    // changed poll interval fails here and does not let the poll supply the read.
+    await page.addInitScript(() => {
+      const swallowed = { count: 0 };
+      Object.assign(window, { swallowedPolls: swallowed });
+      const setInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        if (timeout !== 3000) return setInterval(handler, timeout, ...args);
+        swallowed.count += 1;
+        return 0;
+      }) as typeof window.setInterval;
+    });
     const tokenResponse = page.waitForResponse((response) =>
       response.url().endsWith(`/api/houses/${seeded.first.houseId}/games/${gameId}/realtime-token`),
     );
     const streamResponse = page.waitForResponse((response) =>
       response.url().includes(`/api/houses/${seeded.first.houseId}/games/${gameId}/live?token=`),
     );
+    const openingRead = page.waitForResponse(isGameRead);
     const response = await page.goto(`/h/${seeded.first.houseId}/games/${gameId}/live`);
     expect(response?.status()).toBe(200);
     expect((await tokenResponse).status()).toBe(200);
     expect((await streamResponse).status()).toBe(200);
+    await openingRead;
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { swallowedPolls: { count: number } }).swallowedPolls.count,
+      ),
+      'the init script stopped the 3 s live poll exactly once',
+    ).toBe(1);
     await expect(page.getByText("Only seated players can move. You're spectating.")).toBeVisible();
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
@@ -292,10 +302,15 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    await publishUntil(page, origin, () =>
-      expect(page.locator('[data-square="e4"]')).toHaveAttribute('aria-label', 'e4, white pawn', {
-        timeout: 1500,
-      }),
+    // The poll is stopped and the opening read has landed. One publish must change the board and
+    // start a Game read, which only the stream can do.
+    const readAfterEvent = page.waitForRequest(isGameRead, { timeout: 2_000 });
+    await publishMoveAccepted(page, origin);
+    await readAfterEvent;
+    await expect(page.locator('[data-square="e4"]')).toHaveAttribute(
+      'aria-label',
+      'e4, white pawn',
+      { timeout: 2_000 },
     );
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await page.screenshot({
@@ -423,9 +438,8 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    await publishUntil(page, origin, () =>
-      expect(page.getByTestId('turn-status')).toHaveText('Black to move', { timeout: 1500 }),
-    );
+    await publishMoveAccepted(page, origin);
+    await expect(page.getByTestId('turn-status')).toHaveText('Black to move');
     await expect(page.locator('[role="gridcell"][aria-selected="true"]')).toHaveCount(0);
     await seedMoveThroughCommand(page, {
       origin,
@@ -435,9 +449,8 @@ test.describe('[BM-042] live board', () => {
       from: 'e7',
       to: 'e5',
     });
-    await publishUntil(page, origin, () =>
-      expect(page.getByTestId('turn-status')).toHaveText('White to move', { timeout: 1500 }),
-    );
+    await publishMoveAccepted(page, origin);
+    await expect(page.getByTestId('turn-status')).toHaveText('White to move');
     await expect(page.locator('[data-square="e5"]')).toHaveAttribute(
       'aria-label',
       'e5, black pawn',
@@ -477,7 +490,8 @@ test.describe('[BM-042] live board', () => {
       readFinished?.();
     });
     // Hold the read the realtime event starts, leaving move entry available.
-    await publishUntil(page, origin, async () => expect(readHeld).toBe(true));
+    await publishMoveAccepted(page, origin);
+    await expect.poll(() => readHeld).toBe(true);
     await submitE4(page);
     releaseRead?.();
     await finished;
@@ -501,14 +515,8 @@ test.describe('[BM-042] live board', () => {
   }) => {
     await openGame(page);
     await page.route(`**${positionUrl()}`, (route) => route.fulfill({ status: 503, body: '{}' }));
-    // A focus while the read that follows the stream opening is still out starts no read (#137), so
-    // focus again until it does.
-    await expect(async () => {
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible({
-        timeout: 1000,
-      });
-    }).toPass({ timeout: 10_000, intervals: [250, 500, 1000] });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible();
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
     await page.unroute(`**${positionUrl()}`);
     await page.route(`**${positionUrl()}`, async (route) => {

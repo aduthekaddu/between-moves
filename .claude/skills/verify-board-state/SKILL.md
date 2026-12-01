@@ -11,17 +11,18 @@ The game board in `apps/web/src/app/h/[houseId]/games/[gameId]/` keeps its clien
 
 Each rule is an invariant or property in `BoardState.tla`. The harm says what a player sees when it breaks.
 
-| Rule                   | It says                                                                                                                           | Harm when it breaks                                                                                          |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `StagedMoveStaysShown` | A staged or sending Move stays on the board until the player undoes it, the server answers it, or the Game moves past it.         | The Undo bar says "You played e4" over the old position (fixed in 80fbdd8).                                  |
-| `IdleBoardShowsNewest` | With no Move waiting and no review, the board shows the newest position the client knows.                                         | A failed send pulls the board back to a position older than one it already had (#63).                        |
-| `NoAnswerDropped`      | The client never drops an answer newer than what it shows.                                                                        | An opponent's Move or resignation stays hidden until the next poll (0840393).                                |
-| `NoBoardFromNowhere`   | The client never knows a version or ply the server has not reached.                                                               | The board shows a position that never existed.                                                               |
-| `DotFollowsBoard`      | The turn dot shows the side to move of the drawn position.                                                                        | In review, the dot names the wrong side (#66).                                                               |
-| `OneCurrentRead`       | At most one read of the Game is current, and the reducer waits on it. An answer to an earlier read applies only when it is newer. | Two reads race and the older one decides the board.                                                          |
-| `FreshHasNoAhead`      | An up-to-date board has no Move answer newer than its snapshot.                                                                   | The board unlocks while it still shows a half-known position.                                                |
-| `MoveNotLost`          | A staged Move leaves only by Undo or by being sent; a sending Move leaves only by its answer.                                     | A Move vanishes with no message.                                                                             |
-| `Settles`              | Once the server and the network go quiet, the board ends up to date, matching the server, with no Move waiting.                   | The board stays on "Refreshing the board" for good. A reducer that does nothing would pass every other rule. |
+| Rule                   | It says                                                                                                                               | Harm when it breaks                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `StagedMoveStaysShown` | A staged or sending Move stays on the board until the player undoes it, the server answers it, or the Game moves past it.             | The Undo bar says "You played e4" over the old position (fixed in 80fbdd8).                                  |
+| `IdleBoardShowsNewest` | With no Move waiting and no review, the board shows the newest position the client knows.                                             | A failed send pulls the board back to a position older than one it already had (#63).                        |
+| `NoAnswerDropped`      | The client never drops an answer newer than what it shows.                                                                            | An opponent's Move or resignation stays hidden until the next poll (0840393).                                |
+| `NoBoardFromNowhere`   | The client never knows a version or ply the server has not reached.                                                                   | The board shows a position that never existed.                                                               |
+| `DotFollowsBoard`      | The turn dot shows the side to move of the drawn position.                                                                            | In review, the dot names the wrong side (#66).                                                               |
+| `OneCurrentRead`       | At most one read of the Game is current, and the reducer waits on it. An answer to an earlier read applies only when it is newer.     | Two reads race and the older one decides the board.                                                          |
+| `FreshHasNoAhead`      | An up-to-date board has no Move answer newer than its snapshot.                                                                       | The board unlocks while it still shows a half-known position.                                                |
+| `MoveNotLost`          | A staged Move leaves only by Undo or by being sent; a sending Move leaves only by its answer.                                         | A Move vanishes with no message.                                                                             |
+| `EventNotDropped`      | A poll, focus or realtime event that finds a read out leaves the board a read that starts after it. The model's `owed` flag holds it. | A Move that commits right after a read was answered stays hidden until the next poll, up to 15 s (#137).     |
+| `Settles`              | Once the server and the network go quiet, the board ends up to date, matching the server, with no Move waiting.                       | The board stays on "Refreshing the board" for good. A reducer that does nothing would pass every other rule. |
 
 The pass config `BoardState.cfg` checks all of them with `Variant = "machine"`. Each `BoardState.bug-<slug>.cfg` sets `Variant` to the old code and checks one rule, which must fail:
 
@@ -33,6 +34,7 @@ The pass config `BoardState.cfg` checks all of them with `Variant = "machine"`. 
 | `bug-refresh-wipes-sending` | main at 8bece64         | `StagedMoveStaysShown` |
 | `bug-send-drops-read`       | main at 8bece64         | `NoAnswerDropped`      |
 | `bug-review-dot`            | main at 8bece64 (#66)   | `DotFollowsBoard`      |
+| `bug-event-during-read`     | 08c7363 (#137)          | `EventNotDropped`      |
 
 ## Coverage
 
@@ -41,9 +43,9 @@ Each action in `BoardState.tla` names, in a comment above it, the reducer case o
 - `board-machine.ts`: `transition` and every case it calls, `liveBoard`, `shownPosition`, `canMove`.
 - `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`). Both requests share one deadline, and a send that hits it comes back as timed out.
 - `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game, unless a read already brought the command's Move into the snapshot, when it drops the command. Like every read, that read drops the retry only when the Game moved on.
-- `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
+- `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. With a read out it asks for one more background read (`again`), which Refresh board upgrades to a foreground one. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
 
-Synced at commit 172ba44. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
+Synced at commit c919447. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
 
 ## What it leaves out
 
@@ -59,8 +61,8 @@ Synced at commit 172ba44. The model describes those files as of that commit. Aft
 
 Run these from the repo root. The first needs no Java. The others need Java 17 or newer, or Docker.
 
-1. `pnpm --filter @between-moves/web exec vitest run board-machine move-entry` runs the reducer tests, the page tests that replay past bugs, and the conformance walk. The walk takes about 45 seconds.
-2. `pnpm formal:check` runs TLC on the pass config and every bug config. About 30 seconds.
+1. `pnpm --filter @between-moves/web exec vitest run board-machine move-entry` runs the reducer tests, the page tests that replay past bugs, and the conformance walk. The walk takes about 45 to 80 seconds.
+2. `pnpm formal:check` runs TLC on the pass config and every bug config. About 2 minutes, most of it the pass config.
 3. `pnpm formal:board-conformance` hashes the graph TLC finds at the bounds in `board-conformance.json`. About 15 seconds.
 
 Done means all three pass.

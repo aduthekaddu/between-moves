@@ -721,11 +721,13 @@ describe('live move entry', () => {
       }
     }
 
-    async function mountWithStream() {
-      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    async function mountWithStream(issued = token) {
+      vi.useFakeTimers({
+        toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      });
       vi.stubGlobal('EventSource', FakeEventSource);
       fetchMock.mockImplementation((url: string) =>
-        Promise.resolve(json(url.endsWith('/realtime-token') ? token : initial)),
+        Promise.resolve(json(url.endsWith('/realtime-token') ? issued : initial)),
       );
       await mount();
       return FakeEventSource.instances[0]!;
@@ -747,6 +749,24 @@ describe('live move entry', () => {
       const afterReopen = readsOfTheGame();
       await advance(1000);
       expect(readsOfTheGame()).toBe(afterReopen + 1);
+    });
+
+    it('polls every 3 s while a new stream token is still being fetched', async () => {
+      const source = await mountWithStream({
+        ...token,
+        expiresAt: new Date(Date.now() + 61_000).toISOString(),
+      });
+      await act(async () => source.onopen?.());
+      fetchMock.mockImplementation((url: string) =>
+        url.endsWith('/realtime-token')
+          ? new Promise<Response>(() => {})
+          : Promise.resolve(json(initial)),
+      );
+      await advance(1000);
+      expect(source.close).toHaveBeenCalledTimes(1);
+      const afterRenewalStarts = readsOfTheGame();
+      await advance(POLL_MS);
+      expect(readsOfTheGame()).toBe(afterRenewalStarts + 1);
     });
 
     it('reads once when the stream opens, for what it missed while it was down', async () => {
@@ -852,6 +872,42 @@ describe('live move entry', () => {
       );
     });
     expect(container.textContent).not.toContain('Bea offers a draw.');
+  });
+
+  it('frees the draw buttons when the refresh after the answer lands, even if a poll started a read behind it (#137)', async () => {
+    const offered: MoveEntryPosition = {
+      ...initial,
+      white: { name: 'Ada', membershipId: 'ada' },
+      black: { name: 'Bea', membershipId: 'bea' },
+      pendingDrawOffer: { offeringMembershipId: 'bea', ply: 0 },
+    };
+    let server = offered;
+    const landings: (() => void)[] = [];
+    fetchMock.mockImplementation((url: string, options?: RequestInit) => {
+      if (options?.method === 'POST') {
+        if (!url.endsWith('/draw')) return new Promise<Response>(() => {});
+        server = { ...offered, version: 1, pendingDrawOffer: null, drawOfferDeclined: true };
+        return Promise.resolve(json({ ok: true }));
+      }
+      return new Promise<Response>((resolve) => landings.push(() => resolve(json(server))));
+    });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await mount(offered);
+    await act(async () => landings[0]!());
+
+    await click('.game-actions__buttons button:not(.game-actions__accept)');
+    await act(async () => {
+      await vi.waitFor(() => expect(landings).toHaveLength(2));
+    });
+    await act(async () => vi.advanceTimersByTime(3000));
+    await act(async () => landings[1]!());
+
+    expect(landings).toHaveLength(3);
+    expect(container.textContent).toContain('You declined the draw. Play on.');
+    const resign = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Resign',
+    );
+    expect(resign?.disabled).toBe(false);
   });
 
   it('switches live play to read-only below the viewport boundary', async () => {
