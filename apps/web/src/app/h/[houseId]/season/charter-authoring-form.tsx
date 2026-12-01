@@ -8,6 +8,7 @@ import { PreviousSeason } from './previous-season';
 import {
   formatSeasonDate,
   openSeason,
+  problemMessage,
   seasonEndDate,
   type ProblemDetails,
   type SeasonOpening,
@@ -16,6 +17,8 @@ import {
 
 interface CharterAuthoringFormProps {
   readonly houseId: string;
+  /** The House's time zone: the chosen start date begins at its midnight. */
+  readonly timeZone: string;
   readonly initial: SeasonOpening;
   readonly progress: SeasonOpeningProgress;
   /** [BM-049] The last closed Season's title when this Charter renews the House. */
@@ -70,6 +73,7 @@ function FieldError({
  */
 export function CharterAuthoringForm({
   houseId,
+  timeZone,
   initial,
   progress: initialProgress,
   previousSeasonTitle,
@@ -104,6 +108,7 @@ export function CharterAuthoringForm({
     try {
       await openSeason({
         houseId,
+        timeZone,
         opening,
         progress,
         draftIdempotencyKey,
@@ -114,7 +119,7 @@ export function CharterAuthoringForm({
     } catch (error) {
       const problem = error as ProblemDetails;
       setErrors(problem.errors ?? {});
-      setFormError(problem.detail ?? 'We could not open that Season. Try again.');
+      setFormError(problemMessage(problem) ?? 'We could not open that Season. Try again.');
     } finally {
       setSubmitting(false);
     }
