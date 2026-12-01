@@ -50,7 +50,7 @@ export function parseOutboxRow(row: OutboxRow): ClaimedOutboxEvent {
   };
 }
 
-/** [BM-006] PostgreSQL lease adapter using available_at and FOR UPDATE SKIP LOCKED. */
+/** PostgreSQL lease adapter using available_at and FOR UPDATE SKIP LOCKED. */
 export class PgOutboxRepository implements OutboxRepository {
   constructor(private readonly database: Queryable) {}
 

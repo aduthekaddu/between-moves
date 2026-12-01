@@ -21,7 +21,7 @@ function gameIds(value: unknown): readonly string[] {
   return value.map((id) => text(id, 'game id'));
 }
 
-/** [BM-037] [DR-SEC-01] Authorized Night read plus the Game IDs that share its channels. */
+/** Authorized Night read plus the Game IDs that share its channels. */
 export class PgNightRealtimeScopeRepository implements NightRealtimeScopeRepository {
   constructor(private readonly database: Pool) {}
 

@@ -207,7 +207,7 @@ function withdrawnOffer(game: LockedGameRow, ply: number): MoveConflictError {
   });
 }
 
-/** [BM-028] [DR-DRAW-02] The opponent turns an offer down; play continues on their turn. */
+/** The opponent turns an offer down; play continues on their turn. */
 async function declineDraw(
   client: PoolClient,
   context: AuthorizationContext,
@@ -311,7 +311,7 @@ function transactionError(error: unknown): unknown {
   return error;
 }
 
-/** [BM-028] Atomic resignation/draw persistence with completion outbox events. */
+/** Atomic resignation/draw persistence with completion outbox events. */
 export class PgGameCompletionRepository implements GameCompletionRepository {
   constructor(private readonly database: Pool) {}
 

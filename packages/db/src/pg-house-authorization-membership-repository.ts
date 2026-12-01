@@ -51,7 +51,7 @@ function parseMembership(row: MembershipRow): HouseAuthorizationMembership {
   };
 }
 
-/** [BM-012] [DR-MEM-04] Resolve only the viewer's membership in the requested House. */
+/** Resolve only the viewer's membership in the requested House. */
 export class PgHouseAuthorizationMembershipRepository implements HouseAuthorizationMembershipRepository {
   constructor(private readonly database: Pool) {}
 
