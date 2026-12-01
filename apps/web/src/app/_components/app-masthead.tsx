@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { BrandMark } from './brand-mark';
 
 export type HouseSection = 'shelf' | 'season' | 'puzzles' | 'members' | 'game' | 'night';
@@ -26,7 +27,7 @@ export function AppMasthead({
   ] as const;
   return (
     <header className="app-masthead" data-tone={tone}>
-      <a className="app-masthead__brand" href={base}>
+      <Link className="app-masthead__brand" href={base}>
         <BrandMark className="app-masthead__mark" />
         <span className="app-masthead__names">
           <span className="app-masthead__product">Between Moves</span>
@@ -34,17 +35,21 @@ export function AppMasthead({
             <span className="app-masthead__house">{houseName}</span>
           )}
         </span>
-      </a>
+      </Link>
       <nav className="app-masthead__nav" aria-label="House">
         {rooms.map((room) => (
-          <a key={room.id} href={room.href} aria-current={current === room.id ? 'page' : undefined}>
+          <Link
+            key={room.id}
+            href={room.href}
+            aria-current={current === room.id ? 'page' : undefined}
+          >
             {room.label}
-          </a>
+          </Link>
         ))}
       </nav>
-      <a className="app-masthead__account" href="/account">
+      <Link className="app-masthead__account" href="/account">
         Account
-      </a>
+      </Link>
     </header>
   );
 }
