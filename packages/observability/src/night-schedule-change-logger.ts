@@ -13,7 +13,6 @@ export interface NightScheduleChangeRecorderOptions {
   readonly requestId: string;
 }
 
-/** [BM-020] Record metadata-only Night reschedule and cancellation outcomes. */
 export function createNightScheduleChangeRecorder(options: NightScheduleChangeRecorderOptions) {
   return {
     record(observation: NightScheduleChangeObservation): void {
