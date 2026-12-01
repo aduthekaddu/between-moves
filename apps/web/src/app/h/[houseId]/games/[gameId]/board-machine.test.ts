@@ -4,6 +4,7 @@ import {
   initialBoardState,
   liveBoard,
   shownPosition,
+  statusLine,
   transition,
   type BoardEffect,
   type BoardEvent,
@@ -12,7 +13,7 @@ import {
 } from './board-machine';
 import { requireFen } from './board-model';
 import { replayPositions } from './game-review';
-import type { MoveEntryPosition } from './move-entry-wire';
+import type { MoveAnswer, MoveEntryPosition } from './move-entry-wire';
 
 const env: Environment = { online: true, visible: true, wideEnough: true };
 
@@ -196,7 +197,7 @@ describe('board machine', () => {
       ]);
       expect(state.sync).toMatchObject({ kind: 'stale', reading: 3 });
       const settled = run(state, [{ type: 'readAnswered', requestId: 3, snapshot: afterE4 }]);
-      expect(settled.state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(settled.state)).toBe('Move accepted: e4. Black to move.');
     });
   });
 
@@ -271,7 +272,7 @@ describe('board machine', () => {
     expect(boardAlert(refreshed.state)?.text).toBe(
       "Something went wrong. Your last change wasn't saved — try again.",
     );
-    expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
+    expect(statusLine(refreshed.state)).toBe('Your Move was not saved. White to move.');
   });
 
   it('replaces the not-saved line with the reason once a newer snapshot drops the retry it described', () => {
@@ -353,7 +354,7 @@ describe('board machine', () => {
     ]).state;
     expect(checked.command.kind).toBe('none');
     expect(boardAlert(checked)).toBeNull();
-    expect(checked.message).toBe('Move accepted: e4. Black to move.');
+    expect(statusLine(checked)).toBe('Move accepted: e4. Black to move.');
   });
 
   it('does not take a different promotion on the same squares for the unsent Move', () => {
@@ -377,7 +378,7 @@ describe('board machine', () => {
       { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
       { type: 'readAnswered', requestId: 2, snapshot: knight },
     ]).state;
-    expect(checked.message).not.toContain('Move accepted');
+    expect(statusLine(checked)).not.toContain('Move accepted');
   });
 
   it('offers no retry and no accepted Move when the board holds a different Move than the unsent one', () => {
@@ -395,7 +396,7 @@ describe('board machine', () => {
       { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
     ]).state;
     expect(failed.command.kind).toBe('none');
-    expect(failed.message).toBe('Black to move.');
+    expect(statusLine(failed)).toBe('Black to move.');
   });
 
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
@@ -456,7 +457,7 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 3, snapshot: { ...afterE4, mode: 'live' } },
     ]);
     expect(landed.state.sync).toEqual({ kind: 'fresh', reading: null });
-    expect(landed.state.message).toBe('Move accepted: e4. Black to move.');
+    expect(statusLine(landed.state)).toBe('Move accepted: e4. Black to move.');
     const late = run(landed.state, [
       { type: 'readAnswered', requestId: 1, snapshot: live },
       { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 2 } },
@@ -490,7 +491,7 @@ describe('board machine', () => {
       const failed = failedRead(1);
       expect(failed.sync.kind).toBe('failed');
       expect(boardAlert(failed)?.text).toContain('could not be refreshed');
-      expect(failed.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(statusLine(failed)).toBe('Move accepted: e4. Refresh the Game before moving again.');
 
       const { state } = run(failed, [
         { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 3 } },
@@ -498,7 +499,7 @@ describe('board machine', () => {
       expect(state.snapshot.version).toBe(3);
       expect(state.sync).toEqual({ kind: 'fresh', reading: null });
       expect(boardAlert(state)).toBeNull();
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
     it('stays failed while the Move answer knows a board the snapshot does not have', () => {
@@ -540,7 +541,7 @@ describe('board machine', () => {
       const { state } = run(polling, [{ type: 'readAnswered', requestId: 1, snapshot: landed }]);
       expect(boardAlert(state)).toBeNull();
       expect(state.sync).toEqual({ kind: 'fresh', reading: 4, again: 'none' });
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
     it('says the Move was accepted when a later read brings the Move a failed send left retryable', () => {
@@ -550,14 +551,14 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 2, snapshot: live },
       ]).state;
       expect(unsaved.command.kind).toBe('retryable');
-      expect(unsaved.message).toBe('Your Move was not saved. White to move.');
+      expect(statusLine(unsaved)).toBe('Your Move was not saved. White to move.');
 
       const { state } = run(unsaved, [
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 3, snapshot: landed },
       ]);
       expect(state.command.kind).toBe('none');
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
       expect(boardAlert(state)).toBeNull();
     });
 
@@ -604,7 +605,7 @@ describe('board machine', () => {
       expect(boardAlert(checking)).toBeNull();
 
       const { state } = run(checking, [{ type: 'readAnswered', requestId: 3, snapshot: null }]);
-      expect(state.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Refresh the Game before moving again.');
       expect(boardAlert(state)?.text).toBe(
         'The Move was saved, but the full Game could not be refreshed.',
       );
@@ -621,7 +622,7 @@ describe('board machine', () => {
 
       const { state } = run(checking, [{ type: 'readAnswered', requestId: 3, snapshot: null }]);
       expect(state.sync.kind).toBe('failed');
-      expect(state.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Refresh the Game before moving again.');
       expect(boardAlert(state)).toEqual({
         text: 'The Move was saved, but the full Game could not be refreshed.',
         retry: false,
@@ -673,7 +674,7 @@ describe('board machine', () => {
       ]);
       expect(state.command.kind).toBe('none');
       expect(boardAlert(state)).toEqual(gameChanged);
-      expect(state.message).toBe('White to move.');
+      expect(statusLine(state)).toBe('White to move.');
     });
 
     it('does not say the Move was not saved after a draw offer when the check read shows it', () => {
@@ -683,7 +684,7 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 3, snapshot: landed },
       ]);
       expect(boardAlert(state)).toBeNull();
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
     it('says the Move could not be confirmed, not that it is sending, when the send is unreachable', () => {
@@ -691,7 +692,7 @@ describe('board machine', () => {
         { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
       ]);
       expect(state.command.kind).toBe('retryable');
-      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(statusLine(state)).toBe('Your Move could not be confirmed. White to move.');
     });
 
     it('says the Move was not saved only once a read that started after the failed send shows it missing', () => {
@@ -703,12 +704,12 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 1, snapshot: live },
       ]);
       expect(readsOf(early.effects)).toEqual([{ kind: 'readGame', requestId: 3 }]);
-      expect(early.state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(statusLine(early.state)).toBe('Your Move could not be confirmed. White to move.');
       expect(boardAlert(early.state)?.text).toContain('could not be confirmed');
 
       const late = run(early.state, [{ type: 'readAnswered', requestId: 3, snapshot: live }]);
       expect(late.state.command.kind).toBe('retryable');
-      expect(late.state.message).toBe('Your Move was not saved. White to move.');
+      expect(statusLine(late.state)).toBe('Your Move was not saved. White to move.');
       expect(boardAlert(late.state)).toEqual({
         text: "Something went wrong. Your last change wasn't saved — try again.",
         retry: true,
@@ -721,7 +722,7 @@ describe('board machine', () => {
         ...playE4,
         { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
       ]);
-      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(statusLine(state)).toBe('Your Move could not be confirmed. White to move.');
       expect(boardAlert(state)).toEqual({
         text: 'Something went wrong. Your last change could not be confirmed — try again.',
         retry: true,
@@ -741,7 +742,7 @@ describe('board machine', () => {
       expect(boardAlert(state)?.text).toBe(
         'Your Move got no answer, and the Game could not be refreshed.',
       );
-      expect(state.message).toBe(boardAlert(state)?.text);
+      expect(statusLine(state)).toBe(boardAlert(state)?.text);
     });
 
     it('resets the status when a read drops the retry of an unreachable send', () => {
@@ -751,7 +752,7 @@ describe('board machine', () => {
       ]);
       expect(state.command.kind).toBe('none');
       expect(boardAlert(state)).toEqual(movedOn);
-      expect(state.message).toBe('Black to move.');
+      expect(statusLine(state)).toBe('Black to move.');
     });
 
     it('offers no Try again when a timed-out send finds another Move at its ply', () => {
@@ -767,7 +768,7 @@ describe('board machine', () => {
         { type: 'retryPressed' },
       ]);
       expect(boardAlert(checked.state)).toEqual(movedOn);
-      expect(checked.state.message).toBe('Black to move.');
+      expect(statusLine(checked.state)).toBe('Black to move.');
       expect(sendsOf(checked.effects)).toHaveLength(0);
     });
 
@@ -780,8 +781,438 @@ describe('board machine', () => {
       ]);
       expect(state.command.kind).toBe('none');
       expect(boardAlert(state)).toEqual(gameChanged);
-      expect(state.message).toBe('Game complete.');
+      expect(statusLine(state)).toBe('Game complete.');
       expect(sendsOf(effects)).toHaveLength(0);
+    });
+  });
+
+  describe('the status line follows the board after every answer to a send (#146)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const afterD4: MoveEntryPosition = {
+      ...afterE4,
+      mode: 'live',
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+      moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+    };
+    const liveE4 = { ...afterE4, mode: 'live' as const, version: 2 };
+    const accepted = {
+      ply: 1,
+      uci: 'e2e4',
+      san: 'e4',
+      fenAfter: afterE4.currentFen,
+      sideToMove: 'black' as const,
+      version: 2,
+    };
+
+    it('stops saying the Move is sending when the server answers with a conflict', () => {
+      const answered = run(initialBoardState(live), [
+        ...playE4,
+        {
+          type: 'moveAnswered',
+          requestId: 1,
+          answer: {
+            kind: 'conflict',
+            position: {
+              version: 1,
+              currentPly: 1,
+              currentFen: afterD4.currentFen,
+              sideToMove: 'black',
+            },
+          },
+        },
+      ]);
+      expect(statusLine(answered.state)).toBe('Black to move.');
+      const read = run(answered.state, [
+        { type: 'readAnswered', requestId: 2, snapshot: afterD4 },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 3, snapshot: afterD4 },
+      ]);
+      expect(statusLine(read.state)).toBe('Black to move.');
+    });
+
+    it('stops saying the Move is sending when the server refuses it', () => {
+      const answered = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'rejected', illegal: false } },
+      ]);
+      expect(statusLine(answered.state)).toBe('White to move.');
+      const polled = run(answered.state, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: live },
+      ]);
+      expect(statusLine(polled.state)).toBe('White to move.');
+    });
+
+    it('does not say the Move is sending after an accepted answer while its read is out', () => {
+      const { state } = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'accepted', move: accepted } },
+      ]);
+      expect(state.sync.kind).toBe('stale');
+      expect(statusLine(state)).toBe('Move accepted: e4.');
+    });
+
+    it('says the Game is complete at once when the answer says the clock ran out', () => {
+      const { state } = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'flagFall' } },
+      ]);
+      expect(statusLine(state)).toBe('Time expired. Game complete.');
+    });
+
+    it('names the turn of the board the player sees after a plain poll brings a Move', () => {
+      const unconfirmed = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: { ...live, version: 1 } },
+      ]).state;
+      expect(statusLine(unconfirmed)).toBe('White to move.');
+      const { state } = run(unconfirmed, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 3, snapshot: liveE4 },
+      ]);
+      expect(placement(state)).toBe(e4Board);
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    it('lets go of the accepted line when a later read brings the opponent reply', () => {
+      const accepted2 = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'accepted', move: accepted } },
+        { type: 'readAnswered', requestId: 2, snapshot: liveE4 },
+      ]).state;
+      expect(statusLine(accepted2)).toBe('Move accepted: e4. Black to move.');
+      const { state } = run(accepted2, [
+        { type: 'reconcileWanted', background: true },
+        {
+          type: 'readAnswered',
+          requestId: 3,
+          snapshot: { ...afterE5, mode: 'live', version: 3 },
+        },
+      ]);
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('does not bring back a check line when a refusal ends a retry before the check lands', () => {
+      const refused = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'retryPressed' },
+        { type: 'moveAnswered', requestId: 3, answer: { kind: 'rejected', illegal: false } },
+      ]).state;
+      expect(statusLine(refused)).toBe('White to move.');
+      const { state } = run(refused, [{ type: 'readAnswered', requestId: 2, snapshot: live }]);
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('keeps the failed refresh line, as the banner does, when a refusal ends a retry', () => {
+      const failedCheck = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'retryPressed' },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+      ]).state;
+      const refused = run(failedCheck, [
+        { type: 'moveAnswered', requestId: 3, answer: { kind: 'rejected', illegal: false } },
+      ]).state;
+      expect(refused.command.kind).toBe('none');
+      expect(statusLine(refused)).toBe(
+        'Your Move got no answer, and the Game could not be refreshed.',
+      );
+      expect(boardAlert(refused)?.text).toContain(statusLine(refused));
+    });
+  });
+
+  describe('the Undo and selection lines follow the board they describe (#148)', () => {
+    const pickE2: BoardEvent = { type: 'squareTapped', square: 'e2', commandId: 'c1' };
+    const promoting: MoveEntryPosition = {
+      ...start,
+      currentFen: requireFen('k7/4P3/8/8/8/8/8/K7 w - - 0 1'),
+    };
+    const resigned: MoveEntryPosition = {
+      ...start,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const stagedDuringRead = (): BoardState =>
+      run(initialBoardState(start), [{ type: 'reconcileWanted', background: true }, ...playE4])
+        .state;
+
+    it('says the Game is complete after Undo when a read ended it during the Undo window', () => {
+      const { state } = run(stagedDuringRead(), [
+        { type: 'readAnswered', requestId: 1, snapshot: resigned },
+        { type: 'undoPressed' },
+      ]);
+      expect(statusLine(state)).toBe('e4 taken back. Game complete.');
+    });
+
+    it('drops the Undo lead when a read brings another Move after Undo', () => {
+      const { state } = run(initialBoardState(start), [
+        ...playE4,
+        { type: 'undoPressed' },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
+      ]);
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    it('says whose turn it is after Undo', () => {
+      const { state } = run(initialBoardState(start), [...playE4, { type: 'undoPressed' }]);
+      expect(statusLine(state)).toBe('e4 taken back. White to move.');
+    });
+
+    it('drops "selected" when a read that moves the board clears the selection', () => {
+      const picked = run(initialBoardState(start), [pickE2]).state;
+      expect(statusLine(picked)).toBe('e2 selected. 2 legal moves.');
+      const { state } = run(picked, [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
+      ]);
+      expect(state.selection.kind).toBe('none');
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    it('drops "selected" when a read that only moves the version clears the selection', () => {
+      const { state } = run(initialBoardState(start), [
+        pickE2,
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: { ...start, version: 1 } },
+      ]);
+      expect(state.selection.kind).toBe('none');
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('keeps "selected" while a read leaves the selection alone', () => {
+      const { state } = run(initialBoardState(start), [
+        pickE2,
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(state.selection.kind).toBe('piece');
+      expect(statusLine(state)).toBe('e2 selected. 2 legal moves.');
+    });
+
+    it('drops the promotion prompt when a read clears the selection', () => {
+      const asking = run(initialBoardState(promoting), [
+        { type: 'squareTapped', square: 'e7', commandId: 'c1' },
+        { type: 'squareTapped', square: 'e8', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(asking)).toBe('Choose the piece your pawn becomes.');
+      const { state } = run(asking, [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: { ...promoting, version: 1 } },
+      ]);
+      expect(state.selection.kind).toBe('none');
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('drops "has no legal move" when a read brings another Move', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'a1', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(tapped)).toContain('The piece on a1 has no legal move.');
+      const { state } = run(tapped, [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
+      ]);
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+  });
+
+  describe('a failed-read line ends with the failed read, not with the answer that copied it (#146)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const liveE4: MoveEntryPosition = { ...afterE4, mode: 'live' };
+    const d4: MoveEntryPosition = {
+      ...afterE4,
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+      moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+    };
+    const liveD4: MoveEntryPosition = { ...d4, mode: 'live' };
+    const liveResigned: MoveEntryPosition = {
+      ...live,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const conflictAt = (position: MoveEntryPosition): MoveAnswer => ({
+      kind: 'conflict',
+      position: {
+        version: position.version,
+        currentPly: position.currentPly,
+        currentFen: position.currentFen,
+        sideToMove: position.sideToMove,
+      },
+    });
+    const accepted = {
+      ply: 1,
+      uci: 'e2e4',
+      san: 'e4',
+      fenAfter: afterE4.currentFen,
+      sideToMove: 'black' as const,
+      version: 1,
+    };
+
+    it('says Black to move once a conflict read lands after a failed check and Try again', () => {
+      const failedCheck = run(initialBoardState(start), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+        { type: 'retryPressed' },
+      ]).state;
+      expect(statusLine(failedCheck)).toBe('Sending e2 to e4.');
+      const { state } = run(failedCheck, [
+        { type: 'moveAnswered', requestId: 3, answer: conflictAt(d4) },
+        { type: 'readAnswered', requestId: 4, snapshot: d4 },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 5, snapshot: d4 },
+      ]);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(state.command.kind).toBe('none');
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    /** Polls three times while every read fails, and returns the line and banner after each step. */
+    function pollWhileFailing(from: BoardState): {
+      lines: string[];
+      alerts: (string | undefined)[];
+    } {
+      const lines = [statusLine(from)];
+      const alerts = [boardAlert(from)?.text];
+      let state = from;
+      for (let poll = 0; poll < 3; poll++) {
+        state = run(state, [{ type: 'reconcileWanted', background: true }]).state;
+        lines.push(statusLine(state));
+        alerts.push(boardAlert(state)?.text);
+        if (state.sync.kind === 'failed' || state.sync.reading === null) throw new Error('no read');
+        state = run(state, [
+          { type: 'readAnswered', requestId: state.sync.reading, snapshot: null },
+        ]).state;
+        lines.push(statusLine(state));
+        alerts.push(boardAlert(state)?.text);
+      }
+      return { lines, alerts };
+    }
+
+    it('keeps one failed-read line while polls fail, the way the banner does', () => {
+      const failed = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'accepted', move: accepted } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+      ]).state;
+      const { lines, alerts } = pollWhileFailing(failed);
+      expect(new Set(lines)).toEqual(
+        new Set(['Move accepted: e4. Refresh the Game before moving again.']),
+      );
+      expect(new Set(alerts)).toEqual(
+        new Set(['The Move was saved, but the full Game could not be refreshed.']),
+      );
+    });
+
+    it('keeps the no-answer failed-read line while polls fail', () => {
+      const failed = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+      ]).state;
+      const { lines } = pollWhileFailing(failed);
+      expect(new Set(lines)).toEqual(
+        new Set(['Your Move got no answer, and the Game could not be refreshed.']),
+      );
+    });
+
+    /** Answers the read that is out, or starts one first, until the board is fresh. */
+    function landReads(from: BoardState, snapshot: MoveEntryPosition): BoardState {
+      let state = from;
+      for (
+        let step = 0;
+        step < 4 && (state.sync.kind !== 'fresh' || state.sync.reading !== null);
+        step++
+      ) {
+        if (state.sync.kind === 'failed' || state.sync.reading === null) {
+          state = run(state, [{ type: 'reconcileWanted', background: false }]).state;
+        }
+        const { sync } = state;
+        if (sync.kind === 'failed' || sync.reading === null) throw new Error('no read is out');
+        state = run(state, [{ type: 'readAnswered', requestId: sync.reading, snapshot }]).state;
+      }
+      return state;
+    }
+
+    it.each<[string, MoveAnswer, MoveEntryPosition]>([
+      ['accepted', { kind: 'accepted', move: accepted }, liveE4],
+      ['flagFall', { kind: 'flagFall' }, liveResigned],
+      ['taken', { kind: 'taken' }, liveE4],
+      ['conflict', conflictAt(liveD4), liveD4],
+      ['rejected', { kind: 'rejected', illegal: false }, live],
+      ['unreachable', { kind: 'unreachable' }, live],
+      ['timedOut', { kind: 'timedOut' }, live],
+    ])(
+      'never keeps a failed-read line on a fresh board after a %s answer to the retry',
+      (_name, answer, server) => {
+        const failedCheck = run(initialBoardState(live), [
+          ...playE4,
+          { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+          { type: 'readAnswered', requestId: 2, snapshot: null },
+          { type: 'retryPressed' },
+        ]).state;
+        expect(boardAlert(failedCheck)?.text).toContain('could not be refreshed');
+        const answered = run(failedCheck, [{ type: 'moveAnswered', requestId: 3, answer }]).state;
+        const landed = landReads(answered, server);
+        expect(landed.sync.kind).toBe('fresh');
+        expect(statusLine(landed)).not.toMatch(/could not be refreshed|Refresh the Game/);
+        expect(boardAlert(landed)?.text ?? '').not.toContain('could not be refreshed');
+      },
+    );
+  });
+
+  describe('a hint to the player ends with the Game (#150)', () => {
+    const resigned: MoveEntryPosition = {
+      ...start,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const polled = (state: BoardState, snapshot: MoveEntryPosition): BoardState =>
+      run(state, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot },
+      ]).state;
+
+    it('stops telling the player to choose a piece when a read ends the Game', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(tapped)).toBe('Choose one of your pieces.');
+      expect(statusLine(polled(tapped, { ...start, version: 1 }))).toBe(
+        'Choose one of your pieces.',
+      );
+      expect(statusLine(polled(tapped, resigned))).toBe('Game complete.');
+    });
+
+    it('stops telling the player to choose a piece when a read hands the turn to the opponent', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+      ]).state;
+      const afterD4: MoveEntryPosition = {
+        ...afterE4,
+        currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+        moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+      };
+      expect(statusLine(polled(tapped, afterD4))).toBe('Black to move.');
+    });
+
+    it('stops saying the selection was cleared when a read ends the Game', () => {
+      const cleared = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e2', commandId: 'c1' },
+        { type: 'squareTapped', square: 'e2', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(cleared)).toBe('Selection cleared.');
+      expect(statusLine(polled(cleared, resigned))).toBe('Game complete.');
     });
   });
 

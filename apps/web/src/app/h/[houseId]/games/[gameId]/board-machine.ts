@@ -55,6 +55,27 @@ export type Unsent =
   { readonly kind: 'unknown'; readonly readsFrom: number } | { readonly kind: 'absent' };
 
 /**
+ * What the status line says. `text` is a fixed line. `hint` is a line about a gesture, which
+ * `statusLine` drops when the Game ends or the turn passes to the opponent. `turn` is a lead
+ * sentence, maybe empty, and then whose turn it is on the newest board this client knows
+ * (`liveBoard`, not a board the player reviews), which `statusLine` reads when the line is drawn, so
+ * a later read cannot leave the turn behind. `selection` says what the player picked, which `statusLine`
+ * reads from `selection`, so the line ends when the selection does. A read of the Game that failed
+ * is not stored here: `statusLine` reads it from `sync`, so it ends when that failure does.
+ */
+export type Status =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'hint'; readonly text: string }
+  | { readonly kind: 'turn'; readonly lead: string }
+  | { readonly kind: 'selection' };
+
+const say = (text: string): Status => ({ kind: 'text', text });
+const hint = (text: string): Status => ({ kind: 'hint', text });
+const leading = (lead: string): Status => ({ kind: 'turn', lead });
+const turnOnly: Status = leading('');
+const selecting: Status = { kind: 'selection' };
+
+/**
  * What to tell the player once the read after a Move answer settles. `taken` is a 2xx the client
  * could not read, so it does not know whether the Move was saved or the flag fell. `unanswered`
  * is a send with no answer by its deadline; the read shows whether `command` landed.
@@ -102,24 +123,23 @@ function notRefreshed(
   }
 }
 
-function settledMessage(unsettled: Settle, landed: BoardState): string {
-  const newest = landed.snapshot;
-  const after =
-    newest.state === 'completed' ? 'Game complete.' : `${turnLabel(newest.sideToMove)}.`;
-  const settle = settledBy(unsettled, newest);
+function settledStatus(unsettled: Settle, landed: BoardState): Status {
+  const settle = settledBy(unsettled, landed.snapshot);
   switch (settle.kind) {
     case 'accepted':
-      return `Move accepted: ${settle.san}. ${after}`;
+      return leading(`Move accepted: ${settle.san}.`);
     case 'flag':
-      return 'Time expired. Game complete.';
+      return say('Time expired. Game complete.');
     case 'taken':
-      return `Your Move reached the server. ${after}`;
+      return leading('Your Move reached the server.');
     case 'unanswered': {
       const { command } = landed;
-      if (command.kind !== 'retryable') return after;
-      return command.outcome.kind === 'absent'
-        ? `Your Move was not saved. ${after}`
-        : `Your Move could not be confirmed. ${after}`;
+      if (command.kind !== 'retryable') return turnOnly;
+      return leading(
+        command.outcome.kind === 'absent'
+          ? 'Your Move was not saved.'
+          : 'Your Move could not be confirmed.',
+      );
     }
   }
 }
@@ -168,7 +188,7 @@ export interface BoardState {
   readonly slide: BoardSlide | null;
   /** The ply of the player's own Move that already slid, so its arrival does not slide again. */
   readonly ownSlidePly: number | null;
-  readonly message: string;
+  readonly status: Status;
   /** What the server said to the last Move, until the player starts another. `boardAlert` adds the rest. */
   readonly notice: string;
   readonly offlineBannerDismissed: boolean;
@@ -240,7 +260,7 @@ export function initialBoardState(initial: MoveEntryPosition): BoardState {
     reviewPly: null,
     slide: null,
     ownSlidePly: null,
-    message: '',
+    status: say(''),
     notice: '',
     offlineBannerDismissed: false,
   };
@@ -254,14 +274,20 @@ export interface BoardAlert {
   readonly refresh: boolean;
 }
 
+/**
+ * The failed read the banner and the status line both report, or null. A background read of a fresh
+ * board stays fresh, so a stale background read follows a failed one. The failure stays until that
+ * read lands, so a poll that fails again does not announce it again.
+ */
+function unsyncedRead(sync: Sync): Extract<Sync, { kind: 'failed' | 'stale' }> | null {
+  return sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
+}
+
 /** The banner, from the state it describes, so it lasts exactly as long as that state does. */
 export function boardAlert(state: BoardState): BoardAlert | null {
   const { notice, command, sync } = state;
   const retry = command.kind === 'retryable';
-  // A background read of a fresh board stays fresh, so a stale background read follows a failed one.
-  // The line stays until that read lands, so a poll that fails again does not announce it again.
-  const unsynced =
-    sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
+  const unsynced = unsyncedRead(sync);
   // After a send with no answer, only the read says whether the Move was saved.
   const unanswered = sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered';
   const lines = [
@@ -282,6 +308,37 @@ export function boardAlert(state: BoardState): BoardAlert | null {
 
 export function turnLabel(side: SideToMove): string {
   return side === 'white' ? 'White to move' : 'Black to move';
+}
+
+/** The status line, from the state it describes, so it lasts exactly as long as that state does. */
+export function statusLine(state: BoardState): string {
+  const { command, status, sync } = state;
+  if (command.kind === 'sending') {
+    return `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
+  }
+  // The banner reports a failed read for as long as it lasts, and so does the line.
+  const unsynced = unsyncedRead(sync);
+  if (unsynced?.settle) return notRefreshed(unsynced.settle, state.snapshot).message;
+  if (status.kind === 'text') return status.text;
+  if (
+    status.kind === 'hint' &&
+    state.snapshot.state === 'active' &&
+    liveBoard(state).sideToMove === state.snapshot.viewerColor
+  ) {
+    return status.text;
+  }
+  const { selection } = state;
+  if (status.kind === 'selection' && selection.kind !== 'none') {
+    if (selection.kind === 'promotion') return 'Choose the piece your pawn becomes.';
+    const count = legalMoves(liveBoard(state).fen).get(selection.from)?.size ?? 0;
+    return `${selection.from} selected. ${count === 1 ? '1 legal move' : `${count} legal moves`}.`;
+  }
+  const lead = status.kind === 'turn' ? status.lead : '';
+  const turn =
+    state.snapshot.state === 'completed'
+      ? 'Game complete.'
+      : `${turnLabel(liveBoard(state).sideToMove)}.`;
+  return lead === '' ? turn : `${lead} ${turn}`;
 }
 
 function aheadOf(sync: Sync): KnownBoard | null {
@@ -370,13 +427,8 @@ export function movableSquares(
   );
 }
 
-function pick(state: BoardState, square: ChessSquare, legal: LegalMoves): BoardState {
-  const count = legal.get(square)?.size ?? 0;
-  return {
-    ...state,
-    selection: { kind: 'piece', from: square },
-    message: `${square} selected. ${count === 1 ? '1 legal move' : `${count} legal moves`}.`,
-  };
+function pick(state: BoardState, square: ChessSquare): BoardState {
+  return { ...state, selection: { kind: 'piece', from: square }, status: selecting };
 }
 
 /** Reads the Game. Only for a board with no read out. */
@@ -465,7 +517,6 @@ function send(
       nextRequestId: requestId + 1,
       command: { kind: 'sending', command, requestId },
       notice: '',
-      message: `Sending ${command.proposal.from} to ${command.proposal.to}.`,
     },
     [{ kind: 'sendMove', requestId, command, keepalive }],
   ];
@@ -498,7 +549,7 @@ function commit(
     {
       ...played,
       command: { kind: 'staged', command, san },
-      message: `You played ${san}. It sends in five seconds unless you press Undo.`,
+      status: say(`You played ${san}. It sends in five seconds unless you press Undo.`),
     },
     [sound, { kind: 'startUndoTimer', clientCommandId: commandId }],
   ];
@@ -521,7 +572,7 @@ function play(
       {
         ...state,
         selection: { kind: 'promotion', from, to },
-        message: 'Choose the piece your pawn becomes.',
+        status: selecting,
       },
       [],
     ];
@@ -555,18 +606,20 @@ function tapSquare(
   const { selection } = cleared;
   if (selection.kind === 'piece') {
     if (square === selection.from) {
-      return [{ ...cleared, selection: noSelection, message: 'Selection cleared.' }, []];
+      return [{ ...cleared, selection: noSelection, status: hint('Selection cleared.') }, []];
     }
     const played = play(cleared, selection.from, square, 'tap', commandId, env, legal);
     if (played !== null) return played;
   }
-  if (movableSquares(cleared, env, legal).has(square)) return [pick(cleared, square, legal), []];
+  if (movableSquares(cleared, env, legal).has(square)) return [pick(cleared, square), []];
   const own = parseFenPieces(liveBoard(state).fen)[square]?.color === state.snapshot.viewerColor;
   return [
     {
       ...cleared,
       selection: noSelection,
-      message: own ? `The piece on ${square} has no legal move.` : 'Choose one of your pieces.',
+      status: own
+        ? leading(`The piece on ${square} has no legal move.`)
+        : hint('Choose one of your pieces.'),
     },
     [],
   ];
@@ -615,19 +668,17 @@ function notSent(state: BoardState, command: SubmitCommand): BoardState {
         },
       }
     : { ...state, notice: closedNotice(state.snapshot, command) };
-  return { ...next, message: unsentMessage(next, command) };
+  return { ...next, status: unsentStatus(next, command) };
 }
 
 /**
- * The status line for a Move that got no answer. While a check of the Game is out or has failed,
- * it says what the banner says; otherwise it says only what the player can know.
+ * The status line for a Move that got no answer. While a check of the Game is out, it says so;
+ * otherwise it says only what the player can know. A check that failed is read from `sync`.
  */
-function unsentMessage(state: BoardState, command: SubmitCommand): string {
+function unsentStatus(state: BoardState, command: SubmitCommand): Status {
   const { sync } = state;
-  if (sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered') {
-    return sync.kind === 'failed' ? notRefreshed(sync.settle, state.snapshot).message : CHECKING;
-  }
-  return settledMessage({ kind: 'unanswered', command }, state);
+  if (sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered') return say(CHECKING);
+  return settledStatus({ kind: 'unanswered', command }, state);
 }
 
 /**
@@ -661,7 +712,7 @@ function settledState(state: BoardState, settle: Settle, readId: number): BoardS
       : state;
   return {
     ...checked,
-    message: settledMessage(settle, checked),
+    status: settledStatus(settle, checked),
     notice: noticeAfter(checked.notice, settle, checked.snapshot),
   };
 }
@@ -674,19 +725,23 @@ function settledState(state: BoardState, settle: Settle, readId: number): BoardS
 function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, background: boolean): Step {
   const versionMoved = snapshot.version !== knownVersion(state);
   let next: BoardState = { ...state, snapshot };
+  // A lead describes the Move just answered; a snapshot with another ply, or an ended Game, ends it.
+  const moved =
+    snapshot.currentPly !== state.snapshot.currentPly || snapshot.state !== state.snapshot.state;
+  if (moved && next.status.kind === 'turn') next = { ...next, status: turnOnly };
   if (!background || versionMoved) next = { ...next, selection: noSelection };
   if (versionMoved && next.command.kind === 'retryable') {
     const { command } = next.command;
     const held = heldMove(snapshot, command);
     next = { ...next, command: noCommand };
     if (held !== undefined) {
-      next = { ...next, message: settledMessage({ kind: 'accepted', san: held.san }, next) };
+      next = { ...next, status: settledStatus({ kind: 'accepted', san: held.san }, next) };
     } else {
       next = { ...next, notice: closedNotice(snapshot, command) };
       // A check read that is still out writes the status line when it lands.
       const checking = state.sync.kind !== 'fresh' && state.sync.settle !== null;
       if (!checking)
-        next = { ...next, message: settledMessage({ kind: 'unanswered', command }, next) };
+        next = { ...next, status: settledStatus({ kind: 'unanswered', command }, next) };
     }
   }
   const arrived = snapshot.moves.at(-1);
@@ -755,14 +810,7 @@ function readAnswered(
   if (snapshot === null || (ahead !== null && snapshot.version < ahead.version)) {
     const failed: BoardState = { ...state, sync: { kind: 'failed', settle, ahead: aheadOf(sync) } };
     if (settle === null) return [failed, []];
-    return [
-      {
-        ...failed,
-        message: notRefreshed(settle, state.snapshot).message,
-        notice: noticeAfter(failed.notice, settle, state.snapshot),
-      },
-      [],
-    ];
+    return [{ ...failed, notice: noticeAfter(failed.notice, settle, state.snapshot) }, []];
   }
 
   // An earlier read can already have brought a newer snapshot than this one.
@@ -788,12 +836,16 @@ function readAnswered(
 function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer): Step {
   const { command } = state;
   if (command.kind !== 'sending' || command.requestId !== requestId) return [state, []];
-  const answered: BoardState = { ...state, command: noCommand };
+  const answered: BoardState = { ...state, command: noCommand, status: turnOnly };
   const ahead = aheadOf(state.sync);
   switch (answer.kind) {
     case 'accepted': {
       const { move } = answer;
-      const cleared: BoardState = { ...answered, selection: noSelection };
+      const cleared: BoardState = {
+        ...answered,
+        selection: noSelection,
+        status: say(`Move accepted: ${move.san}.`),
+      };
       // A retried command can return its first answer after the Game moved on; keep the newer board.
       if (move.version <= knownVersion(state)) {
         return readAfterAnswer(cleared, ahead, { kind: 'accepted', san: move.san });
@@ -830,9 +882,17 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
       );
     }
     case 'flagFall':
-      return readAfterAnswer({ ...answered, selection: noSelection }, ahead, { kind: 'flag' });
+      return readAfterAnswer(
+        { ...answered, selection: noSelection, status: say('Time expired. Game complete.') },
+        ahead,
+        { kind: 'flag' },
+      );
     case 'taken':
-      return readAfterAnswer({ ...answered, selection: noSelection }, ahead, { kind: 'taken' });
+      return readAfterAnswer(
+        { ...answered, selection: noSelection, status: say('Your Move reached the server.') },
+        ahead,
+        { kind: 'taken' },
+      );
     case 'conflict': {
       const { position } = answer;
       const conflicted: BoardState = {
@@ -872,7 +932,7 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
       const held = heldMove(state.snapshot, command.command);
       if (held !== undefined) {
         const accepted: Settle = { kind: 'accepted', san: held.san };
-        return [{ ...answered, message: settledMessage(accepted, answered) }, []];
+        return [{ ...answered, status: settledStatus(accepted, answered) }, []];
       }
       return [notSent(answered, command.command), []];
     }
@@ -883,7 +943,7 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         ahead,
         { kind: 'unanswered', command: command.command },
       );
-      return [{ ...checking, message: 'Your Move got no answer. Checking the Game.' }, effects];
+      return [{ ...checking, status: say(CHECKING) }, effects];
     }
   }
 }
@@ -898,7 +958,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
       const cleared = touched(state);
       const { selection } = cleared;
       if (selection.kind === 'piece' && selection.from === event.square) return [cleared, []];
-      return [pick(cleared, event.square, legalMoves(liveBoard(state).fen)), []];
+      return [pick(cleared, event.square), []];
     }
     case 'pieceDropped': {
       if (!takesGesture(state, env)) return [state, []];
@@ -908,7 +968,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
         const played = play(cleared, event.from, event.to, 'drag', event.commandId, env, legal);
         if (played !== null) return played;
       }
-      return [pick(cleared, event.from, legal), []];
+      return [pick(cleared, event.from), []];
     }
     case 'promotionChosen': {
       const { selection } = state;
@@ -919,7 +979,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
     case 'promotionCancelled': {
       const { selection } = state;
       if (selection.kind !== 'promotion') return [state, []];
-      return [pick(state, selection.from, legalMoves(liveBoard(state).fen)), []];
+      return [pick(state, selection.from), []];
     }
     case 'undoPressed': {
       if (state.command.kind !== 'staged') return [state, []];
@@ -929,7 +989,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
           command: noCommand,
           ownSlidePly: null,
           slide: null,
-          message: `${state.command.san} taken back. Your move.`,
+          status: leading(`${state.command.san} taken back.`),
         },
         [],
       ];

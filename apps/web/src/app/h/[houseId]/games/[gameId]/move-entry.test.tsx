@@ -396,6 +396,50 @@ describe('live move entry', () => {
     expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
   });
 
+  it('stops saying the Move is sending when the server refuses it (#146)', async () => {
+    await mount();
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      Promise.resolve(
+        options?.method === 'POST' ? json({ code: 'illegal_move' }, 422) : json(initial),
+      ),
+    );
+    await proposeMove();
+    expect(alertText()).toContain('That Move is not legal');
+    expect(liveStatus()).toBe('White to move.');
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('White to move.');
+  });
+
+  it('stops saying the Move is sending when another Move took its place (#146)', async () => {
+    await mount();
+    const afterD4: MoveEntryPosition = {
+      ...initial,
+      currentFen: requireFen('8/8/8/8/3P4/8/8/8 b - - 0 1'),
+      currentPly: 1,
+      sideToMove: 'black',
+      version: 1,
+      moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+    };
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+      Promise.resolve(
+        options?.method === 'POST'
+          ? json(
+              {
+                code: 'move_conflict',
+                meta: { version: 1, currentPly: 1, fen: afterD4.currentFen },
+              },
+              409,
+            )
+          : json(afterD4),
+      ),
+    );
+    await proposeMove();
+    expect(alertText()).toBe("That position moved on. Here's the latest board.");
+    expect(liveStatus()).toBe('Black to move.');
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('Black to move.');
+  });
+
   it('keeps the same failed read banner while each poll reads again (#113)', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let answerRead: (response: Response) => void = () => {};
@@ -1026,7 +1070,7 @@ describe('correspondence move entry', () => {
     await act(async () => buttonNamed('Undo').click());
     expect(square('e2')?.getAttribute('aria-label')).toBe('e2, white pawn');
     expect(square('e4')?.getAttribute('aria-label')).toBe('e4, empty');
-    expect(container.textContent).toContain('Your move.');
+    expect(liveStatus()).toBe('e4 taken back. White to move.');
 
     await act(async () => vi.advanceTimersByTime(UNDO_WINDOW_MS * 2));
     expect(posts()).toHaveLength(0);
@@ -1145,6 +1189,58 @@ describe('correspondence move entry', () => {
     expect(container.querySelector('[data-testid="turn-status"]')?.textContent).toBe(
       'Game complete',
     );
+  });
+
+  it('says the Game is complete after Undo when a refresh ended it during the Undo window (#148)', async () => {
+    await mount(correspondence);
+    let land: (response: Response) => void = () => {};
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (land = resolve)));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await proposeMove();
+    await act(async () =>
+      land(json({ ...correspondence, version: 1, state: 'completed', result: 'black_win' })),
+    );
+    await act(async () => buttonNamed('Undo').click());
+    expect(liveStatus()).toBe('e4 taken back. Game complete.');
+  });
+
+  it('drops the Undo line when a read brings another Move after Undo (#148)', async () => {
+    await mount(correspondence);
+    await proposeMove();
+    await act(async () => buttonNamed('Undo').click());
+    fetchMock.mockResolvedValue(
+      json({
+        ...correspondence,
+        currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+        currentPly: 1,
+        sideToMove: 'black',
+        version: 1,
+        moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+      }),
+    );
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('Black to move.');
+  });
+
+  it('drops the selection line when a read clears the selection (#148)', async () => {
+    await mount(correspondence);
+    await click('[data-square="e2"]');
+    expect(liveStatus()).toBe('e2 selected. 2 legal moves.');
+    fetchMock.mockResolvedValue(json({ ...correspondence, version: 1 }));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(square('e2')?.getAttribute('aria-selected')).not.toBe('true');
+    expect(liveStatus()).toBe('White to move.');
+  });
+
+  it('drops the hint to choose a piece when a read ends the Game (#150)', async () => {
+    await mount(correspondence);
+    await click('[data-square="e3"]');
+    expect(liveStatus()).toBe('Choose one of your pieces.');
+    fetchMock.mockResolvedValue(
+      json({ ...correspondence, version: 1, state: 'completed', result: 'black_win' }),
+    );
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('Game complete.');
   });
 
   it('asks for a refresh when the server sends a board it cannot read', async () => {
