@@ -286,6 +286,26 @@ export function applyRailRealtimeEvent(
   return applyNight(snapshot, event, 'ended');
 }
 
+export type NightRailReadOrder = 'same-or-newer' | 'older' | 'mixed';
+
+/**
+ * [BM-038] Order a rail read against the rail on screen by the Night sequence and every Game
+ * sequence both hold. A mixed read is newer on one and older on another, so neither side is whole.
+ */
+export function compareNightRailReads(
+  incoming: NightRailSnapshot,
+  current: NightRailSnapshot,
+): NightRailReadOrder {
+  const pairs: (readonly [bigint, bigint])[] = [[incoming.nightSequence, current.nightSequence]];
+  for (const game of [...incoming.activeBoards, ...incoming.recentResults]) {
+    const shown = boardById(current, game.gameId);
+    if (shown !== undefined) pairs.push([game.sequence, shown.sequence]);
+  }
+  const older = pairs.some(([read, shown]) => read < shown);
+  if (!older) return 'same-or-newer';
+  return pairs.some(([read, shown]) => read > shown) ? 'mixed' : 'older';
+}
+
 /** [BM-038] Night aggregate sequence committed with start/end outbox events. */
 export function nightSequenceForState(state: NightState): bigint {
   if (state === 'ended') return 2n;

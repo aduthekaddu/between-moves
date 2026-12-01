@@ -9,7 +9,6 @@ export interface NoteMetricStubs {
   snapshot(): NoteMetricSnapshot;
 }
 
-/** [BM-032] In-process seam for Game-note save and rate-limit counters. */
 export function createNoteMetricStubs(): NoteMetricStubs {
   let noteSaves = 0;
   let rateLimitHits = 0;

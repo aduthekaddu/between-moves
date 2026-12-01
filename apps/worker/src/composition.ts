@@ -68,7 +68,7 @@ function requiredEnvironment(key: string): string {
   return value;
 }
 
-/** [BM-006/008] Trigger.dev composition root; no application/domain policy lives here. */
+/** Trigger.dev composition root; no application/domain policy lives here. */
 export async function runOutboxDispatcher(): Promise<DispatchSummary> {
   const clock = new SystemClock();
   const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });
@@ -209,7 +209,7 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
   }
 }
 
-/** [BM-044] Independent lease poller; engine health cannot delay Game completion. */
+/** Independent lease poller; engine health cannot delay Game completion. */
 export async function runAnalysisWorker(): Promise<'disabled' | 'idle' | 'submitted' | 'retried'> {
   if (process.env.ANALYSIS_ENABLED === 'false') return 'disabled';
   const database = createDatabase(requiredEnvironment('DATABASE_URL'));
@@ -250,7 +250,6 @@ export async function runAnalysisWorker(): Promise<'disabled' | 'idle' | 'submit
   }
 }
 
-/** [BM-029] Scheduled, bounded Nudge scan composed only at the worker edge. */
 export async function runNudgeDispatcher(): Promise<NudgeDispatchSummary> {
   const clock = new SystemClock();
   const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });

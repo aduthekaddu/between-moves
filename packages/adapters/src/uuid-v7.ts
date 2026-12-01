@@ -4,7 +4,6 @@ function hex(byte: number): string {
   return byte.toString(16).padStart(2, '0');
 }
 
-/** [BM-007] Generate RFC 9562 UUIDv7 identifiers at the infrastructure boundary. */
 export function generateUuidV7(now = Date.now()): string {
   if (!Number.isSafeInteger(now) || now < 0 || now > 0xffffffffffff) {
     throw new RangeError('UUIDv7 timestamp must be a non-negative 48-bit integer');
