@@ -56,9 +56,10 @@ export type Unsent =
 
 /**
  * What the status line says. `text` is a fixed line. `hint` is a line about a gesture, which
- * `statusLine` drops when the Game ends. `turn` is a lead sentence, maybe empty, and then whose turn
- * it is on the board the player sees, which `statusLine` reads when the line is drawn, so a later
- * read cannot leave the turn behind. `selection` says what the player picked, which `statusLine`
+ * `statusLine` drops when the Game ends or the turn passes to the opponent. `turn` is a lead
+ * sentence, maybe empty, and then whose turn it is on the newest board this client knows
+ * (`liveBoard`, not a board the player reviews), which `statusLine` reads when the line is drawn, so
+ * a later read cannot leave the turn behind. `selection` says what the player picked, which `statusLine`
  * reads from `selection`, so the line ends when the selection does. A read of the Game that failed
  * is not stored here: `statusLine` reads it from `sync`, so it ends when that failure does.
  */
@@ -273,14 +274,20 @@ export interface BoardAlert {
   readonly refresh: boolean;
 }
 
+/**
+ * The failed read the banner and the status line both report, or null. A background read of a fresh
+ * board stays fresh, so a stale background read follows a failed one. The failure stays until that
+ * read lands, so a poll that fails again does not announce it again.
+ */
+function unsyncedRead(sync: Sync): Extract<Sync, { kind: 'failed' | 'stale' }> | null {
+  return sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
+}
+
 /** The banner, from the state it describes, so it lasts exactly as long as that state does. */
 export function boardAlert(state: BoardState): BoardAlert | null {
   const { notice, command, sync } = state;
   const retry = command.kind === 'retryable';
-  // A background read of a fresh board stays fresh, so a stale background read follows a failed one.
-  // The line stays until that read lands, so a poll that fails again does not announce it again.
-  const unsynced =
-    sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
+  const unsynced = unsyncedRead(sync);
   // After a send with no answer, only the read says whether the Move was saved.
   const unanswered = sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered';
   const lines = [
@@ -310,11 +317,16 @@ export function statusLine(state: BoardState): string {
     return `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
   }
   // The banner reports a failed read for as long as it lasts, and so does the line.
-  if (sync.kind === 'failed' && sync.settle !== null) {
-    return notRefreshed(sync.settle, state.snapshot).message;
-  }
+  const unsynced = unsyncedRead(sync);
+  if (unsynced?.settle) return notRefreshed(unsynced.settle, state.snapshot).message;
   if (status.kind === 'text') return status.text;
-  if (status.kind === 'hint' && state.snapshot.state === 'active') return status.text;
+  if (
+    status.kind === 'hint' &&
+    state.snapshot.state === 'active' &&
+    liveBoard(state).sideToMove === state.snapshot.viewerColor
+  ) {
+    return status.text;
+  }
   const { selection } = state;
   if (status.kind === 'selection' && selection.kind !== 'none') {
     if (selection.kind === 'promotion') return 'Choose the piece your pawn becomes.';
