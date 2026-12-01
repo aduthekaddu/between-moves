@@ -19,7 +19,6 @@ import {
   transferOwnershipInPostgres,
 } from './pg-ownership-transfer';
 
-/** [BM-015] PostgreSQL adapter for the atomic membership administration port. */
 export class PgMembershipAdminRepository implements MembershipAdminRepository {
   constructor(private readonly database: Pool) {}
 

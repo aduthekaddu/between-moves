@@ -89,7 +89,6 @@ async function observeJoinLeave<T>(
   }
 }
 
-/** [BM-036] Read the viewer's own attendance so the rail can show whether they have joined. */
 export async function readNightAttendance(
   request: NightAttendanceRequest,
   dependencies: ReadNightAttendanceDependencies,
@@ -102,7 +101,7 @@ export async function readNightAttendance(
   return dependencies.attendance.readViewerAttendance(context, request.nightId);
 }
 
-/** [BM-036] [DR-NIGHT-02] Record a server-timestamped join and open one attendance interval. */
+/** Record a server-timestamped join and open one attendance interval. */
 export async function joinNight(
   request: NightAttendanceRequest,
   dependencies: NightAttendanceDependencies,
@@ -123,7 +122,7 @@ export async function joinNight(
   );
 }
 
-/** [BM-036] [DR-NIGHT-02/05] Close an interval, accrue duration, and feed the BM-033 source. */
+/** Close an interval, accrue duration, and feed the attendance scoring source. */
 export async function leaveNight(
   request: NightAttendanceRequest,
   dependencies: NightAttendanceDependencies,

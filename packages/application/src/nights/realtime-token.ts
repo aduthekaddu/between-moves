@@ -6,7 +6,7 @@ import {
   type RealtimeTokenDependencies,
 } from '@between-moves/domain';
 
-/** [BM-037] [DR-SEC-01] Mint a short-lived token scoped to a Night and its Game channels. */
+/** Mint a short-lived token scoped to a Night and its Game channels. */
 export async function mintRealtimeToken(
   request: MintRealtimeTokenRequest,
   dependencies: RealtimeTokenDependencies,

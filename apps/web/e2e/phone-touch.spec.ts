@@ -6,8 +6,8 @@ import {
 } from '@between-moves/db/testing';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { expect, test, type Page } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { auditTouch } from './support/touch-audit';
+import { signedCookie } from './support/auth';
 
 /**
  * Phone and touch regressions that CSS rules cannot see: the size text computes to,
@@ -15,7 +15,6 @@ import { auditTouch } from './support/touch-audit';
  * Each width is a phone: 320 (the WCAG 1.4.10 reflow width) and 360 (the pilot width).
  */
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000000981';
 const charterId = '01941f29-7c00-7000-8000-000000000982';
 const liveNightId = '01941f29-7c00-7000-8000-000000000983';
@@ -31,10 +30,6 @@ const spacedName = 'Maximilian Alexander Montgomery Smith';
 const unbrokenName = 'Wolfeschlegelsteinhausenbergerdorff';
 let database: Database;
 let world: TwoHousesWithMembers;
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
-}
 
 async function seed(): Promise<void> {
   await resetTwoHousesWithMembers(database.pool);

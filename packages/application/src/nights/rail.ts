@@ -4,7 +4,6 @@ import type {
   ReadNightRailRequest,
 } from '@between-moves/domain';
 
-/** [BM-038] [DR-SEC-01] Authorize and read one House-scoped Night rail snapshot. */
 export async function readNightRail(
   request: ReadNightRailRequest,
   dependencies: ReadNightRailDependencies,

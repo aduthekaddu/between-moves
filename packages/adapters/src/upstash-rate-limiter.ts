@@ -37,7 +37,6 @@ function providerFactory(url: string, token: string, prefix: string): UpstashLim
     });
 }
 
-/** [BM-009] [DR-SEC-04] Upstash implementation for serverless shared counters. */
 export class UpstashRateLimiter implements RateLimiter {
   private readonly clients = new Map<string, UpstashLimitClient>();
   private readonly clientFactory: UpstashLimitClientFactory;
