@@ -4,6 +4,7 @@ import {
   initialBoardState,
   liveBoard,
   shownPosition,
+  statusLine,
   transition,
   type BoardEffect,
   type BoardEvent,
@@ -196,7 +197,7 @@ describe('board machine', () => {
       ]);
       expect(state.sync).toMatchObject({ kind: 'stale', reading: 3 });
       const settled = run(state, [{ type: 'readAnswered', requestId: 3, snapshot: afterE4 }]);
-      expect(settled.state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(settled.state)).toBe('Move accepted: e4. Black to move.');
     });
   });
 
@@ -271,7 +272,7 @@ describe('board machine', () => {
     expect(boardAlert(refreshed.state)?.text).toBe(
       "Something went wrong. Your last change wasn't saved — try again.",
     );
-    expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
+    expect(statusLine(refreshed.state)).toBe('Your Move was not saved. White to move.');
   });
 
   it('replaces the not-saved line with the reason once a newer snapshot drops the retry it described', () => {
@@ -353,7 +354,7 @@ describe('board machine', () => {
     ]).state;
     expect(checked.command.kind).toBe('none');
     expect(boardAlert(checked)).toBeNull();
-    expect(checked.message).toBe('Move accepted: e4. Black to move.');
+    expect(statusLine(checked)).toBe('Move accepted: e4. Black to move.');
   });
 
   it('does not take a different promotion on the same squares for the unsent Move', () => {
@@ -377,7 +378,7 @@ describe('board machine', () => {
       { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
       { type: 'readAnswered', requestId: 2, snapshot: knight },
     ]).state;
-    expect(checked.message).not.toContain('Move accepted');
+    expect(statusLine(checked)).not.toContain('Move accepted');
   });
 
   it('offers no retry and no accepted Move when the board holds a different Move than the unsent one', () => {
@@ -395,7 +396,7 @@ describe('board machine', () => {
       { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
     ]).state;
     expect(failed.command.kind).toBe('none');
-    expect(failed.message).toBe('Black to move.');
+    expect(statusLine(failed)).toBe('Black to move.');
   });
 
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
@@ -456,7 +457,7 @@ describe('board machine', () => {
       { type: 'readAnswered', requestId: 3, snapshot: { ...afterE4, mode: 'live' } },
     ]);
     expect(landed.state.sync).toEqual({ kind: 'fresh', reading: null });
-    expect(landed.state.message).toBe('Move accepted: e4. Black to move.');
+    expect(statusLine(landed.state)).toBe('Move accepted: e4. Black to move.');
     const late = run(landed.state, [
       { type: 'readAnswered', requestId: 1, snapshot: live },
       { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 2 } },
@@ -490,7 +491,7 @@ describe('board machine', () => {
       const failed = failedRead(1);
       expect(failed.sync.kind).toBe('failed');
       expect(boardAlert(failed)?.text).toContain('could not be refreshed');
-      expect(failed.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(statusLine(failed)).toBe('Move accepted: e4. Refresh the Game before moving again.');
 
       const { state } = run(failed, [
         { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 3 } },
@@ -498,7 +499,7 @@ describe('board machine', () => {
       expect(state.snapshot.version).toBe(3);
       expect(state.sync).toEqual({ kind: 'fresh', reading: null });
       expect(boardAlert(state)).toBeNull();
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
     it('stays failed while the Move answer knows a board the snapshot does not have', () => {
@@ -540,7 +541,7 @@ describe('board machine', () => {
       const { state } = run(polling, [{ type: 'readAnswered', requestId: 1, snapshot: landed }]);
       expect(boardAlert(state)).toBeNull();
       expect(state.sync).toEqual({ kind: 'fresh', reading: 4, again: 'none' });
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
     it('says the Move was accepted when a later read brings the Move a failed send left retryable', () => {
@@ -550,14 +551,14 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 2, snapshot: live },
       ]).state;
       expect(unsaved.command.kind).toBe('retryable');
-      expect(unsaved.message).toBe('Your Move was not saved. White to move.');
+      expect(statusLine(unsaved)).toBe('Your Move was not saved. White to move.');
 
       const { state } = run(unsaved, [
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 3, snapshot: landed },
       ]);
       expect(state.command.kind).toBe('none');
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
       expect(boardAlert(state)).toBeNull();
     });
 
@@ -604,7 +605,7 @@ describe('board machine', () => {
       expect(boardAlert(checking)).toBeNull();
 
       const { state } = run(checking, [{ type: 'readAnswered', requestId: 3, snapshot: null }]);
-      expect(state.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Refresh the Game before moving again.');
       expect(boardAlert(state)?.text).toBe(
         'The Move was saved, but the full Game could not be refreshed.',
       );
@@ -621,7 +622,7 @@ describe('board machine', () => {
 
       const { state } = run(checking, [{ type: 'readAnswered', requestId: 3, snapshot: null }]);
       expect(state.sync.kind).toBe('failed');
-      expect(state.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Refresh the Game before moving again.');
       expect(boardAlert(state)).toEqual({
         text: 'The Move was saved, but the full Game could not be refreshed.',
         retry: false,
@@ -673,7 +674,7 @@ describe('board machine', () => {
       ]);
       expect(state.command.kind).toBe('none');
       expect(boardAlert(state)).toEqual(gameChanged);
-      expect(state.message).toBe('White to move.');
+      expect(statusLine(state)).toBe('White to move.');
     });
 
     it('does not say the Move was not saved after a draw offer when the check read shows it', () => {
@@ -683,7 +684,7 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 3, snapshot: landed },
       ]);
       expect(boardAlert(state)).toBeNull();
-      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
     it('says the Move could not be confirmed, not that it is sending, when the send is unreachable', () => {
@@ -691,7 +692,7 @@ describe('board machine', () => {
         { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
       ]);
       expect(state.command.kind).toBe('retryable');
-      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(statusLine(state)).toBe('Your Move could not be confirmed. White to move.');
     });
 
     it('says the Move was not saved only once a read that started after the failed send shows it missing', () => {
@@ -703,12 +704,12 @@ describe('board machine', () => {
         { type: 'readAnswered', requestId: 1, snapshot: live },
       ]);
       expect(readsOf(early.effects)).toEqual([{ kind: 'readGame', requestId: 3 }]);
-      expect(early.state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(statusLine(early.state)).toBe('Your Move could not be confirmed. White to move.');
       expect(boardAlert(early.state)?.text).toContain('could not be confirmed');
 
       const late = run(early.state, [{ type: 'readAnswered', requestId: 3, snapshot: live }]);
       expect(late.state.command.kind).toBe('retryable');
-      expect(late.state.message).toBe('Your Move was not saved. White to move.');
+      expect(statusLine(late.state)).toBe('Your Move was not saved. White to move.');
       expect(boardAlert(late.state)).toEqual({
         text: "Something went wrong. Your last change wasn't saved — try again.",
         retry: true,
@@ -721,7 +722,7 @@ describe('board machine', () => {
         ...playE4,
         { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
       ]);
-      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(statusLine(state)).toBe('Your Move could not be confirmed. White to move.');
       expect(boardAlert(state)).toEqual({
         text: 'Something went wrong. Your last change could not be confirmed — try again.',
         retry: true,
@@ -741,7 +742,7 @@ describe('board machine', () => {
       expect(boardAlert(state)?.text).toBe(
         'Your Move got no answer, and the Game could not be refreshed.',
       );
-      expect(state.message).toBe(boardAlert(state)?.text);
+      expect(statusLine(state)).toBe(boardAlert(state)?.text);
     });
 
     it('resets the status when a read drops the retry of an unreachable send', () => {
@@ -751,7 +752,7 @@ describe('board machine', () => {
       ]);
       expect(state.command.kind).toBe('none');
       expect(boardAlert(state)).toEqual(movedOn);
-      expect(state.message).toBe('Black to move.');
+      expect(statusLine(state)).toBe('Black to move.');
     });
 
     it('offers no Try again when a timed-out send finds another Move at its ply', () => {
@@ -767,7 +768,7 @@ describe('board machine', () => {
         { type: 'retryPressed' },
       ]);
       expect(boardAlert(checked.state)).toEqual(movedOn);
-      expect(checked.state.message).toBe('Black to move.');
+      expect(statusLine(checked.state)).toBe('Black to move.');
       expect(sendsOf(checked.effects)).toHaveLength(0);
     });
 
@@ -780,7 +781,7 @@ describe('board machine', () => {
       ]);
       expect(state.command.kind).toBe('none');
       expect(boardAlert(state)).toEqual(gameChanged);
-      expect(state.message).toBe('Game complete.');
+      expect(statusLine(state)).toBe('Game complete.');
       expect(sendsOf(effects)).toHaveLength(0);
     });
   });
@@ -820,13 +821,13 @@ describe('board machine', () => {
           },
         },
       ]);
-      expect(answered.state.message).toBe('Black to move.');
+      expect(statusLine(answered.state)).toBe('Black to move.');
       const read = run(answered.state, [
         { type: 'readAnswered', requestId: 2, snapshot: afterD4 },
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 3, snapshot: afterD4 },
       ]);
-      expect(read.state.message).toBe('Black to move.');
+      expect(statusLine(read.state)).toBe('Black to move.');
     });
 
     it('stops saying the Move is sending when the server refuses it', () => {
@@ -834,12 +835,12 @@ describe('board machine', () => {
         ...playE4,
         { type: 'moveAnswered', requestId: 1, answer: { kind: 'rejected', illegal: false } },
       ]);
-      expect(answered.state.message).toBe('White to move.');
+      expect(statusLine(answered.state)).toBe('White to move.');
       const polled = run(answered.state, [
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 2, snapshot: live },
       ]);
-      expect(polled.state.message).toBe('White to move.');
+      expect(statusLine(polled.state)).toBe('White to move.');
     });
 
     it('does not say the Move is sending after an accepted answer while its read is out', () => {
@@ -848,7 +849,7 @@ describe('board machine', () => {
         { type: 'moveAnswered', requestId: 1, answer: { kind: 'accepted', move: accepted } },
       ]);
       expect(state.sync.kind).toBe('stale');
-      expect(state.message).toBe('Move accepted: e4.');
+      expect(statusLine(state)).toBe('Move accepted: e4.');
     });
 
     it('says the Game is complete at once when the answer says the clock ran out', () => {
@@ -856,7 +857,7 @@ describe('board machine', () => {
         ...playE4,
         { type: 'moveAnswered', requestId: 1, answer: { kind: 'flagFall' } },
       ]);
-      expect(state.message).toBe('Time expired. Game complete.');
+      expect(statusLine(state)).toBe('Time expired. Game complete.');
     });
 
     it('names the turn of the board the player sees after a plain poll brings a Move', () => {
@@ -866,13 +867,13 @@ describe('board machine', () => {
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 2, snapshot: { ...live, version: 1 } },
       ]).state;
-      expect(unconfirmed.message).toBe('White to move.');
+      expect(statusLine(unconfirmed)).toBe('White to move.');
       const { state } = run(unconfirmed, [
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 3, snapshot: liveE4 },
       ]);
       expect(placement(state)).toBe(e4Board);
-      expect(state.message).toBe('Black to move.');
+      expect(statusLine(state)).toBe('Black to move.');
     });
 
     it('lets go of the accepted line when a later read brings the opponent reply', () => {
@@ -881,7 +882,7 @@ describe('board machine', () => {
         { type: 'moveAnswered', requestId: 1, answer: { kind: 'accepted', move: accepted } },
         { type: 'readAnswered', requestId: 2, snapshot: liveE4 },
       ]).state;
-      expect(accepted2.message).toBe('Move accepted: e4. Black to move.');
+      expect(statusLine(accepted2)).toBe('Move accepted: e4. Black to move.');
       const { state } = run(accepted2, [
         { type: 'reconcileWanted', background: true },
         {
@@ -890,7 +891,19 @@ describe('board machine', () => {
           snapshot: { ...afterE5, mode: 'live', version: 3 },
         },
       ]);
-      expect(state.message).toBe('White to move.');
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('does not bring back a check line when a refusal ends a retry before the check lands', () => {
+      const refused = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'retryPressed' },
+        { type: 'moveAnswered', requestId: 3, answer: { kind: 'rejected', illegal: false } },
+      ]).state;
+      expect(statusLine(refused)).toBe('White to move.');
+      const { state } = run(refused, [{ type: 'readAnswered', requestId: 2, snapshot: live }]);
+      expect(statusLine(state)).toBe('White to move.');
     });
 
     it('keeps the failed refresh line, as the banner does, when a refusal ends a retry', () => {
@@ -904,8 +917,10 @@ describe('board machine', () => {
         { type: 'moveAnswered', requestId: 3, answer: { kind: 'rejected', illegal: false } },
       ]).state;
       expect(refused.command.kind).toBe('none');
-      expect(refused.message).toBe('Your Move got no answer, and the Game could not be refreshed.');
-      expect(boardAlert(refused)?.text).toContain(refused.message);
+      expect(statusLine(refused)).toBe(
+        'Your Move got no answer, and the Game could not be refreshed.',
+      );
+      expect(boardAlert(refused)?.text).toContain(statusLine(refused));
     });
   });
 

@@ -11,6 +11,7 @@ import {
   movableSquares,
   reviewing as isReviewing,
   shownPosition,
+  statusLine,
   turnLabel,
   UNDO_WINDOW_MS,
 } from './board-machine';
@@ -490,7 +491,7 @@ export function MoveEntry({
       />
 
       <p className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {state.message}
+        {statusLine(state)}
       </p>
 
       <details className="move-list" open>
