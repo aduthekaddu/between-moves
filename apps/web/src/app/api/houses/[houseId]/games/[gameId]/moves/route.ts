@@ -1,5 +1,5 @@
-import { submitMoveHandlerDependencies } from '../../../../../../../server/games';
-import { createSubmitMoveHandler } from '../../../../../../../server/submit-move-handler';
+import { submitMoveHandlerDependencies } from '@/server/games';
+import { createSubmitMoveHandler } from '@/server/submit-move-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

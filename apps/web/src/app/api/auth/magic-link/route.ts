@@ -1,7 +1,7 @@
-import { getConfig } from '../../../../config';
-import { getAuth } from '../../../../server/auth';
-import { getIdentityMetrics } from '../../../../server/identity-metrics';
-import { getSignInRateLimit } from '../../../../server/rate-limit';
+import { getConfig } from '@/config';
+import { getAuth } from '@/server/auth';
+import { getIdentityMetrics } from '@/server/identity-metrics';
+import { getSignInRateLimit } from '@/server/rate-limit';
 import { createMagicLinkRequestHandler } from './handler';
 
 export const dynamic = 'force-dynamic';

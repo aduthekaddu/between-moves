@@ -1,7 +1,7 @@
 import {
   accountDataRightsHandlerDependencies,
   createAccountExportHandler,
-} from '../../../../modules/identity/dataRights';
+} from '@/modules/identity/dataRights';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

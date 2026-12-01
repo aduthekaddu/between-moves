@@ -11,12 +11,14 @@ const titles: Record<SetupStepId, string> = {
 function StepAction({
   id,
   houseId,
+  timeZone,
   primary,
   opening,
   progress,
 }: {
   readonly id: SetupStepId;
   readonly houseId: string;
+  readonly timeZone: string;
   readonly primary: boolean;
   readonly opening: SeasonOpening;
   readonly progress: SeasonOpeningProgress;
@@ -36,6 +38,7 @@ function StepAction({
       return (
         <OpenSeasonButton
           houseId={houseId}
+          timeZone={timeZone}
           opening={opening}
           progress={progress}
           primary={primary}
@@ -60,12 +63,15 @@ function StepAction({
 export function HouseSetup({
   houseId,
   houseName,
+  timeZone,
   steps,
   opening,
   progress,
 }: {
   readonly houseId: string;
   readonly houseName: string;
+  /** The House's time zone, whose midnight today starts a one-press Season. */
+  readonly timeZone: string;
   readonly steps: readonly SetupStep[];
   readonly opening: SeasonOpening;
   readonly progress: SeasonOpeningProgress;
@@ -97,6 +103,7 @@ export function HouseSetup({
               <StepAction
                 id={step.id}
                 houseId={houseId}
+                timeZone={timeZone}
                 primary={step.id === next}
                 opening={opening}
                 progress={progress}

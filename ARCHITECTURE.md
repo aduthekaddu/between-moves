@@ -40,7 +40,7 @@ flowchart TD
 
 `eslint.config.mjs` allows a wider set of imports than those edges. It lets `domain` import `contracts` as a type. Web configuration is the module `apps/web/src/config/index.ts`.
 
-The root boundary lint covers `apps/worker` and `packages/domain`, `packages/application`, `packages/db`, `packages/adapters`, and `packages/observability`. It does not cover `apps/web` or `packages/contracts`. Web lint is `apps/web/eslint.config.mjs`, which adds the Next.js rules and `react/no-danger`. Contracts has no ESLint config in this repo.
+The root boundary lint covers `apps/worker` and every package under `packages/`. It rejects workspace imports from `packages/contracts` and `packages/observability`. Web lint is `apps/web/eslint.config.mjs`, which adds the Next.js rules and `react/no-danger`.
 
 ## Where it runs
 
@@ -83,9 +83,13 @@ stateDiagram-v2
   s3 --> s4: the close finishes
 ```
 
+The published Charter stores the fixed recipe from `packages/domain/src/seasons/scoring.ts`. That recipe supplies award generation and repository validation. Migration `0017_season_scoring` enforces the corresponding ledger source kinds and amounts. `game_played` earns 1 point for completion, `game_win` adds 2 for a total of 3, and `game_draw` adds 1 for a total of 2. `night_attendance` and `puzzle_published` each earn 1. The repository enforces the per-member caps of 8 Games by completion order, 4 Nights by recorded attendance, and 2 Puzzles by recorded publication.
+
 ## Night
 
 `NightState` in `packages/domain/src/nights/night.ts` is `scheduled`, `live`, `ended`, or `cancelled`. Start and end go through `transitionNightLifecycle` in `packages/domain/src/nights/lifecycle.ts`. Cancel and reschedule go through `PgNightRepository.change` in `packages/db/src/pg-night-repository.ts`.
+
+Every night starts and ends inside its season's window, the stored `starts_at` and `ends_at`. `nightFitsSeason` in `packages/domain/src/nights/schedule.ts` is that rule. `materializeNightSchedule` refuses a season whose four nights do not fit and names the nearest start date that works. `PgNightRepository.change` refuses a reschedule that does not fit.
 
 An owner, a steward, or the assigned host can press Start Night and End Night. `canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` is that rule, and `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts` matches it. Cancel Night is only for an owner or a steward, and only while the night is scheduled. The lifecycle queries also require the night's season to be `active` or `closing`.
 

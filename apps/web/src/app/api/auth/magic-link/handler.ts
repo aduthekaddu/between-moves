@@ -1,7 +1,7 @@
 import type { RateLimitResult } from '@between-moves/domain';
 import { z } from 'zod';
-import { invitationReturnPath } from '../../../../kernel/invitation-return-path';
-import { readJsonBody } from '../../../../kernel/request';
+import { invitationReturnPath } from '@/kernel/invitation-return-path';
+import { readJsonBody } from '@/kernel/request';
 
 const MAXIMUM_BODY_BYTES = 4_096;
 const bodySchema = z

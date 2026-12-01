@@ -1,5 +1,5 @@
-import { createReadNightRailHandler } from '../../../../../../../server/night-rail-handler';
-import { getNightRail } from '../../../../../../../modules/nights/rail';
+import { createReadNightRailHandler } from '@/server/night-rail-handler';
+import { getNightRail } from '@/modules/nights/rail';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
