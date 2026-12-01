@@ -1,7 +1,4 @@
-import {
-  closeSeasonHandlerDependencies,
-  createCloseSeasonHandler,
-} from '../../../../../../../modules/seasons/close';
+import { closeSeasonHandlerDependencies, createCloseSeasonHandler } from '@/modules/seasons/close';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

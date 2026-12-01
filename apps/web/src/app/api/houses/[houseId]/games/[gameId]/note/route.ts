@@ -1,5 +1,5 @@
-import { gameNoteHandlerDependencies } from '../../../../../../../modules/stories/notes';
-import { createGameNoteHandler } from '../../../../../../../server/game-note-handler';
+import { gameNoteHandlerDependencies } from '@/modules/stories/notes';
+import { createGameNoteHandler } from '@/server/game-note-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

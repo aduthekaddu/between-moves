@@ -3,7 +3,7 @@ import {
   crossedAttendanceDurationThreshold,
   DomainError,
   NIGHT_ATTENDANCE_QUALIFIED_TOPIC,
-  nightAttendanceSourceKey,
+  nightAttendanceScore,
   type AuthorizationContext,
   type CompletedLiveGameReader,
   type CompletedLiveNightGame,
@@ -173,7 +173,10 @@ async function enqueueQualificationEvent(
   },
   client: PoolClient,
 ): Promise<string> {
-  const sourceKey = nightAttendanceSourceKey(attendance.nightId);
+  const { sourceKey, sourceKind, points } = nightAttendanceScore(
+    attendance.nightId,
+    attendance.membershipId,
+  );
   await enqueueOutboxEvent(
     {
       id: input.scoringEventId,
@@ -184,11 +187,11 @@ async function enqueueQualificationEvent(
       payload: {
         membershipId: attendance.membershipId,
         nightId: attendance.nightId,
-        points: 1,
+        points,
         qualificationReason: input.reason,
         seasonId: attendance.seasonId,
         sourceKey,
-        sourceKind: 'night_attendance',
+        sourceKind,
       },
       availableAt: input.qualifiedAt,
       occurredAt: input.qualifiedAt,
