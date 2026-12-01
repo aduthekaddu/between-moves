@@ -160,6 +160,7 @@ export {
   SEASON_CLOSING_TOPIC,
   SEASON_RESULT_RECORDED_TOPIC,
   scoreCompletedGame,
+  seasonScoreAwardRule,
   transitionSeasonState,
   validateCharter,
   validateSeasonTitle,
@@ -323,6 +324,8 @@ export {
   GAME_MOVE_ACCEPTED_TOPIC,
   GAME_REALTIME_TOPICS,
   isGameRealtimeTopic,
+  houseDayStart,
+  houseLocalDate,
   houseLocalDateTimeToInstant,
   materializeNightSchedule,
   nightAttendanceSourceKey,
@@ -434,11 +437,9 @@ export type {
 } from './nights';
 export {
   CLOSING_BOOK_GENERATION_VERSION,
-  CLOSING_BOOK_SWING_LIMIT,
-  closingBookAwards,
   composeClosingBook,
+  GAME_ANALYSIS_REQUESTED_TOPIC,
   GAME_REACTIONS,
-  memorableSwings,
   withFormerMembers,
   validateGameNoteBody,
 } from './stories';

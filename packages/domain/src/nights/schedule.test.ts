@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { houseLocalDateTimeToInstant, materializeNightSchedule } from './schedule';
+import {
+  houseDayStart,
+  houseLocalDate,
+  houseLocalDateTimeToInstant,
+  materializeNightSchedule,
+} from './schedule';
 
 const ids = [
   '01941f29-7c00-7000-8000-000000000901',
@@ -13,6 +18,7 @@ describe('Between Moves Night schedule materialization', () => {
     const schedule = materializeNightSchedule({
       ids,
       seasonStartsAt: new Date('2026-09-04T00:00:00.000Z'),
+      publishedAt: new Date('2026-09-04T00:00:00.000Z'),
       seasonEndsAt: new Date('2026-10-02T00:00:00.000Z'),
       recurrence: { weekday: 5, localTime: '19:30', count: 4 },
       timeZone: 'Asia/Kolkata',
@@ -35,6 +41,7 @@ describe('Between Moves Night schedule materialization', () => {
     const schedule = materializeNightSchedule({
       ids,
       seasonStartsAt: new Date('2026-10-23T00:00:00.000Z'),
+      publishedAt: new Date('2026-10-23T00:00:00.000Z'),
       seasonEndsAt: new Date('2026-11-20T00:00:00.000Z'),
       recurrence: { weekday: 0, localTime: '19:30', count: 4 },
       timeZone: 'America/Toronto',
@@ -52,6 +59,7 @@ describe('Between Moves Night schedule materialization', () => {
     const schedule = materializeNightSchedule({
       ids,
       seasonStartsAt: new Date('2026-10-25T00:00:00.000Z'),
+      publishedAt: new Date('2026-10-25T00:00:00.000Z'),
       seasonEndsAt: new Date('2026-11-22T00:00:00.000Z'),
       recurrence: { weekday: 6, localTime: '19:30', count: 4 },
       timeZone: 'America/Toronto',
@@ -68,6 +76,98 @@ describe('Between Moves Night schedule materialization', () => {
   it('[BM-020] resolves a House-local reschedule minute to UTC', () => {
     expect(houseLocalDateTimeToInstant('2026-11-07T19:30', 'America/Toronto').toISOString()).toBe(
       '2026-11-08T00:30:00.000Z',
+    );
+  });
+});
+
+const fourWeeksMs = 28 * 86_400_000;
+const friday = { weekday: 5, localTime: '19:30', count: 4 } as const;
+
+function openingSchedule(startDate: string, publishedAt: Date, timeZone: string) {
+  const seasonStartsAt = houseDayStart(startDate, timeZone);
+  return materializeNightSchedule({
+    ids,
+    seasonStartsAt,
+    seasonEndsAt: new Date(seasonStartsAt.getTime() + fourWeeksMs),
+    publishedAt,
+    recurrence: friday,
+    timeZone,
+  });
+}
+
+describe.each([
+  { timeZone: 'Pacific/Pago_Pago', saturdayStart: '2026-09-05T11:00:00.000Z' },
+  { timeZone: 'Pacific/Kiritimati', saturdayStart: '2026-09-04T10:00:00.000Z' },
+  { timeZone: 'Asia/Kolkata', saturdayStart: '2026-09-04T18:30:00.000Z' },
+  { timeZone: 'UTC', saturdayStart: '2026-09-05T00:00:00.000Z' },
+])('Season opening on the $timeZone calendar', ({ timeZone, saturdayStart }) => {
+  const local = (minute: string) => houseLocalDateTimeToInstant(minute, timeZone);
+
+  it('[BM-019] starts the chosen date at House-local midnight', () => {
+    expect(houseDayStart('2026-09-05', timeZone).toISOString()).toBe(saturdayStart);
+  });
+
+  it('[BM-019] opens on a non-Night day with today’s date and four Nights inside the window', () => {
+    const publishedAt = local('2026-09-05T10:00');
+    const today = houseLocalDate(publishedAt, timeZone);
+    const seasonStartsAt = houseDayStart(today, timeZone);
+    const schedule = openingSchedule(today, publishedAt, timeZone);
+
+    expect(today).toBe('2026-09-05');
+    expect(schedule.map((night) => night.scheduledStart)).toEqual([
+      local('2026-09-11T19:30'),
+      local('2026-09-18T19:30'),
+      local('2026-09-25T19:30'),
+      local('2026-10-02T19:30'),
+    ]);
+    expect(
+      schedule.every(
+        (night) =>
+          night.scheduledStart >= seasonStartsAt &&
+          night.scheduledEnd.getTime() <= seasonStartsAt.getTime() + fourWeeksMs,
+      ),
+    ).toBe(true);
+  });
+
+  it('[BM-019] refuses an opening after the first Night started and names the earliest date that works', () => {
+    const publishedAt = local('2026-09-04T20:00');
+
+    expect(() => openingSchedule('2026-09-04', publishedAt, timeZone)).toThrow(
+      expect.objectContaining({
+        code: 'validation_failed',
+        message:
+          'The first Night has already started. Choose a start date of 5 September 2026 or later.',
+      }),
+    );
+    expect(openingSchedule('2026-09-05', publishedAt, timeZone)[0]?.scheduledStart).toEqual(
+      local('2026-09-11T19:30'),
+    );
+  });
+
+  it('[BM-019] names today when an earlier start date put the first Night in the past', () => {
+    expect(() => openingSchedule('2026-08-30', local('2026-09-10T12:00'), timeZone)).toThrow(
+      'Choose a start date of 10 September 2026 or later.',
+    );
+  });
+});
+
+describe('House-local calendar days', () => {
+  it('[BM-019] reads today from the House clock, not the server clock', () => {
+    const evening = new Date('2026-11-04T20:00:00.000Z');
+
+    expect(houseLocalDate(evening, 'Asia/Kolkata')).toBe('2026-11-05');
+    expect(houseLocalDate(evening, 'America/Los_Angeles')).toBe('2026-11-04');
+  });
+
+  it('[BM-019] starts a day that has no midnight at its first minute', () => {
+    expect(houseDayStart('2026-04-24', 'Africa/Cairo').toISOString()).toBe(
+      '2026-04-23T22:00:00.000Z',
+    );
+  });
+
+  it('[BM-019] rejects a value that is not a calendar date', () => {
+    expect(() => houseDayStart('2026-02-30', 'UTC')).toThrow(
+      expect.objectContaining({ code: 'validation_failed' }),
     );
   });
 });

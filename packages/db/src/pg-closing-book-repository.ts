@@ -42,13 +42,11 @@ const GAME_REASONS = new Set([
 const CLOSING_INSTANT =
   '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9][.][0-9]{3}Z$';
 
-/** Return a string unchanged, or throw an Error naming the invalid field. */
 function text(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new Error(`Invalid Closing Book ${field}`);
   return value;
 }
 
-/** Return an integer unchanged, or throw an Error naming the invalid field. */
 function integer(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value)) {
     throw new Error(`Invalid Closing Book ${field}`);
@@ -56,7 +54,6 @@ function integer(value: unknown, field: string): number {
   return value;
 }
 
-/** Return a valid Date unchanged, or throw an Error naming the invalid field. */
 function instant(value: unknown, field: string): Date {
   if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
     throw new Error(`Invalid Closing Book ${field}`);
@@ -64,7 +61,6 @@ function instant(value: unknown, field: string): Date {
   return value;
 }
 
-/** Return a value from an allowed set, or throw an Error naming the invalid field. */
 function oneOf<T extends string>(value: unknown, allowed: ReadonlySet<string>, field: string): T {
   if (typeof value !== 'string' || !allowed.has(value)) {
     throw new Error(`Invalid Closing Book ${field}`);
