@@ -22,7 +22,8 @@ IsRead(m) == m.type \in {"get", "getr"}
 Max(a, b) == IF a > b THEN a ELSE b
 ViewerTurn(p) == p % 2 = 0
 Side(p) == IF p % 2 = 0 THEN "white" ELSE "black"
-Fresh(reading) == [kind |-> "fresh", reading |-> reading, bg |-> TRUE, ahead |-> NoAhead]
+Fresh(reading) ==
+  [kind |-> "fresh", reading |-> reading, bg |-> TRUE, ahead |-> NoAhead, again |-> FALSE]
 Kept(ahead, s) == IF ahead.has /\ ahead.v > s.v THEN ahead ELSE NoAhead
 
 LiveBoard ==
@@ -63,7 +64,8 @@ StartRead(bg) ==
   IF sync.reading
   THEN UNCHANGED <<sync, net>>
   ELSE /\ sync' = IF bg /\ sync.kind = "fresh" THEN Fresh(TRUE)
-                  ELSE [kind |-> "stale", reading |-> TRUE, bg |-> bg, ahead |-> sync.ahead]
+                  ELSE [kind |-> "stale", reading |-> TRUE, bg |-> bg, ahead |-> sync.ahead,
+                        again |-> FALSE]
        /\ net' = net \cup {GetReq}
 
 Send(id, base) ==
@@ -144,7 +146,10 @@ Reconcile(bg) ==
 
 \* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition refreshRequested
 RefreshPressed ==
-  /\ StartRead(FALSE)
+  /\ IF Machine /\ sync.reading
+     THEN /\ sync' = [sync EXCEPT !.kind = "stale", !.bg = FALSE, !.again = TRUE]
+          /\ UNCHANGED net
+     ELSE StartRead(FALSE)
   /\ UNCHANGED <<server, accepted, mode, snap, cmd, rv, nextCmd, fails, heard, canon, captured, drawn>>
   /\ screen' = BoardShown'
 
@@ -229,11 +234,15 @@ NetworkFails(m) ==
 RetryCleared(bg, v) ==
   IF cmd.kind = "retryable" /\ (v # Known \/ (~Machine /\ ~bg)) THEN NoCommand ELSE cmd
 
+ReadFails(m) == ~m.ok \/ (IF Machine THEN sync.ahead.has /\ m.v < sync.ahead.v ELSE m.v < canon.v)
+
 \* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition readAnswered
 ReadArrives(m) ==
   /\ m.type = "getr"
   /\ heard' = IF m.ok THEN Max(heard, m.v) ELSE heard
-  /\ net' = net \ {m}
+  /\ net' = IF m.cur /\ sync.reading /\ ~ReadFails(m) /\ sync.again
+            THEN (net \ {m}) \cup {GetReq}
+            ELSE net \ {m}
   /\ IF ~(m.cur /\ sync.reading)
      THEN IF Machine /\ m.ok /\ m.v > snap.v
           THEN /\ snap' = [v |-> m.v, p |-> m.p]
@@ -242,12 +251,16 @@ ReadArrives(m) ==
                           ELSE [sync EXCEPT !.ahead = Kept(sync.ahead, [v |-> m.v, p |-> m.p])]
                /\ UNCHANGED <<canon, drawn>>
           ELSE UNCHANGED <<snap, sync, cmd, canon, drawn>>
-     ELSE IF ~m.ok \/ (IF Machine THEN sync.ahead.has /\ m.v < sync.ahead.v ELSE m.v < canon.v)
-     THEN /\ sync' = [kind |-> "failed", reading |-> FALSE, bg |-> TRUE, ahead |-> sync.ahead]
+     ELSE IF ReadFails(m)
+     THEN /\ sync' = [kind |-> "failed", reading |-> FALSE, bg |-> TRUE, ahead |-> sync.ahead,
+                       again |-> FALSE]
           /\ UNCHANGED <<snap, cmd, canon, drawn>>
      ELSE /\ snap' = IF m.v >= snap.v THEN [v |-> m.v, p |-> m.p] ELSE snap
           /\ cmd' = IF m.v >= snap.v THEN RetryCleared(sync.bg, m.v) ELSE cmd
-          /\ sync' = Fresh(FALSE)
+          /\ sync' = IF sync.again
+                     THEN [kind |-> "stale", reading |-> TRUE, bg |-> FALSE, ahead |-> NoAhead,
+                           again |-> FALSE]
+                     ELSE Fresh(FALSE)
           /\ canon' = IF Machine THEN canon ELSE [v |-> m.v, p |-> m.p]
           /\ drawn' = IF ~Machine /\ (Variant = "before80fbdd8" \/ cmd.kind # "staged")
                       THEN [kind |-> "live", p |-> m.p] ELSE drawn
@@ -256,12 +269,14 @@ ReadArrives(m) ==
 
 ReadAfterAnswer(ahead, s, n) ==
   IF Machine
-  THEN /\ sync' = [kind |-> "stale", reading |-> TRUE, bg |-> FALSE, ahead |-> Kept(ahead, s)]
+  THEN /\ sync' = [kind |-> "stale", reading |-> TRUE, bg |-> FALSE, ahead |-> Kept(ahead, s),
+                    again |-> FALSE]
        /\ net' = Orphaned(n) \cup {GetReq}
   ELSE IF sync.reading
   THEN /\ sync' = [sync EXCEPT !.kind = "stale"]
        /\ net' = n
-  ELSE /\ sync' = [kind |-> "stale", reading |-> TRUE, bg |-> FALSE, ahead |-> NoAhead]
+  ELSE /\ sync' = [kind |-> "stale", reading |-> TRUE, bg |-> FALSE, ahead |-> NoAhead,
+                    again |-> FALSE]
        /\ net' = n \cup {GetReq}
 
 \* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition moveAnswered
@@ -355,11 +370,16 @@ OneCurrentRead ==
 
 FreshHasNoAhead == sync.kind = "fresh" => ~sync.ahead.has
 
+AgainOnlyWhileReading == sync.again => sync.reading /\ sync.kind = "stale"
+
 MoveNotLost ==
   [][Pending /\ cmd' # cmd =>
        \/ cmd.kind = "staged" /\ cmd'.kind = "sending" /\ cmd'.id = cmd.id
        \/ cmd.kind = "staged" /\ Undo
        \/ cmd.kind = "sending" /\ \E m \in net : m.type = "postr" /\ m.id = cmd.id /\ m \notin net']_vars
 
-Settles == []<>(sync.kind = "fresh" /\ snap = server /\ ~Pending)
+\* A Refresh press during a read asks for one more read, so presses that never stop keep the board
+\* from settling. A reader presses finitely often.
+Settles ==
+  <>[][~RefreshPressed]_vars => []<>(sync.kind = "fresh" /\ snap = server /\ ~Pending)
 ====

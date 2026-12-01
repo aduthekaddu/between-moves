@@ -124,6 +124,81 @@ describe('board machine', () => {
     expect(liveBoard(state).version).toBe(2);
   });
 
+  describe('a refresh asked while a read is out', () => {
+    const resigned = {
+      ...start,
+      version: 1,
+      state: 'completed' as const,
+      result: 'black_win' as const,
+    };
+    const polling = (): BoardState =>
+      run(initialBoardState(start), [{ type: 'reconcileWanted', background: true }]).state;
+    const readsOf = (effects: readonly BoardEffect[]) =>
+      effects.filter((effect) => effect.kind === 'readGame');
+
+    it('waits for the read that is out, then reads again, so the board shows the action', () => {
+      const asked = run(polling(), [{ type: 'refreshRequested' }]);
+      expect(asked.effects).toEqual([]);
+      expect(asked.state.sync).toMatchObject({ kind: 'stale', reading: 1, again: true });
+
+      const earlier = run(asked.state, [{ type: 'readAnswered', requestId: 1, snapshot: start }]);
+      expect(readsOf(earlier.effects)).toEqual([{ kind: 'readGame', requestId: 2 }]);
+      expect(earlier.state.sync).toMatchObject({ kind: 'stale', reading: 2, again: false });
+
+      const later = run(earlier.state, [
+        { type: 'readAnswered', requestId: 2, snapshot: resigned },
+      ]);
+      expect(later.effects).toEqual([]);
+      expect(later.state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(later.state.snapshot.state).toBe('completed');
+    });
+
+    it('asks for one more read however many times it is asked', () => {
+      const { effects } = run(polling(), [
+        { type: 'refreshRequested' },
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(readsOf(effects)).toHaveLength(1);
+    });
+
+    it('does not read again when the read that was out fails', () => {
+      const { state, effects } = run(polling(), [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+      ]);
+      expect(readsOf(effects)).toEqual([]);
+      expect(state.sync.kind).toBe('failed');
+    });
+
+    it('keeps what the Move answer said to tell the player until the last read lands', () => {
+      const { state } = run(initialBoardState(start), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        {
+          type: 'moveAnswered',
+          requestId: 1,
+          answer: {
+            kind: 'accepted',
+            move: {
+              ply: 1,
+              uci: 'e2e4',
+              san: 'e4',
+              fenAfter: afterE4.currentFen,
+              sideToMove: 'black',
+              version: 1,
+            },
+          },
+        },
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 2, snapshot: afterE4 },
+      ]);
+      expect(state.sync).toMatchObject({ kind: 'stale', reading: 3 });
+      const settled = run(state, [{ type: 'readAnswered', requestId: 3, snapshot: afterE4 }]);
+      expect(settled.state.message).toBe('Move accepted: e4. Black to move.');
+    });
+  });
+
   it('drops a failed send and its alert when a drag opens a promotion, as a tap does (#104)', () => {
     const promotionStart = {
       ...start,

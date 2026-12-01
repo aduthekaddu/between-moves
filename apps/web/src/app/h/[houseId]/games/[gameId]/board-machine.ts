@@ -85,7 +85,8 @@ function settledMessage(settle: Settle, newest: MoveEntryPosition): string {
  * Whether the snapshot can be trusted. `reading` is the one current read of the Game; an answer to
  * an earlier read still applies when it is newer than the snapshot. `ahead` is a board from a Move
  * answer that the snapshot does not have yet; only a read that lands at its version or later
- * clears it, so a fresh board never has one.
+ * clears it, so a fresh board never has one. `again` is a refresh asked while this read was out: the
+ * read left before whatever prompted the refresh, so one more read follows its answer.
  */
 export type Sync =
   | { readonly kind: 'fresh'; readonly reading: number | null }
@@ -95,6 +96,7 @@ export type Sync =
       readonly background: boolean;
       readonly settle: Settle | null;
       readonly ahead: KnownBoard | null;
+      readonly again: boolean;
     }
   /** `settle` stays from the read that failed, so the read that repairs it can still say it. */
   | { readonly kind: 'failed'; readonly settle: Settle | null; readonly ahead: KnownBoard | null };
@@ -140,7 +142,7 @@ export type BoardEvent =
   | { readonly type: 'undoWindowEnded'; readonly clientCommandId: string }
   | { readonly type: 'pageHidden' }
   | { readonly type: 'retryPressed' }
-  /** Refresh board, or a draw or resign command settled. */
+  /** Refresh board, or a draw or resign command settled. Follows a read already out. */
   | { readonly type: 'refreshRequested' }
   /** Focus, a poll, or a realtime event. */
   | { readonly type: 'reconcileWanted'; readonly background: boolean }
@@ -329,8 +331,32 @@ function startRead(state: BoardState, background: boolean): Step {
           background,
           settle: state.sync.kind === 'failed' ? state.sync.settle : null,
           ahead: aheadOf(state.sync),
+          again: false,
         };
   return [{ ...state, nextRequestId: requestId + 1, sync }, [{ kind: 'readGame', requestId }]];
+}
+
+/** A refresh reads the Game, or joins the read already out and asks for one more after it. */
+function refresh(state: BoardState): Step {
+  const { sync } = state;
+  if (sync.kind === 'failed' || sync.reading === null) return startRead(state, false);
+  return [
+    {
+      ...state,
+      sync:
+        sync.kind === 'stale'
+          ? { ...sync, background: false, again: true }
+          : {
+              kind: 'stale',
+              reading: sync.reading,
+              background: false,
+              settle: null,
+              ahead: null,
+              again: true,
+            },
+    },
+    [],
+  ];
 }
 
 /** After a Move answer the board reads the Game again at once; a read already out becomes earlier. */
@@ -341,7 +367,14 @@ function readAfterAnswer(state: BoardState, ahead: KnownBoard | null, settle: Se
     {
       ...state,
       nextRequestId: requestId + 1,
-      sync: { kind: 'stale', reading: requestId, background: false, settle, ahead: kept },
+      sync: {
+        kind: 'stale',
+        reading: requestId,
+        background: false,
+        settle,
+        ahead: kept,
+        again: false,
+      },
     },
     [{ kind: 'readGame', requestId }],
   ];
@@ -556,6 +589,10 @@ function readAnswered(
       : [state, []];
   const newest = applied.snapshot;
   const landed: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
+  if (sync.kind === 'stale' && sync.again) {
+    const [reading, read] = readAfterAnswer(landed, null, settle);
+    return [reading, [...effects, ...read]];
+  }
   if (settle === null) return [landed, effects];
   return [{ ...landed, message: settledMessage(settle, newest) }, effects];
 }
@@ -717,7 +754,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
       if (state.command.kind !== 'retryable' || !env.online) return [state, []];
       return send({ ...state, selection: noSelection }, state.command.command, false, env);
     case 'refreshRequested':
-      return startRead(state, false);
+      return refresh(state);
     case 'reconcileWanted':
       if (!env.visible || !env.online || pendingCommand(state) !== null) return [state, []];
       return startRead(state, event.background);

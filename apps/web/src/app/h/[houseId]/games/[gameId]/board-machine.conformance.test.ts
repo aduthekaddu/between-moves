@@ -186,12 +186,13 @@ function abstract(world: World) {
     snap: { v: board.snapshot.version, p: board.snapshot.currentPly },
     sync:
       sync.kind === 'stale'
-        ? { kind: 'stale', reading: true, bg: sync.background, ahead }
+        ? { kind: 'stale', reading: true, bg: sync.background, ahead, again: sync.again }
         : {
             kind: sync.kind,
             reading: sync.kind === 'fresh' && sync.reading !== null,
             bg: true,
             ahead,
+            again: false,
           },
   };
 }
