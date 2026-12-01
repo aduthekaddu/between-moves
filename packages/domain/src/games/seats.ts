@@ -83,7 +83,7 @@ export interface GameSeatCreationDependencies {
 export const OPEN_SEAT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1_000;
 
 /**
- * [BM-022] [BM-023] The Member who opened a seat can take it down, and the Member a direct
+ * The Member who opened a seat can take it down, and the Member a direct
  * challenge names can turn it down. Either way the waiting Game and its seat are cancelled.
  */
 export interface CancelGameSeatRequest {
@@ -119,7 +119,7 @@ export interface GameSeatCancellationDependencies {
   readonly cancellations: GameSeatCancellationRepository;
 }
 
-/** [BM-022] Resolve the creator's occupied side from the color offered to the next Member. */
+/** Resolve the creator's occupied side from the color offered to the next Member. */
 export function creatorColorForOffer(
   offeredColor: OfferedGameColor,
   chooseAny: () => GameColor,

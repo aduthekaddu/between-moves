@@ -104,7 +104,7 @@ export interface SeasonStanding {
 export interface SeasonStandings {
   readonly houseId: string;
   readonly seasonId: string;
-  /** [BM-047] True once closing froze the standings snapshot; later ledger rows do not count. */
+  /** True once closing froze the standings snapshot; later ledger rows do not count. */
   readonly finalized: boolean;
   readonly standings: readonly SeasonStanding[];
 }
@@ -166,7 +166,7 @@ function gameAward(
   };
 }
 
-/** [BM-034] [DR-SCORE-01..04] Apply the fixed Game recipe without I/O. */
+/** [DR-SCORE-01..04] Apply the fixed Game recipe without I/O. */
 export function scoreCompletedGame(
   source: CompletedGameScoringSource,
 ): readonly SeasonScoreAward[] {
@@ -188,7 +188,6 @@ export function scoreCompletedGame(
   ];
 }
 
-/** [BM-034] [DR-SCORE-05/08] Apply the fixed qualified-Night award. */
 export function nightAttendanceScore(nightId: string, membershipId: string): SeasonScoreAward {
   const sourceKey = nightAttendanceSourceKey(nightId);
   return {
@@ -201,7 +200,6 @@ export function nightAttendanceScore(nightId: string, membershipId: string): Sea
   };
 }
 
-/** [BM-034] [DR-SCORE-06/08] Apply the fixed published-Puzzle award. */
 export function publishedPuzzleScore(puzzleId: string, membershipId: string): SeasonScoreAward {
   const sourceKey = `puzzle:${puzzleId}`;
   return {
@@ -214,7 +212,7 @@ export function publishedPuzzleScore(puzzleId: string, membershipId: string): Se
   };
 }
 
-/** [BM-034] [DR-SCORE-04..06] Decide cap eligibility from a durable source ordinal. */
+/** [DR-SCORE-04..06] Decide cap eligibility from a durable source ordinal. */
 export function isWithinSeasonScoreCap(capKind: SeasonScoreCapKind, ordinal: number): boolean {
   return (
     Number.isInteger(ordinal) && ordinal > 0 && ordinal <= FIXED_MVP_POINTS_RECIPE.caps[capKind]

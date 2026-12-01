@@ -5,13 +5,13 @@ import { DomainError } from '../shared/errors';
 import type { GameReactionValue } from '../stories/reactions';
 import type { AuthenticatedViewer } from './index';
 
-/** [BM-050] Every shared record names a person who deleted their account this way. */
+/** Every shared record names a person who deleted their account this way. */
 export const FORMER_MEMBER_DISPLAY_NAME = 'Former member';
 
-/** [BM-050] Identifies the download so a person (or a later import) can tell what it is. */
+/** Identifies the download so a person (or a later import) can tell what it is. */
 export const ACCOUNT_EXPORT_FORMAT = 'between-moves.account-export';
 
-/** [BM-050] Bump when the export's shape changes. */
+/** Bump when the export's shape changes. */
 export const ACCOUNT_EXPORT_VERSION = 1;
 
 /** Dates are ISO strings so the export round-trips through JSON unchanged. */
@@ -113,7 +113,7 @@ export interface AccountExportStanding {
 }
 
 /**
- * [BM-050] Everything the person contributed, scoped to their own identity: other Members'
+ * Everything the person contributed, scoped to their own identity: other Members'
  * messages, notes, reactions, email addresses and names are never part of it.
  */
 export interface AccountExport {
@@ -158,7 +158,7 @@ export interface OwnedHouse {
 }
 
 /**
- * [BM-050] An active House needs its Owner, so an Owner transfers ownership first. The error
+ * An active House needs its Owner, so an Owner transfers ownership first. The error
  * names only the viewer's own Houses.
  */
 export class AccountDeletionBlockedError extends DomainError {

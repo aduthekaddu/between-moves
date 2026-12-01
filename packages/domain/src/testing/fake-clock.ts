@@ -2,7 +2,7 @@ import type { Clock } from '../shared/clock';
 
 const INVALID_ADVANCE = 'Clock advance must be a finite non-negative number';
 
-/** [BM-005] Deterministic test clock; mutable Date values never escape its boundary. */
+/** Deterministic test clock; mutable Date values never escape its boundary. */
 export class FakeClock implements Clock {
   readonly #initialTime: number;
   #elapsedMilliseconds = 0;

@@ -6,7 +6,7 @@ export interface HouseReference {
   readonly label: string;
 }
 
-/** [BM-005] DR-SEC-01: no bare-ID read exists on this repository contract. */
+/** DR-SEC-01: no bare-ID read exists on this repository contract. */
 export interface HouseReferenceRepository {
   list(context: AuthorizationContext): Promise<readonly HouseReference[]>;
 }

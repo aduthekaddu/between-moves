@@ -73,7 +73,6 @@ function validateTimeZone(value: string): string {
   return timeZone;
 }
 
-/** [BM-011] [DR-HOUSE-01] Validate server-authoritative House creation input. */
 export function validateCreateHouseCommand(
   command: CreateHouseCommand,
 ): ValidatedCreateHouseCommand {
@@ -95,7 +94,7 @@ export function createHouseSlug(houseId: string): string {
   return houseId;
 }
 
-/** [BM-011] [UX-IMG-01] Stable seed; rendering can evolve without an upload surface. */
+/** [UX-IMG-01] Stable seed; rendering can evolve without an upload surface. */
 export function createHouseEmblemSeed(houseId: string): string {
   return `house:${houseId}`;
 }

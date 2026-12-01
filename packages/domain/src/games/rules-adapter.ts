@@ -32,7 +32,7 @@ export interface IllegalMove {
 
 export type RulesAdapterResult = AppliedMove | IllegalMove;
 
-/** [BM-021] [DR-GAME-04] Server-side legality authority over canonical FEN. */
+/** [DR-GAME-04] Server-side legality authority over canonical FEN. */
 export interface RulesAdapter {
   applyMove(
     fen: string,

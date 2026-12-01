@@ -2,7 +2,7 @@ import type { Viewer } from '../identity';
 import type { AuthorizationContext } from '../shared/authorization-context';
 import type { AuthorizeHouseAction, MembershipRole } from './authorization';
 
-/** [BM-013] [DR-HOUSE-01] Member-visible House identity for the House home. */
+/** [DR-HOUSE-01] Member-visible House identity for the House home. */
 export interface HouseHome {
   readonly houseId: string;
   readonly name: string;
@@ -12,7 +12,7 @@ export interface HouseHome {
   readonly membershipRole: MembershipRole;
 }
 
-/** [BM-013] [DR-MEM-04] A House home read requires a House-issued context. */
+/** [DR-MEM-04] A House home read requires a House-issued context. */
 export interface HouseHomeReadRepository {
   read(context: AuthorizationContext): Promise<HouseHome | null>;
 }
