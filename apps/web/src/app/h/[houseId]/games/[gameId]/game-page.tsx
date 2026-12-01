@@ -1,12 +1,12 @@
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { getConfig } from '../../../../../config';
-import { getGamePosition } from '../../../../../modules/games/game-position';
-import { getOpenSeats } from '../../../../../modules/games/open-seats';
-import { getHouseSeason } from '../../../../../server/seasons';
-import { getCurrentGameReaction } from '../../../../../modules/stories/reactions';
-import { getGameNotes } from '../../../../../modules/stories/notes';
+import { getConfig } from '@/config';
+import { getGamePosition } from '@/modules/games/game-position';
+import { getOpenSeats } from '@/modules/games/open-seats';
+import { getHouseSeason } from '@/server/seasons';
+import { getCurrentGameReaction } from '@/modules/stories/reactions';
+import { getGameNotes } from '@/modules/stories/notes';
 import { GameView } from './game-view';
 
 interface GamePageProps {

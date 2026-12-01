@@ -1,5 +1,5 @@
 import { StandingsBoard } from './final-standings';
-import type { StandingRow } from '../../../../modules/seasons/standing-rows';
+import type { StandingRow } from '@/modules/seasons/standing-rows';
 
 /** [BM-034] The running table of an active Season, read fresh on every visit. */
 export function LiveStandings({ rows }: { readonly rows: readonly StandingRow[] }) {
