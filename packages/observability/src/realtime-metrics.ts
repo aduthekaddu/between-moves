@@ -15,7 +15,6 @@ export interface RealtimeMetricStubs {
   snapshot(): RealtimeMetricSnapshot;
 }
 
-/** [BM-037] [BM-038] In-process seam for token, publish delay, and reconnect counters. */
 export function createRealtimeMetricStubs(): RealtimeMetricStubs {
   let tokenIssues = 0;
   let rateLimitHits = 0;

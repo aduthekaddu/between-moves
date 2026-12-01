@@ -18,7 +18,6 @@ export interface IdentityMetricStubs {
   snapshot(): IdentityMetricSnapshot;
 }
 
-/** [BM-008] [BM-009] In-process metric seam preserving required outcome/surface labels. */
 export function createIdentityMetricStubs(): IdentityMetricStubs {
   const email = { success: 0, failure: 0 };
   const signIn = { accepted: 0, rejected: 0, error: 0 };

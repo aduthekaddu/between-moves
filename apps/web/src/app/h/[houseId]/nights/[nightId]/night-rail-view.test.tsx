@@ -165,4 +165,93 @@ describe('Night rail view', () => {
     expect(lastInit).toMatchObject({ method: 'POST', keepalive: true });
     expect(JSON.parse(String(lastInit?.body))).toMatchObject({ kind: 'leave' });
   });
+
+  it('[BM-039] keeps live presence when a rail repair from a stopped stream lands after a restart', async () => {
+    const streams: FakeEventSource[] = [];
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onmessage: ((event: MessageEvent<string>) => void) | null = null;
+      readonly listeners = new Set<(event: MessageEvent<string>) => void>();
+      constructor(readonly url: string) {
+        streams.push(this);
+      }
+      addEventListener(_type: string, listener: (event: MessageEvent<string>) => void) {
+        this.listeners.add(listener);
+      }
+      removeEventListener(_type: string, listener: (event: MessageEvent<string>) => void) {
+        this.listeners.delete(listener);
+      }
+      close() {}
+    }
+    let finishRepair: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
+      if (url.endsWith('/rail?repair=1')) {
+        return new Promise<Response>((resolve) => {
+          finishRepair = resolve;
+        });
+      }
+      return url.endsWith('/realtime-token')
+        ? Response.json(identity)
+        : Response.json({ presence: [identity.presence], presenceCount: 1 });
+    });
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('fetch', fetchMock);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    await act(async () => {
+      root.render(<NightRailView houseId={snapshot.houseId} initial={snapshot} />);
+    });
+    await settle();
+    await act(async () =>
+      streams[0]?.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            name: 'game.move-accepted',
+            sequence: '9',
+            data: {
+              aggregateId: snapshot.activeBoards[0]?.gameId,
+              ply: 9,
+              san: 'Nf3',
+              fenAfter: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+              sideToMove: 'black',
+            },
+          }),
+        }),
+      ),
+    );
+    await settle();
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/rail?repair=1'))).toHaveLength(1);
+
+    await act(async () => {
+      root.render(
+        <NightRailView houseId={snapshot.houseId} initial={snapshot} attachRealtime={false} />,
+      );
+    });
+    await act(async () => {
+      root.render(<NightRailView houseId={snapshot.houseId} initial={snapshot} />);
+    });
+    await settle();
+    expect(streams).toHaveLength(2);
+    const presence = new MessageEvent('presence', {
+      data: JSON.stringify({ presence: snapshot.presence, presenceCount: 2 }),
+    });
+    await act(async () => {
+      for (const listener of streams[1]?.listeners ?? []) listener(presence);
+    });
+    expect(container.textContent).toContain('2 members at the table');
+
+    await act(async () =>
+      finishRepair(Response.json({ ...snapshot, presence: [], presenceCount: 0 })),
+    );
+    await settle();
+
+    expect(container.textContent).toContain('2 members at the table');
+    expect(container.textContent).not.toContain('The table is quiet.');
+    await act(async () => root.unmount());
+    container.remove();
+  });
 });

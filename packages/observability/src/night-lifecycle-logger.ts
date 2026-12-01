@@ -13,7 +13,6 @@ export interface NightLifecycleRecorderOptions {
   readonly requestId: string;
 }
 
-/** [BM-035] Record metadata-only Night start and end outcomes. */
 export function createNightLifecycleRecorder(options: NightLifecycleRecorderOptions) {
   return {
     record(observation: NightLifecycleObservation): void {

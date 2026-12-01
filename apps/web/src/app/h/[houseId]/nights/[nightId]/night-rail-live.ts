@@ -1,6 +1,7 @@
 import {
   houseChatSnapshotSchema,
   nightPresenceResponseSchema,
+  nightRailSnapshotSchema,
   realtimeTokenResponseSchema,
   type HouseChatSnapshotResponse,
   type NightPresenceResponse,
@@ -15,9 +16,9 @@ import {
   type NightPresenceLifecycleOptions,
   type NightPresenceSource,
 } from './night-presence';
-import { applyOrRepairNightRail } from './rail-realtime';
+import { applyOrRepairNightRail, compareNightRailSnapshots } from './rail-realtime';
 
-const CHAT_RETRY_MS = 30_000;
+const DURABLE_READ_RETRY_MS = 30_000;
 
 export interface NightRailRequests {
   readonly mintToken: () => Promise<RealtimeTokenResponse>;
@@ -64,7 +65,7 @@ export function nightRailRequests(houseId: string, nightId: string): NightRailRe
         headers: { 'Cache-Control': 'no-store' },
       });
       if (!response.ok) throw new Error('The Night rail could not be repaired.');
-      return (await response.json()) as NightRailSnapshotResponse;
+      return nightRailSnapshotSchema.parse(await response.json());
     },
   };
 }
@@ -117,6 +118,49 @@ export function retainNewerPresence(
   };
 }
 
+type DurableReadState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'reading'; readonly again: boolean }
+  | { readonly kind: 'waiting'; readonly retry: ReturnType<typeof setTimeout> }
+  | { readonly kind: 'stopped' };
+
+/**
+ * One durable read at a time. A request during a read runs one more read after it, and a read
+ * that fails or cannot be applied is tried again after DURABLE_READ_RETRY_MS.
+ */
+function durableRead<T>(read: () => Promise<T>, apply: (value: T) => void) {
+  let state: DurableReadState = { kind: 'idle' };
+  const settle = (failed: boolean) => {
+    if (state.kind !== 'reading') return;
+    const { again } = state;
+    state = { kind: 'idle' };
+    if (again) request();
+    else if (failed) state = { kind: 'waiting', retry: setTimeout(request, DURABLE_READ_RETRY_MS) };
+  };
+  const request = () => {
+    if (state.kind === 'stopped') return;
+    if (state.kind === 'reading') {
+      state = { kind: 'reading', again: true };
+      return;
+    }
+    if (state.kind === 'waiting') clearTimeout(state.retry);
+    state = { kind: 'reading', again: false };
+    void read()
+      .then((value) => {
+        if (state.kind !== 'stopped') apply(value);
+      })
+      .then(
+        () => settle(false),
+        () => settle(true),
+      );
+  };
+  const stop = () => {
+    if (state.kind === 'waiting') clearTimeout(state.retry);
+    state = { kind: 'stopped' };
+  };
+  return { request, stop };
+}
+
 export interface NightRailLiveSource extends NightPresenceSource {
   onopen: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent<string>) => void) | null;
@@ -140,28 +184,34 @@ export interface NightRailLiveOptions {
 export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const { requests } = options;
   let cancelled = false;
-  let chatRetry: ReturnType<typeof setTimeout> | undefined;
   let presenceRevision = 0;
   const source = options.connect();
-  const loadDurableChat = () => {
-    if (cancelled || options.readChat() === undefined) return;
-    void requests
-      .refetchChat()
-      .then((incoming) => {
-        if (cancelled) return;
-        options.applyChat(incoming);
-        options.onLive();
-      })
-      .catch(() => {
-        if (!cancelled) chatRetry = setTimeout(loadDurableChat, CHAT_RETRY_MS);
-      });
+  const durableChat = durableRead(requests.refetchChat, (incoming) => {
+    options.applyChat(incoming);
+    options.onLive();
+  });
+  const writeRail = (incoming: NightRailSnapshotResponse, presenceRevisionAtStart: number) => {
+    if (cancelled) return;
+    const current = options.readSnapshot();
+    const order = compareNightRailSnapshots(incoming, current);
+    if (order === 'older') return;
+    if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
+    const next = retainNewerPresence(incoming, current, presenceRevisionAtStart, presenceRevision);
+    options.updateSnapshot(() => next);
   };
+  const durableRail = durableRead(
+    async () => {
+      const presenceRevisionAtStart = presenceRevision;
+      return { snapshot: await requests.refetchRail(), presenceRevisionAtStart };
+    },
+    (read) => writeRail(read.snapshot, read.presenceRevisionAtStart),
+  );
   source.onopen = () => {
     if (options.readChat() === undefined) {
       options.onLive();
       return;
     }
-    loadDurableChat();
+    durableChat.request();
   };
   source.onmessage = (event) => {
     const incoming = wireEvent(event.data);
@@ -173,21 +223,13 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
         .then((result) => {
           if (!cancelled) options.applyChat(result.snapshot);
         })
-        .catch(() => loadDurableChat());
+        .catch(() => durableChat.request());
       return;
     }
     const presenceRevisionAtStart = presenceRevision;
-    void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail).then(
-      (result) => {
-        const next = retainNewerPresence(
-          result.snapshot,
-          options.readSnapshot(),
-          presenceRevisionAtStart,
-          presenceRevision,
-        );
-        options.updateSnapshot(() => next);
-      },
-    );
+    void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail)
+      .then((result) => writeRail(result.snapshot, presenceRevisionAtStart))
+      .catch(() => durableRail.request());
   };
   const applyPresence = (presence: NightPresenceResponse) => {
     if (cancelled) return;
@@ -207,7 +249,8 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   });
   return () => {
     cancelled = true;
-    if (chatRetry !== undefined) clearTimeout(chatRetry);
+    durableChat.stop();
+    durableRail.stop();
     stopPresence();
     source.onopen = null;
     source.close();

@@ -99,7 +99,8 @@ Commit ==
   /\ UNCHANGED <<server, accepted, mode, snap, fails, heard, canon>>
   /\ screen' = BoardShown'
 
-\* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition squareTapped -> tapSquare
+\* apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts transition squareTapped -> tapSquare,
+\* and dragStarted and pieceDropped, which go through the same touched
 DismissRetry ==
   /\ cmd.kind = "retryable" /\ CanMove
   /\ cmd' = NoCommand
@@ -228,8 +229,10 @@ NetworkFails(m) ==
   /\ UNCHANGED <<server, accepted, mode, snap, sync, cmd, rv, nextCmd, heard, canon, captured, drawn>>
   /\ screen' = BoardShown'
 
+\* The machine keeps a retry until the Game moves on. The old code also dropped it on a foreground read.
+\* A send that fails after a read landed its Move keeps no retry either (see MoveArrives).
 RetryCleared(bg, v) ==
-  IF cmd.kind = "retryable" /\ (~bg \/ v # Known) THEN NoCommand ELSE cmd
+  IF cmd.kind = "retryable" /\ (v # Known \/ (~Machine /\ ~bg)) THEN NoCommand ELSE cmd
 
 ReadFails(m) == ~m.ok \/ (IF Machine THEN sync.ahead.has /\ m.v < sync.ahead.v ELSE m.v < canon.v)
 
@@ -304,7 +307,11 @@ MoveArrives(m) ==
                     /\ cmd' = NoCommand /\ net' = n
                     /\ UNCHANGED <<snap, sync, canon, captured, drawn>>
                [] OTHER ->
-                    /\ cmd' = [cmd EXCEPT !.kind = "retryable"] /\ net' = n
+                    \* The unsent Move is already in the snapshot when a read that was out
+                    \* before the send landed it, so there is nothing left to retry.
+                    /\ cmd' = IF snap.p > cmd.base THEN NoCommand
+                              ELSE [cmd EXCEPT !.kind = "retryable"]
+                    /\ net' = n
                     /\ UNCHANGED <<snap, sync, canon, captured, drawn>>
         ELSE CASE m.kind \in {"accepted", "conflict"} ->
                     /\ canon' = [v |-> m.v, p |-> m.p]

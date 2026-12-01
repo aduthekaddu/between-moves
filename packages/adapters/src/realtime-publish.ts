@@ -44,7 +44,7 @@ function publishKey(serverKey: string): Buffer {
     .digest();
 }
 
-/** [BM-038] HMAC over the JSON envelope so REALTIME_SERVER_KEY is not sent as a bearer. */
+/** HMAC over the JSON envelope so REALTIME_SERVER_KEY is not sent as a bearer. */
 export function signRealtimePublish(serverKey: string, body: string): string {
   return createHmac('sha256', publishKey(serverKey)).update(body).digest('base64url');
 }
@@ -59,7 +59,6 @@ export function verifyRealtimePublishSignature(
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-/** [BM-038] HMAC opaque channels for Night and Game outbox events. */
 export class HmacRealtimeChannelResolver implements RealtimeChannelResolver {
   constructor(private readonly serverKey: string) {}
 
@@ -80,7 +79,6 @@ export class HmacRealtimeChannelResolver implements RealtimeChannelResolver {
   }
 }
 
-/** [BM-038] In-process publisher that deduplicates by outbox event ID. */
 export class MemoryRealtimePublisher implements RealtimePublisher {
   readonly envelopes: RealtimePublishEnvelope[] = [];
   private readonly seen = new Set<string>();
@@ -100,7 +98,7 @@ export interface HttpRealtimePublisherOptions {
   readonly fetch?: typeof fetch;
 }
 
-/** [BM-038] POST sequenced envelopes to the app fan-out; 409 is a provider duplicate. */
+/** POST sequenced envelopes to the app fan-out; 409 is a provider duplicate. */
 export class HttpRealtimePublisher implements RealtimePublisher {
   constructor(private readonly options: HttpRealtimePublisherOptions) {}
 

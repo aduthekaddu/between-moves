@@ -70,7 +70,7 @@ function redact(value: unknown, seen: WeakSet<object>): unknown {
   );
 }
 
-/** [BM-005] DR-SEC-06 and operations §4.1 structured logging and redaction boundary. */
+/** DR-SEC-06 and operations §4.1 structured logging and redaction boundary. */
 export function createStructuredLogger(options: StructuredLoggerOptions): StructuredLogger {
   return {
     log(input) {

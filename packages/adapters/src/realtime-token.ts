@@ -51,7 +51,7 @@ function opaqueChannelId(serverKey: string, parts: readonly string[]): string {
   return hmac.digest('base64url').slice(0, CHANNEL_ID_LENGTH);
 }
 
-/** [BM-037] [BM-038] Opaque Night/Game channel IDs shared by tokens and publish. */
+/** Opaque Night/Game channel IDs shared by tokens and publish. */
 export function opaqueRealtimeChannelId(
   serverKey: string,
   kind: 'night' | 'game',
@@ -140,7 +140,7 @@ function parsePayload(value: unknown): RealtimeCapabilityTokenPayload {
   };
 }
 
-/** [BM-037] Inspect a signed capability token; REALTIME_SERVER_KEY stays server-side. */
+/** Inspect a signed capability token; REALTIME_SERVER_KEY stays server-side. */
 export function inspectRealtimeCapabilityToken(
   token: string,
   serverKey: string,
@@ -168,7 +168,6 @@ export function inspectRealtimeCapabilityToken(
   }
 }
 
-/** [BM-039] Verify that signed display data belongs to this token and Night channel. */
 export function verifyRealtimePresenceIdentity(input: {
   readonly token: string;
   readonly presence: {
@@ -207,7 +206,7 @@ export function verifyRealtimePresenceIdentity(input: {
   return { expiresAt: new Date(payload.exp * 1_000), leaseId: payload.nonce };
 }
 
-/** [BM-037] HMAC opaque Night/Game channel IDs; client payload exposes publicKey only. */
+/** HMAC opaque Night/Game channel IDs; client payload exposes publicKey only. */
 export class HmacRealtimeTokenIssuer implements RealtimeTokenIssuer {
   private readonly appId: string;
   private readonly serverKey: string;
@@ -226,7 +225,7 @@ export class HmacRealtimeTokenIssuer implements RealtimeTokenIssuer {
     this.random = options.random ?? (() => randomBytes(16));
   }
 
-  /** [BM-043] A Game subscription has no Night presence or publish capability. */
+  /** A Game subscription has no Night presence or publish capability. */
   issueGame(input: {
     readonly houseId: string;
     readonly gameId: string;
