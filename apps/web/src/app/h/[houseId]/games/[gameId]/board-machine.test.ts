@@ -273,6 +273,21 @@ describe('board machine', () => {
     expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
   });
 
+  it('shows no not-saved line once a newer snapshot drops the retry it described', () => {
+    const live = { ...start, mode: 'live' as const };
+    const failedSend = run(initialBoardState(live), [
+      ...playE4,
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+    ]).state;
+    expect(boardAlert(failedSend)).toMatchObject({ retry: true });
+    const { state } = run(failedSend, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 2, snapshot: { ...live, version: 5 } },
+    ]);
+    expect(state.command.kind).toBe('none');
+    expect(boardAlert(state)).toBeNull();
+  });
+
   it('keeps the failed read line while the poll that follows a failed read is out', () => {
     const live = { ...start, mode: 'live' as const };
     const failed = run(initialBoardState(live), [
@@ -442,6 +457,53 @@ describe('board machine', () => {
     ]);
     expect(late.state.snapshot.version).toBe(2);
     expect(placement(late.state)).toBe(e4Board);
+  });
+
+  describe('an earlier read that lands after the current read failed', () => {
+    const live = { ...start, mode: 'live' as const };
+    const accepted = (version: number) => ({
+      kind: 'accepted' as const,
+      move: {
+        ply: 1,
+        uci: 'e2e4',
+        san: 'e4',
+        fenAfter: afterE4.currentFen,
+        sideToMove: 'black' as const,
+        version,
+      },
+    });
+    const failedRead = (answered: number) =>
+      run(initialBoardState(live), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'moveAnswered', requestId: 2, answer: accepted(answered) },
+        { type: 'readAnswered', requestId: 3, snapshot: null },
+      ]).state;
+
+    it('repairs the board when its snapshot is as new as everything the client knows', () => {
+      const failed = failedRead(1);
+      expect(failed.sync.kind).toBe('failed');
+      expect(boardAlert(failed)?.text).toContain('could not be refreshed');
+      expect(failed.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+
+      const { state } = run(failed, [
+        { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 3 } },
+      ]);
+      expect(state.snapshot.version).toBe(3);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(boardAlert(state)).toBeNull();
+      expect(state.message).toBe('Move accepted: e4. Black to move.');
+    });
+
+    it('stays failed while the Move answer knows a board the snapshot does not have', () => {
+      const failed = failedRead(2);
+      const { state } = run(failed, [
+        { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 1 } },
+      ]);
+      expect(state.snapshot.version).toBe(1);
+      expect(state.sync.kind).toBe('failed');
+      expect(liveBoard(state).version).toBe(2);
+    });
   });
 
   it('ignores late answers that bring nothing newer, and timers for other Moves', () => {

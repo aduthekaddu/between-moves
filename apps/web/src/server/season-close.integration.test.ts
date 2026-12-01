@@ -42,10 +42,16 @@ describe('BM-047 close Season through House authorization', () => {
   let dependencies: Parameters<typeof closeSeason>[1] & Parameters<typeof publishSeason>[1];
   let next = 5000;
 
-  async function activeSeason(owner: AuthenticatedViewer, houseId: string, title: string) {
+  async function activeSeason(
+    owner: AuthenticatedViewer,
+    houseId: string,
+    title: string,
+    window = { startsAt, endsAt },
+  ) {
+    const opening = { ...dependencies, clock: { now: () => window.startsAt } };
     const draft = await draftSeason(
       { houseId, title, idempotencyKey: `draft-${next}`, viewer: owner },
-      dependencies,
+      opening,
     );
     await draftSeasonCharter(
       {
@@ -55,11 +61,11 @@ describe('BM-047 close Season through House authorization', () => {
         nightRecurrence: { weekday: 5, localTime: '19:30', count: 4 },
         viewer: owner,
       },
-      dependencies,
+      opening,
     );
     await publishSeason(
-      { houseId, seasonId: draft.seasonId, title, startsAt, endsAt, viewer: owner },
-      dependencies,
+      { houseId, seasonId: draft.seasonId, title, ...window, viewer: owner },
+      opening,
     );
     return draft.seasonId;
   }
@@ -158,7 +164,10 @@ describe('BM-047 close Season through House authorization', () => {
       dependencies,
     );
 
-    const nextSeasonId = await activeSeason(owner, world.first.houseId, 'Winter tables');
+    const nextSeasonId = await activeSeason(owner, world.first.houseId, 'Winter tables', {
+      startsAt: new Date('2026-10-09T00:00:00.000Z'),
+      endsAt: new Date('2026-11-06T00:00:00.000Z'),
+    });
     await expect(
       draftSeason(
         {

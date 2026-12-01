@@ -577,16 +577,15 @@ function readAnswered(
     const [applied, effects] = applySnapshot(state, snapshot, true);
     if (applied.sync.kind === 'fresh') return [applied, effects];
     const { ahead } = applied.sync;
-    return [
-      {
-        ...applied,
-        sync: {
-          ...applied.sync,
-          ahead: ahead !== null && ahead.version > snapshot.version ? ahead : null,
-        },
-      },
-      effects,
-    ];
+    const kept = ahead !== null && ahead.version > snapshot.version ? ahead : null;
+    // A failed read left the board waiting for a snapshot; one as new as everything known repairs it.
+    if (applied.sync.kind === 'failed' && kept === null) {
+      const { settle } = applied.sync;
+      const repaired: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
+      if (settle === null) return [repaired, effects];
+      return [{ ...repaired, message: settledMessage(settle, repaired) }, effects];
+    }
+    return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
   const background = sync.kind === 'fresh' || sync.background;
   const settle = sync.kind === 'stale' ? sync.settle : null;
