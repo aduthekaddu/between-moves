@@ -294,6 +294,31 @@ describe('board machine', () => {
     });
   });
 
+  it('shows the failed read in the status line when no Move report is waiting (#151)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const tapped = run(initialBoardState(live), [
+      { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+    ]).state;
+    expect(statusLine(tapped)).toBe('Choose one of your pieces.');
+    const first = run(tapped, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 1, snapshot: null },
+    ]).state;
+    expect(boardAlert(first)?.text).toContain('Could not sync the Game');
+    const failedLine = statusLine(first);
+    expect(failedLine).toBe('Could not sync the Game. Refresh before moving.');
+    const second = run(first, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 2, snapshot: null },
+    ]).state;
+    expect(statusLine(second)).toBe(failedLine);
+    const landed = run(second, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 3, snapshot: live },
+    ]).state;
+    expect(statusLine(landed)).not.toContain('Could not sync');
+  });
+
   it('keeps the failed read line while the poll that follows a failed read is out', () => {
     const live = { ...start, mode: 'live' as const };
     const failed = run(initialBoardState(live), [
@@ -1204,6 +1229,32 @@ describe('board machine', () => {
         moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
       };
       expect(statusLine(polled(tapped, afterD4))).toBe('Black to move.');
+    });
+
+    it('does not bring the hint back when a later read gives the turn back (#151)', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+      ]).state;
+      const afterD4: MoveEntryPosition = {
+        ...afterE4,
+        currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+        moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+      };
+      const afterD5: MoveEntryPosition = {
+        ...afterD4,
+        currentFen: requireFen('rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq d6 0 2'),
+        currentPly: 2,
+        sideToMove: 'white',
+        version: 2,
+        moves: [...afterD4.moves, { ply: 2, uci: 'd7d5', san: 'd5' }],
+      };
+      const theirTurn = polled(tapped, afterD4);
+      expect(statusLine(theirTurn)).toBe('Black to move.');
+      const backToMe = run(theirTurn, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: afterD5 },
+      ]).state;
+      expect(statusLine(backToMe)).toBe('White to move.');
     });
 
     it('stops saying the selection was cleared when a read ends the Game', () => {

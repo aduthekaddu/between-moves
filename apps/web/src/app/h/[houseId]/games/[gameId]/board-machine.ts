@@ -56,7 +56,7 @@ export type Unsent =
 
 /**
  * What the status line says. `text` is a fixed line. `hint` is a line about a gesture, which
- * `statusLine` drops when the Game ends or the turn passes to the opponent. `turn` is a lead
+ * `transition` drops when the Game ends or the turn passes to the opponent. `turn` is a lead
  * sentence, maybe empty, and then whose turn it is on the newest board this client knows
  * (`liveBoard`, not a board the player reviews), which `statusLine` reads when the line is drawn, so
  * a later read cannot leave the turn behind. `selection` says what the player picked, which `statusLine`
@@ -318,15 +318,13 @@ export function statusLine(state: BoardState): string {
   }
   // The banner reports a failed read for as long as it lasts, and so does the line.
   const unsynced = unsyncedRead(sync);
-  if (unsynced?.settle) return notRefreshed(unsynced.settle, state.snapshot).message;
-  if (status.kind === 'text') return status.text;
-  if (
-    status.kind === 'hint' &&
-    state.snapshot.state === 'active' &&
-    liveBoard(state).sideToMove === state.snapshot.viewerColor
-  ) {
-    return status.text;
+  if (unsynced) {
+    return unsynced.settle === null
+      ? COULD_NOT_SYNC
+      : notRefreshed(unsynced.settle, state.snapshot).message;
   }
+  if (status.kind === 'text') return status.text;
+  if (status.kind === 'hint') return status.text;
   const { selection } = state;
   if (status.kind === 'selection' && selection.kind !== 'none') {
     if (selection.kind === 'promotion') return 'Choose the piece your pawn becomes.';
@@ -950,6 +948,19 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
 
 /** Every board event goes through here, and only here decides whether a late answer applies. */
 export function transition(state: BoardState, event: BoardEvent, env: Environment): Step {
+  const [next, effects] = step(state, event, env);
+  return [dropEndedHint(next), effects];
+}
+
+/** A hint is about the player's own turn, so it ends when the Game ends or the turn passes. */
+function dropEndedHint(state: BoardState): BoardState {
+  if (state.status.kind !== 'hint') return state;
+  const mine =
+    state.snapshot.state === 'active' && liveBoard(state).sideToMove === state.snapshot.viewerColor;
+  return mine ? state : { ...state, status: turnOnly };
+}
+
+function step(state: BoardState, event: BoardEvent, env: Environment): Step {
   switch (event.type) {
     case 'squareTapped':
       return tapSquare(state, event.square, event.commandId, env);
