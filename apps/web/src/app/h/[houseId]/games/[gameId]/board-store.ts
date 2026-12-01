@@ -108,8 +108,9 @@ function createBoardStore(houseId: string, gameId: string, initial: MoveEntryPos
     }
   }
 
-  function reading(): number | null {
-    return state.sync.kind === 'failed' ? null : state.sync.reading;
+  /** Whether the board waits on a read. A background read behind it does not hold the board. */
+  function waiting(): boolean {
+    return state.sync.kind === 'stale';
   }
 
   return {
@@ -122,13 +123,13 @@ function createBoardStore(houseId: string, gameId: string, initial: MoveEntryPos
     setSound(play: (san: string) => void) {
       playSound = play;
     },
-    /** Reads the Game, after any read already out, and settles when the reading stops. */
+    /** Reads the Game, after any read already out, and settles when the board stops waiting. */
     refresh(): Promise<void> {
       dispatch({ type: 'refreshRequested' });
-      if (reading() === null) return Promise.resolve();
+      if (!waiting()) return Promise.resolve();
       return new Promise((resolve) => {
         const settled = () => {
-          if (reading() !== null) return;
+          if (waiting()) return;
           listeners.delete(settled);
           resolve();
         };
