@@ -111,7 +111,6 @@ export interface SeasonStandings {
 
 export interface SeasonScoringRepository {
   findCompletedGame(houseId: string, gameId: string): Promise<CompletedGameScoringSource | null>;
-  findSeasonAt(houseId: string, occurredAt: Date): Promise<string | null>;
   append(input: {
     readonly houseId: string;
     readonly seasonId: string;

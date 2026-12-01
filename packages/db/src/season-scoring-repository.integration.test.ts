@@ -320,7 +320,7 @@ describe('PostgreSQL Season scoring ledger', () => {
     expect(completionResult).toMatchObject({ completedNow: true, result: 'black_win' });
   });
 
-  it('[BM-034] resolves completed Games and the Season active at a Puzzle event instant', async () => {
+  it('[BM-034] resolves completed Games', async () => {
     const gameId = id(2_601);
     await seedCompletedGame(gameId, startedAt, 'draw');
 
@@ -332,20 +332,6 @@ describe('PostgreSQL Season scoring ledger', () => {
       blackMembershipId: world.first.nonOwner.membershipId,
       result: 'draw',
     });
-    await expect(
-      repository.findSeasonAt(world.first.houseId, new Date('2026-09-12T00:00:00.000Z')),
-    ).resolves.toBe(seasonId);
-    // both ends of the Season are inside it, the instants just outside are not
-    await expect(repository.findSeasonAt(world.first.houseId, startedAt)).resolves.toBe(seasonId);
-    await expect(
-      repository.findSeasonAt(world.first.houseId, new Date('2026-09-29T00:00:00.000Z')),
-    ).resolves.toBe(seasonId);
-    await expect(
-      repository.findSeasonAt(world.first.houseId, new Date('2026-09-29T00:00:00.001Z')),
-    ).resolves.toBeNull();
-    await expect(
-      repository.findSeasonAt(world.first.houseId, new Date('2026-08-31T23:59:59.999Z')),
-    ).resolves.toBeNull();
   });
 
   it('[BM-034] [DR-SCORE-01..08] refuses an award that breaks the fixed recipe and writes nothing', async () => {
