@@ -6,10 +6,10 @@ import type { CompletedGameResult, GameCompletionReason } from '../games/complet
 import type { FinalSeasonStanding } from '../seasons/closing';
 import type { AuthorizationContext } from '../shared/authorization-context';
 
-/** [BM-048] Bump when composition rules change; a published book keeps the version it was bound with. */
+/** Bump when composition rules change; a published book keeps the version it was bound with. */
 export const CLOSING_BOOK_GENERATION_VERSION = 1;
 
-/** [BM-048] The book keeps each Game's largest swing, then the few largest across the Season. */
+/** The book keeps each Game's largest swing, then the few largest across the Season. */
 export const CLOSING_BOOK_SWING_LIMIT = 3;
 
 export interface ClosingBookMember {
@@ -172,12 +172,12 @@ export interface HouseClosingBook {
   readonly houseName: string;
   /** The House's IANA time zone, for dating the book's Games and Puzzles. */
   readonly timeZone: string;
-  /** [BM-049] The reading Member's own membership, recorded with each view of the book. */
+  /** The reading Member's own membership, recorded with each view of the book. */
   readonly membershipId: string;
   readonly membershipRole: MembershipRole;
   /** The closing or most recently closed Season; null before any Season has closed. */
   readonly season: { readonly seasonId: string; readonly title: string } | null;
-  /** [BM-049] The House's active Season, once a new Charter is published; null while none is. */
+  /** The House's active Season, once a new Charter is published; null while none is. */
   readonly activeSeason: { readonly seasonId: string; readonly title: string } | null;
   /** Null until that Season's book is published. */
   readonly book: PublishedClosingBook | null;
@@ -281,7 +281,7 @@ const AWARD_RULES: readonly {
 ];
 
 /**
- * [BM-048] One award per rule for the Season's highest non-zero count; ties share it.
+ * One award per rule for the Season's highest non-zero count; ties share it.
  * Nobody receives an award for a count of zero.
  */
 export function closingBookAwards(
@@ -298,7 +298,7 @@ export function closingBookAwards(
 }
 
 /**
- * [BM-048] Keep the largest swing from each completed Game, then the largest few overall.
+ * Keep the largest swing from each completed Game, then the largest few overall.
  * Swings from Games outside the book or by a Member not seated in that Game are dropped.
  */
 export function memorableSwings(
@@ -343,7 +343,7 @@ export function memorableSwings(
 }
 
 /**
- * [BM-048] Compose a deterministic Closing Book from one Season's recorded facts: the same
+ * Compose a deterministic Closing Book from one Season's recorded facts: the same
  * source always produces the same payload, whenever or however often generation runs.
  */
 export function composeClosingBook(source: ClosingBookSource): ClosingBookContents {
@@ -373,7 +373,7 @@ export function composeClosingBook(source: ClosingBookSource): ClosingBookConten
 }
 
 /**
- * [BM-050] A published book never changes, so a Member who deleted their account is renamed as
+ * A published book never changes, so a Member who deleted their account is renamed as
  * the book is read: every mention of one of `formerMembershipIds` shows `Former member`, and
  * nothing else about the book moves.
  */
