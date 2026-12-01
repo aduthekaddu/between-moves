@@ -7,6 +7,7 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { e2eEnvironment } from './environment';
 import { test } from './support/app-origin';
@@ -138,7 +139,8 @@ async function publishMoveAccepted(page: Page, origin: string): Promise<void> {
   const seeded = fixture();
   eventNumber += 1;
   const body = JSON.stringify({
-    id: `01941f29-7c00-7000-8000-${String(900_000 + eventNumber).padStart(12, '0')}`,
+    // A retried test starts a new worker with the counter at 0, and the server remembers every id.
+    id: randomUUID(),
     channel: opaqueRealtimeChannelId(serverKey, 'game', seeded.first.houseId, gameId),
     name: 'game.move-accepted',
     sequence: String(eventNumber),
