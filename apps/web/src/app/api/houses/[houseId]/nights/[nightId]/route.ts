@@ -1,5 +1,5 @@
-import { createChangeNightScheduleHandler } from '../../../../../../server/night-command-handler';
-import { nightCommandHandlerDependencies } from '../../../../../../server/nights';
+import { createChangeNightScheduleHandler } from '@/server/night-command-handler';
+import { nightCommandHandlerDependencies } from '@/server/nights';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

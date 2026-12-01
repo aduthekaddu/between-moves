@@ -156,6 +156,7 @@ describe('BM-049 Season renewal and the non-owner Closing Book view', () => {
     const seasonId = await publishCharter(owner, autumn, 'bm-049-autumn');
     await award(seasonId, world.first.member.membershipId, 'game_win');
     await award(seasonId, world.first.nonOwner.membershipId, 'game_played');
+    now = Date.parse('2026-10-02T12:00:00.000Z');
     await closeSeason(
       { houseId: world.first.houseId, seasonId, viewer: owner },
       seasonDependencies,
@@ -214,7 +215,7 @@ describe('BM-049 Season renewal and the non-owner Closing Book view', () => {
     await migrateUp(database, { migrationsDirectory });
     world = await twoHousesWithMembers(database);
     transitions = [];
-    now = Date.parse('2026-10-02T12:00:00.000Z');
+    now = autumn.startsAt.getTime();
   });
 
   afterAll(async () => {

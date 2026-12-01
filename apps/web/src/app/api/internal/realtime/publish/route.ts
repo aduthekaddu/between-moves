@@ -1,4 +1,4 @@
-import { handleRealtimePublish } from '../../../../../server/realtime-publish-handler';
+import { handleRealtimePublish } from '@/server/realtime-publish-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

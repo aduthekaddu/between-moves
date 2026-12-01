@@ -1,5 +1,5 @@
-import { nightAttendanceHandlerDependencies } from '../../../../../../../modules/nights/attendance';
-import { createJoinNightHandler } from '../../../../../../../server/night-attendance-handler';
+import { nightAttendanceHandlerDependencies } from '@/modules/nights/attendance';
+import { createJoinNightHandler } from '@/server/night-attendance-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

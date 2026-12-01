@@ -1,7 +1,7 @@
 import type { MoveShelf } from '@between-moves/domain';
 import { z } from 'zod';
-import { problemResponse } from '../../../../../kernel/request';
-import { getMoveShelf, type MoveShelfReader } from '../../../../../modules/games/move-shelf';
+import { problemResponse } from '@/kernel/request';
+import { getMoveShelf, type MoveShelfReader } from '@/modules/games/move-shelf';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

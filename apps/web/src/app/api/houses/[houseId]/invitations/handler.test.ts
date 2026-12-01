@@ -5,8 +5,8 @@ import {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 import { describe, expect, it, vi } from 'vitest';
-import { createInvitationRateLimit } from '../../../../../kernel/invitation-rate-limit';
-import { InMemoryRateLimiter } from '../../../../../kernel/rate-limit';
+import { createInvitationRateLimit } from '@/kernel/invitation-rate-limit';
+import { InMemoryRateLimiter } from '@/kernel/rate-limit';
 import { createInvitationRequestHandler } from './handler';
 
 const houseId = '01941f29-7c00-7000-8000-000000000201';

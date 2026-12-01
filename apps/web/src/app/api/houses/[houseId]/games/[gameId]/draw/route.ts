@@ -1,5 +1,5 @@
-import { createDrawGameHandler } from '../../../../../../../server/game-completion-handler';
-import { gameCompletionHandlerDependencies } from '../../../../../../../server/games';
+import { createDrawGameHandler } from '@/server/game-completion-handler';
+import { gameCompletionHandlerDependencies } from '@/server/games';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

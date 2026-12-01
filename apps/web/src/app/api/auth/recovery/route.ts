@@ -1,7 +1,7 @@
-import { getConfig } from '../../../../config';
-import { requestAccountRecovery } from '../../../../server/identity-recovery';
-import { getIdentityMetrics } from '../../../../server/identity-metrics';
-import { getRecoveryRateLimit } from '../../../../server/rate-limit';
+import { getConfig } from '@/config';
+import { requestAccountRecovery } from '@/server/identity-recovery';
+import { getIdentityMetrics } from '@/server/identity-metrics';
+import { getRecoveryRateLimit } from '@/server/rate-limit';
 import { createRecoveryRequestHandler } from './handler';
 
 export const dynamic = 'force-dynamic';
