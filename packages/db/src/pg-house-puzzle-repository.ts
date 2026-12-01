@@ -26,7 +26,7 @@ export interface HousePuzzleBoard {
   readonly published: readonly PublishedHousePuzzle[];
 }
 
-/** [BM-046] Every read and write is tied to the authorized House and active actor. */
+/** Every read and write is tied to the authorized House and active actor. */
 export class PgHousePuzzleRepository {
   constructor(private readonly database: Pool) {}
 

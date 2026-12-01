@@ -85,7 +85,7 @@ async function cancelInTransaction(
   return { ...result, cancelledNow: true };
 }
 
-/** [BM-022] [BM-023] House-scoped cancellation of one waiting Game and its Open seat. */
+/** House-scoped cancellation of one waiting Game and its Open seat. */
 export class PgGameSeatCancellationRepository implements GameSeatCancellationRepository {
   constructor(private readonly database: Pool) {}
 

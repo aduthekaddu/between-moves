@@ -49,7 +49,6 @@ async function transaction<T>(database: Pool, operation: (client: PoolClient) =>
   }
 }
 
-/** [BM-035] House-scoped RSVP upsert for one Night and Member. */
 export class PgNightRsvpRepository implements NightRsvpRepository {
   constructor(private readonly database: Pool) {}
 

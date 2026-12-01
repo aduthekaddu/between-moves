@@ -16,7 +16,7 @@ function text(value: unknown, field: string): string {
   return value;
 }
 
-/** [BM-005] DR-SEC-01 adapter: every read includes House, viewer, and active status. */
+/** DR-SEC-01 adapter: every read includes House, viewer, and active status. */
 export class PgHouseReferenceRepository implements HouseReferenceRepository {
   constructor(private readonly database: Pool) {}
 

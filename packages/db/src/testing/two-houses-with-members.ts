@@ -78,7 +78,6 @@ const world: TwoHousesWithMembers = {
   },
 };
 
-/** [BM-013] [BM-017] [PR-PLAT-05] Reusable two-tenant PostgreSQL isolation world. */
 export async function twoHousesWithMembers(database: Pool): Promise<TwoHousesWithMembers> {
   const client = await database.connect();
   const createdAt = new Date('2026-08-30T00:00:00.000Z');

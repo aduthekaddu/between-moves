@@ -5,7 +5,7 @@ import type {
 } from '@between-moves/domain';
 import type { Pool } from 'pg';
 
-/** [BM-030] Stores only delivery metadata; provider payload bodies and email PII are discarded. */
+/** Stores only delivery metadata; provider payload bodies and email PII are discarded. */
 export class PgEmailDeliveryEventRepository implements EmailDeliveryEventRepository {
   constructor(private readonly database: Pick<Pool, 'query'>) {}
 

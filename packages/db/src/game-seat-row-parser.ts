@@ -36,7 +36,6 @@ function offeredColor(value: unknown): OfferedGameColor {
   return value;
 }
 
-/** [BM-022] Parse a stored idempotent seat-creation result at the DB boundary. */
 export function parseGameSeatReplay(
   row: GameSeatReplayRow,
   houseId: string,

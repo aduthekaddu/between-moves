@@ -29,7 +29,7 @@ interface LeaveRow extends QueryResultRow {
   readonly status: unknown;
 }
 
-/** [BM-015] [DR-MEM-06] Remove one unprotected active Member and append its audit. */
+/** Remove one unprotected active Member and append its audit. */
 export async function removeMembershipInPostgres(
   database: Pool,
   context: AuthorizationContext,
@@ -116,7 +116,7 @@ export async function removeMembershipInPostgres(
   }
 }
 
-/** [BM-015] [DR-MEM-05] Leave a House while holding its Owner guard lock. */
+/** Leave a House while holding its Owner guard lock. */
 export async function leaveMembershipInPostgres(
   database: Pool,
   context: AuthorizationContext,

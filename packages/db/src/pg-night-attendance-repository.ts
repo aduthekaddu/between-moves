@@ -297,13 +297,13 @@ export async function settleNightAttendance(
   return { closedIntervals: open.rows.length, qualified };
 }
 
-/** [BM-033] [BM-036] [DR-NIGHT-02/05] Unique (night, member) join/leave events, duration accrual, and scoring source. */
+/** Unique (night, member) join/leave events, duration accrual, and scoring source. */
 export class PgNightAttendanceRepository
   implements NightAttendanceRepository, NightAttendanceReadRepository, CompletedLiveGameReader
 {
   constructor(private readonly database: Pool) {}
 
-  /** [BM-033] [DR-NIGHT-05] Derive a completed live Game's Night and players from durable state. */
+  /** Derive a completed live Game's Night and players from durable state. */
   async readCompletedLiveGame(input: {
     readonly houseId: string;
     readonly gameId: string;
@@ -333,7 +333,7 @@ export class PgNightAttendanceRepository
     };
   }
 
-  /** [BM-036] The viewer's own row for one Night, read through active House membership. */
+  /** The viewer's own row for one Night, read through active House membership. */
   async readViewerAttendance(
     context: AuthorizationContext,
     nightId: string,
