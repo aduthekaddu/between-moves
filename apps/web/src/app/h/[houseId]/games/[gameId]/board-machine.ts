@@ -87,11 +87,8 @@ function settledMessage(settle: Settle, landed: BoardState): string {
     case 'taken':
       return `Your Move reached the server. ${after}`;
     case 'unanswered': {
-      const { proposal, expectedPly } = settle.command;
-      const played = newest.moves[expectedPly];
-      if (played?.uci.startsWith(`${proposal.from}${proposal.to}`)) {
-        return `Move accepted: ${played.san}. ${after}`;
-      }
+      const played = heldMove(newest, settle.command);
+      if (played !== undefined) return `Move accepted: ${played.san}. ${after}`;
       return landed.command.kind === 'retryable' ? `Your Move was not saved. ${after}` : after;
     }
   }
@@ -218,15 +215,22 @@ export interface BoardAlert {
 export function boardAlert(state: BoardState): BoardAlert | null {
   const { notice, command, sync } = state;
   const retry = command.kind === 'retryable';
-  const refresh = sync.kind === 'failed';
+  // A background read of a fresh board stays fresh, so a stale background read follows a failed one.
+  // The line stays until that read lands, so a poll that fails again does not announce it again.
+  const unsynced =
+    sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
   // After a send with no answer, only the read says whether the Move was saved.
   const unanswered = sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered';
   const lines = [
     notice,
     retry && !unanswered ? NOT_SAVED : '',
-    !refresh ? '' : sync.settle === null ? COULD_NOT_SYNC : notRefreshed(sync.settle).alert,
+    unsynced === null
+      ? ''
+      : unsynced.settle === null
+        ? COULD_NOT_SYNC
+        : notRefreshed(unsynced.settle).alert,
   ].filter((line) => line !== '');
-  return lines.length === 0 ? null : { text: lines.join(' '), retry, refresh };
+  return lines.length === 0 ? null : { text: lines.join(' '), retry, refresh: unsynced !== null };
 }
 
 export function turnLabel(side: SideToMove): string {
@@ -484,6 +488,14 @@ function releaseStaged(state: BoardState, keepalive: boolean, env: Environment):
   return send({ ...state, command: noCommand }, state.command.command, keepalive, env);
 }
 
+/** The snapshot's Move that the command proposes, when a read already brought it in. */
+function heldMove(snapshot: MoveEntryPosition, command: SubmitCommand) {
+  const { from, to, promotion } = command.proposal;
+  return snapshot.moves.find(
+    (move) => move.ply === command.expectedPly + 1 && move.uci === `${from}${to}${promotion ?? ''}`,
+  );
+}
+
 function knownVersion(state: BoardState): number {
   return liveBoard(state).version;
 }
@@ -648,11 +660,21 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         },
         [],
       ];
-    case 'unreachable':
+    case 'unreachable': {
+      const held = heldMove(state.snapshot, command.command);
+      if (held !== undefined) {
+        const accepted: Settle = { kind: 'accepted', san: held.san };
+        return [{ ...answered, message: settledMessage(accepted, answered) }, []];
+      }
       return [{ ...answered, command: { kind: 'retryable', command: command.command } }, []];
+    }
     case 'timedOut': {
+      const held = heldMove(state.snapshot, command.command) !== undefined;
       const [checking, effects] = readAfterAnswer(
-        { ...answered, command: { kind: 'retryable', command: command.command } },
+        {
+          ...answered,
+          command: held ? noCommand : { kind: 'retryable', command: command.command },
+        },
         ahead,
         { kind: 'unanswered', command: command.command },
       );

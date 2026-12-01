@@ -19,12 +19,13 @@ pnpm stops with `ERR_PNPM_UNSUPPORTED_ENGINE` on a Node outside `engines.node`. 
 - `domain` may import `@between-moves/contracts` only with `import type`. It does not import it today, and `packages/domain/package.json` does not depend on it. Declare that dependency before you add the import.
 - `application` may import `domain` and `contracts`. Its `package.json` depends on `domain` only.
 - `db` and `adapters` may import `domain`, `contracts`, and `observability`. `application` is outside that list.
+- `contracts` imports no workspace package. Zod is its only runtime dependency.
 - `observability` imports no workspace package.
 - `apps/worker` may import `application`, `domain`, `db`, `adapters`, `contracts`, and `observability`.
 
 Those names are the lint allow-list. Add the workspace dependency to that package's `package.json` before you import it. Today only `apps/web` depends on `contracts`. Web configuration is `apps/web/src/config/index.ts`.
 
-`pnpm lint:boundaries` covers the worker and the packages named in the root `package.json` script. It skips `apps/web` and `packages/contracts`. The web app uses `apps/web/eslint.config.mjs`. Contracts has no ESLint config in this repo.
+`pnpm lint:boundaries` covers the worker and the packages named in the root `package.json` script, including `packages/contracts`. The web app uses `apps/web/eslint.config.mjs`.
 
 Reviewed SQL in `packages/db/migrations/NNNN_name/` is the only copy of the database schema. Write each migration by hand as `up.sql` and `down.sql`. No ORM schema file exists. Repositories use `pg` and parse each row. `pnpm db:migrate:down` throws when `APP_ENV` is `production`. The check is in `packages/db/src/migrate-cli.ts`.
 

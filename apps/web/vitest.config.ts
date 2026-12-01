@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { databaseTestProjects } from '@between-moves/db/test-database/vitest';
 
 export default defineConfig({
+  resolve: { tsconfigPaths: true },
   test: {
     environment: 'node',
     // PostgreSQL integration files migrate the same CI database and must not overlap.

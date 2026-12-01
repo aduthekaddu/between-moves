@@ -230,6 +230,7 @@ NetworkFails(m) ==
   /\ screen' = BoardShown'
 
 \* The machine keeps a retry until the Game moves on. The old code also dropped it on a foreground read.
+\* A send that fails after a read landed its Move keeps no retry either (see MoveArrives).
 RetryCleared(bg, v) ==
   IF cmd.kind = "retryable" /\ (v # Known \/ (~Machine /\ ~bg)) THEN NoCommand ELSE cmd
 
@@ -290,14 +291,19 @@ MoveArrives(m) ==
                     /\ cmd' = NoCommand /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "timeout" ->
-                    /\ cmd' = [cmd EXCEPT !.kind = "retryable"]
+                    /\ cmd' = IF snap.p > cmd.base THEN NoCommand
+                              ELSE [cmd EXCEPT !.kind = "retryable"]
                     /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "rejected" ->
                     /\ cmd' = NoCommand /\ net' = n
                     /\ UNCHANGED <<snap, sync, canon, captured, drawn>>
                [] OTHER ->
-                    /\ cmd' = [cmd EXCEPT !.kind = "retryable"] /\ net' = n
+                    \* The unsent Move is already in the snapshot when a read that was out
+                    \* before the send landed it, so there is nothing left to retry.
+                    /\ cmd' = IF snap.p > cmd.base THEN NoCommand
+                              ELSE [cmd EXCEPT !.kind = "retryable"]
+                    /\ net' = n
                     /\ UNCHANGED <<snap, sync, canon, captured, drawn>>
         ELSE CASE m.kind \in {"accepted", "conflict"} ->
                     /\ canon' = [v |-> m.v, p |-> m.p]

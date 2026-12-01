@@ -40,7 +40,7 @@ flowchart TD
 
 `eslint.config.mjs` allows a wider set of imports than those edges. It lets `domain` import `contracts` as a type. Web configuration is the module `apps/web/src/config/index.ts`.
 
-The root boundary lint covers `apps/worker` and `packages/domain`, `packages/application`, `packages/db`, `packages/adapters`, and `packages/observability`. It does not cover `apps/web` or `packages/contracts`. Web lint is `apps/web/eslint.config.mjs`, which adds the Next.js rules and `react/no-danger`. Contracts has no ESLint config in this repo.
+The root boundary lint covers `apps/worker` and every package under `packages/`. It rejects workspace imports from `packages/contracts` and `packages/observability`. Web lint is `apps/web/eslint.config.mjs`, which adds the Next.js rules and `react/no-danger`.
 
 ## Where it runs
 
@@ -82,6 +82,8 @@ stateDiagram-v2
   s2 --> s3: an owner or steward starts the close
   s3 --> s4: the close finishes
 ```
+
+The published Charter stores the fixed recipe from `packages/domain/src/seasons/scoring.ts`. That recipe supplies award generation and repository validation. Migration `0017_season_scoring` enforces the corresponding ledger source kinds and amounts. `game_played` earns 1 point for completion, `game_win` adds 2 for a total of 3, and `game_draw` adds 1 for a total of 2. `night_attendance` and `puzzle_published` each earn 1. The repository enforces the per-member caps of 8 Games by completion order, 4 Nights by recorded attendance, and 2 Puzzles by recorded publication.
 
 ## Night
 

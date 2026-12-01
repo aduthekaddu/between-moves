@@ -106,7 +106,13 @@ describe('board machine', () => {
 
   it('shows the newest board after a failed send, not the board from before it (#63)', () => {
     const live = { ...start, mode: 'live' as const };
-    const elsewhere = { ...afterE4, mode: 'live' as const, version: 2 };
+    const elsewhere: MoveEntryPosition = {
+      ...afterE4,
+      mode: 'live',
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b KQkq - 0 1'),
+      version: 2,
+      moves: [{ ply: 1, uci: 'e2e3', san: 'e3' }],
+    };
     const { state } = run(initialBoardState(live), [
       ...playE4,
       { type: 'refreshRequested' },
@@ -114,7 +120,7 @@ describe('board machine', () => {
       { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
     ]);
     expect(state.command.kind).toBe('retryable');
-    expect(placement(state)).toBe(e4Board);
+    expect(placement(state)).toBe('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR');
     expect(liveBoard(state).version).toBe(2);
   });
 
@@ -190,6 +196,110 @@ describe('board machine', () => {
       "Something went wrong. Your last change wasn't saved — try again.",
     );
     expect(refreshed.state.message).toBe('Your Move was not saved. White to move.');
+  });
+
+  it('keeps the failed read line while the poll that follows a failed read is out', () => {
+    const live = { ...start, mode: 'live' as const };
+    const failed = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 1, snapshot: null },
+    ]).state;
+    expect(boardAlert(failed)).toMatchObject({ refresh: true });
+    const polling = run(failed, [{ type: 'reconcileWanted', background: true }]).state;
+    expect(polling.sync).toMatchObject({ kind: 'stale', reading: 2 });
+    expect(boardAlert(polling)).toEqual(boardAlert(failed));
+    const stillFailing = run(polling, [
+      { type: 'readAnswered', requestId: 2, snapshot: null },
+    ]).state;
+    expect(boardAlert(stillFailing)).toEqual(boardAlert(failed));
+    const landed = run(polling, [{ type: 'readAnswered', requestId: 2, snapshot: live }]).state;
+    expect(boardAlert(landed)).toBeNull();
+  });
+
+  it('drops the retry when a read that was out before the send holds the Move (#113)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const sending = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+    ]);
+    expect(sending.state.command.kind).toBe('sending');
+    const landed = run(sending.state, [
+      { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live' } },
+    ]).state;
+    const failed = run(landed, [
+      { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+    ]).state;
+    expect(failed.command.kind).toBe('none');
+    expect(boardAlert(failed)).toBeNull();
+    expect(placement(failed)).toBe(e4Board);
+    const later = run(failed, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 3, snapshot: { ...afterE4, mode: 'live' } },
+      { type: 'retryPressed' },
+    ]);
+    expect(boardAlert(later.state)).toBeNull();
+    expect(later.effects.filter((effect) => effect.kind === 'sendMove')).toHaveLength(0);
+  });
+
+  it('shows the Move, not a retry, when a read that was out before the send landed it and the send times out (#103)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const landed = { ...afterE4, mode: 'live' as const };
+    const checking = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'readAnswered', requestId: 1, snapshot: landed },
+      { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+    ]);
+    expect(checking.state.command.kind).toBe('none');
+    expect(boardAlert(checking.state)).toBeNull();
+    expect(checking.effects).toContainEqual({ kind: 'readGame', requestId: 3 });
+    const checked = run(checking.state, [
+      { type: 'readAnswered', requestId: 3, snapshot: landed },
+    ]).state;
+    expect(checked.command.kind).toBe('none');
+    expect(boardAlert(checked)).toBeNull();
+    expect(checked.message).toBe('Move accepted: e4. Black to move.');
+  });
+
+  it('does not take a different promotion on the same squares for the unsent Move', () => {
+    const promotionStart = {
+      ...start,
+      mode: 'live' as const,
+      currentFen: requireFen('4k3/P7/8/8/8/8/8/4K3 w - - 0 1'),
+    };
+    const knight: MoveEntryPosition = {
+      ...promotionStart,
+      currentFen: requireFen('N3k3/8/8/8/8/8/8/4K3 b - - 0 1'),
+      currentPly: 1,
+      sideToMove: 'black',
+      version: 1,
+      moves: [{ ply: 1, uci: 'a7a8n', san: 'a8=N' }],
+    };
+    const checked = run(initialBoardState(promotionStart), [
+      { type: 'dragStarted', square: 'a7' },
+      { type: 'pieceDropped', from: 'a7', to: 'a8', commandId: 'c1' },
+      { type: 'promotionChosen', piece: 'q', commandId: 'c1' },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+      { type: 'readAnswered', requestId: 2, snapshot: knight },
+    ]).state;
+    expect(checked.message).not.toContain('Move accepted');
+  });
+
+  it('keeps the retry when the board holds a different Move than the unsent one', () => {
+    const live = { ...start, mode: 'live' as const };
+    const elsewhere: MoveEntryPosition = {
+      ...afterE4,
+      mode: 'live',
+      currentFen: requireFen('rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b KQkq - 0 1'),
+      moves: [{ ply: 1, uci: 'e2e3', san: 'e3' }],
+    };
+    const failed = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'readAnswered', requestId: 1, snapshot: elsewhere },
+      { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+    ]).state;
+    expect(failed.command.kind).toBe('retryable');
   });
 
   it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {

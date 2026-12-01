@@ -40,10 +40,10 @@ Each action in `BoardState.tla` names, in a comment above it, the reducer case o
 
 - `board-machine.ts`: `transition` and every case it calls, `liveBoard`, `shownPosition`, `canMove`.
 - `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`). Both requests share one deadline, and a send that hits it comes back as timed out.
-- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game. Like every read, that read drops the retry only when the Game moved on.
+- `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then keeps the command retryable and reads the Game, unless a read already brought the command's Move into the snapshot, when it drops the command. Like every read, that read drops the retry only when the Game moved on.
 - `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
 
-Synced at commit c757f35. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
+Synced at commit TBD. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
 
 ## What it leaves out
 
