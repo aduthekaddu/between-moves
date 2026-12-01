@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 
-/** [BM-045] Candidate positions come from canonical Moves, never the engine payload. */
+/** Candidate positions come from canonical Moves, never the engine payload. */
 export class PgPuzzleCandidateRepository {
   constructor(private readonly database: Pick<Pool, 'query'>) {}
 

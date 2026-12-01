@@ -6,7 +6,7 @@ import { DomainError } from '../shared/errors';
 
 export const MAX_GAME_NOTE_LENGTH = 2_000;
 
-/** [BM-032] [DR-NOTE-01] Enforce the plain-text Game-note storage bound. */
+/** [DR-NOTE-01] Enforce the plain-text Game-note storage bound. */
 export function validateGameNoteBody(body: string): string {
   const length = [...body].length;
   if (length < 1 || length > MAX_GAME_NOTE_LENGTH) {

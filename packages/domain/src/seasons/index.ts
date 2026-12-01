@@ -157,11 +157,10 @@ const TRANSITIONS: Readonly<
   draft_season: [null, 'draft'],
   publish_season: ['draft', 'active'],
   close_season: ['active', 'closing'],
-  // [BM-047] Closing Book generation (BM-048) reads the snapshot; it does not gate `closed`.
+  // Closing Book generation reads the snapshot; it does not gate `closed`.
   finalize_season: ['closing', 'closed'],
 };
 
-/** [BM-018] [DR-SEASON-04..07] Enforce the complete Season transition graph. */
 export function transitionSeasonState(
   current: SeasonState | null,
   event: SeasonTransitionEvent,
@@ -173,7 +172,6 @@ export function transitionSeasonState(
   return next;
 }
 
-/** [BM-018] [DR-SEASON-01] Normalize and validate a Season title. */
 export function validateSeasonTitle(title: string): string {
   const normalized = title.trim();
   if (normalized.length < 1 || normalized.length > 80) {
@@ -182,7 +180,7 @@ export function validateSeasonTitle(title: string): string {
   return normalized;
 }
 
-/** [BM-018] [DR-SEASON-02/03] Validate the weekly four-Night Charter recurrence. */
+/** [DR-SEASON-02/03] Validate the weekly four-Night Charter recurrence. */
 export function validateCharter(input: {
   readonly correspondencePaceHours: number;
   readonly nightRecurrence: NightRecurrence;
@@ -206,10 +204,9 @@ export function validateCharter(input: {
   }
 }
 
-/** [BM-018] [DR-SEASON-03] A Season lasts exactly four weeks of 24 hours. */
+/** [DR-SEASON-03] A Season lasts exactly four weeks of 24 hours. */
 export const SEASON_WINDOW_MS = 28 * 24 * 60 * 60 * 1_000;
 
-/** [BM-018] [DR-SEASON-03] Require an exact four-week Season window. */
 export function validateSeasonWindow(startsAt: Date, endsAt: Date): void {
   if (
     Number.isNaN(startsAt.getTime()) ||

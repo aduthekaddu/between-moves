@@ -214,6 +214,12 @@ function railAt(sequence: string, nightSequence = rail.nightSequence): NightRail
   };
 }
 
+const newBoard = {
+  ...rail.activeBoards[0]!,
+  gameId: '01941f29-7c00-7000-8000-000000000802',
+  sequence: '1',
+};
+
 function postChat(session: ReturnType<typeof liveSession>, message: typeof caughtUp): void {
   session.event(NIGHT_CHAT_POSTED_TOPIC, message.id, '1', {
     nightId: chat.nightId,
@@ -621,6 +627,40 @@ describe('Night rail live session', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('[BM-038] shows a board that appears during a repair read while another board moves', async () => {
+    const repair = pending<NightRailSnapshotResponse>();
+    const session = liveSession();
+    await settle();
+    const read = { ...rail, activeBoards: [rail.activeBoards[0]!, newBoard] };
+    session.requests.refetchRail
+      .mockImplementationOnce(() => repair.promise)
+      .mockResolvedValue({
+        ...read,
+        activeBoards: [{ ...rail.activeBoards[0]!, sequence: '2' }, newBoard],
+      });
+
+    session.event('game.move-accepted', newBoard.gameId, '1', {
+      ply: 1,
+      san: 'e4',
+      fenAfter: newBoard.currentFen,
+      sideToMove: 'black',
+    });
+    await settle();
+    moveEvent(session, '2');
+    await settle();
+    expect(session.snapshot.activeBoards.map((board) => board.sequence)).toEqual(['2']);
+    repair.resolve(read);
+    await settle();
+    await settle();
+
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+    expect(session.snapshot.activeBoards.map((board) => [board.gameId, board.sequence])).toEqual([
+      [boardId, '2'],
+      [newBoard.gameId, '1'],
+    ]);
+    session.stop();
   });
 
   it('[BM-038] keeps the valid rail when a rail retry read has a bad timestamp', async () => {

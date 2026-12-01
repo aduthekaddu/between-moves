@@ -4,7 +4,6 @@ import type {
   RevokeInvitationRequest,
 } from '@between-moves/domain';
 
-/** [BM-014] [DR-INVITE-06] Authorize and revoke one route-scoped Invitation. */
 export async function revokeInvitation(
   request: RevokeInvitationRequest,
   dependencies: InvitationRevocationDependencies,

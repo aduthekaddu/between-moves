@@ -16,7 +16,7 @@ export interface DatabaseOptions {
   readonly idleTimeoutMillis?: number;
 }
 
-/** [BM-004] Runtime connections fail closed unless PostgreSQL TLS is required by the URL. */
+/** Runtime connections fail closed unless PostgreSQL TLS is required by the URL. */
 export function assertTlsDatabaseUrl(connectionString: string): void {
   let url: URL;
   try {
@@ -47,7 +47,6 @@ function healthPool(pool: Pool, maxConnections: number): HealthPool {
   };
 }
 
-/** [BM-004] Create the shared pg pool for a composition root. */
 export function createDatabase(connectionString: string, options: DatabaseOptions = {}): Database {
   assertTlsDatabaseUrl(connectionString);
   const maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;

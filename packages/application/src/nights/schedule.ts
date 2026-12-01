@@ -27,7 +27,6 @@ function validateInterval(scheduledStart: Date, scheduledEnd: Date): void {
   }
 }
 
-/** [BM-020] [DR-NIGHT-03] Reschedule or cancel one authorized House Night. */
 export async function changeNightSchedule(
   request: ChangeNightScheduleRequest,
   dependencies: NightDependencies,
@@ -71,7 +70,6 @@ export async function changeNightSchedule(
   }
 }
 
-/** [BM-020] [DR-PERM-01] Read the current House's scheduled and cancelled Nights. */
 export async function readScheduledNights(
   request: ReadScheduledNightsRequest,
   dependencies: Pick<NightDependencies, 'authorizeHouseAction' | 'nights'>,

@@ -35,7 +35,7 @@ function isPublishableTopic(topic: string): boolean {
   );
 }
 
-/** [BM-038] [DR-DELIV-01] Publish sequenced Night/Game events; duplicates are provider-idempotent. */
+/** Publish sequenced Night/Game events; duplicates are provider-idempotent. */
 export function createRealtimePublishConsumer(
   dependencies: RealtimePublishConsumerDependencies,
 ): OutboxConsumer {

@@ -21,14 +21,14 @@ export interface MoveShelfCompletedGame {
   readonly completedAt: Date;
 }
 
-/** [BM-026] [DR-SHELF-01] Member-specific ordered correspondence Game groups. */
+/** [DR-SHELF-01] Member-specific ordered correspondence Game groups. */
 export interface MoveShelf {
   readonly yourMove: readonly MoveShelfYourMoveGame[];
   readonly waiting: readonly MoveShelfActiveGame[];
   readonly recent: readonly MoveShelfCompletedGame[];
 }
 
-/** [BM-026] [DR-SEC-01] Shelf reads retain route-House and viewer scope. */
+/** [DR-SEC-01] Shelf reads retain route-House and viewer scope. */
 export interface MoveShelfReadRepository {
   readMoveShelf(context: AuthorizationContext): Promise<MoveShelf | null>;
 }

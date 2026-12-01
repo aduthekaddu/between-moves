@@ -9,7 +9,6 @@ export interface InvitationMetricStubs {
   snapshot(): InvitationMetricSnapshot;
 }
 
-/** [BM-014] In-process Invitation metric seam preserving the required surface label. */
 export function createInvitationMetricStubs(): InvitationMetricStubs {
   const rateLimit = { create: 0, inspect: 0, redeem: 0 };
   return {

@@ -80,7 +80,6 @@ function wallClockInstant(parts: CalendarParts, timeZone: string): Date {
   return new Date(wallClockMs - Math.min(firstOffset, secondOffset));
 }
 
-/** [BM-020] Resolve one House-local minute to its UTC instant. */
 export function houseLocalDateTimeToInstant(localDateTime: string, timeZone: string): Date {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(localDateTime);
   if (match === null) {
@@ -113,13 +112,13 @@ function calendarDateText({ year, month, day }: CalendarDate): string {
   return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
 }
 
-/** [BM-019] The `YYYY-MM-DD` date the House's own clock shows at `instant`. */
+/** The `YYYY-MM-DD` date the House's own clock shows at `instant`. */
 export function houseLocalDate(instant: Date, timeZone: string): string {
   return calendarDateText(zonedParts(instant, timeZone));
 }
 
 /**
- * [BM-019] The first instant of a House-local `YYYY-MM-DD` date: its local midnight, or the end
+ * The first instant of a House-local `YYYY-MM-DD` date: its local midnight, or the end
  * of the clock change when one skips midnight.
  */
 export function houseDayStart(date: string, timeZone: string): Date {
@@ -153,7 +152,7 @@ interface NightInterval {
   readonly scheduledEnd: Date;
 }
 
-/** [BM-020] A Night belongs inside its Season: it starts and ends within the Season's window. */
+/** A Night belongs inside its Season: it starts and ends within the Season's window. */
 export function nightFitsSeason(
   night: NightInterval,
   season: { readonly startsAt: Date; readonly endsAt: Date },
@@ -190,7 +189,7 @@ function weeklyNights(input: {
 
 type OpeningRefusal = 'first_night_started' | 'last_night_ends_after_season';
 
-/** [BM-019] [BM-020] Why a Season with these Nights cannot open at `publishedAt`, or null. */
+/** Why a Season with these Nights cannot open at `publishedAt`, or null. */
 function openingRefusal(input: {
   readonly nights: readonly NightInterval[];
   readonly seasonStartsAt: Date;
@@ -241,8 +240,8 @@ function longDate({ year, month, day }: CalendarDate): string {
 }
 
 /**
- * [BM-020] [DR-SEASON-03] Expand a four-week House-local recurrence into UTC intervals.
- * [BM-019] A Season published at `publishedAt` must not have a first Night that already started,
+ * [DR-SEASON-03] Expand a four-week House-local recurrence into UTC intervals.
+ * A Season published at `publishedAt` must not have a first Night that already started,
  * and every Night must end by the Season's end. A refusal names the nearest start date that works.
  */
 export function materializeNightSchedule(input: {

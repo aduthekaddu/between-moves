@@ -14,7 +14,6 @@ export interface NightJoinLeaveRecorderOptions {
   readonly requestId: string;
 }
 
-/** [BM-036] Record metadata-only Night join and leave outcomes. */
 export function createNightJoinLeaveRecorder(options: NightJoinLeaveRecorderOptions) {
   return {
     record(observation: NightJoinLeaveObservation): void {

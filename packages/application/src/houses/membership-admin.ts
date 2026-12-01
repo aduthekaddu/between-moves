@@ -11,7 +11,6 @@ import type {
 } from '@between-moves/domain';
 import { retryTransaction } from '../shared/retry-transaction';
 
-/** [BM-015] [DR-PERM-01/03] Change a permanent House role through Owner authority. */
 export async function changeMembershipRole(
   request: ChangeMembershipRoleRequest,
   dependencies: MembershipAdminDependencies,
@@ -30,7 +29,7 @@ export async function changeMembershipRole(
   return retryTransaction(() => dependencies.memberships.changeRole(context, input));
 }
 
-/** [BM-015] [DR-MEM-06] Remove a House Member through target-aware authority. */
+/** Remove a House Member through target-aware authority. */
 export async function removeHouseMember(
   request: RemoveHouseMemberRequest,
   dependencies: MembershipAdminDependencies,
@@ -48,7 +47,7 @@ export async function removeHouseMember(
   return retryTransaction(() => dependencies.memberships.remove(context, input));
 }
 
-/** [BM-015] [DR-MEM-05] Leave an active House through the transaction's Owner guard. */
+/** Leave an active House through the transaction's Owner guard. */
 export async function leaveHouse(
   request: LeaveHouseRequest,
   dependencies: MembershipAdminDependencies,
@@ -65,7 +64,7 @@ export async function leaveHouse(
   return retryTransaction(() => dependencies.memberships.leave(context, input));
 }
 
-/** [BM-015] [DR-HOUSE-02] Transfer a House through the sole-Owner transaction. */
+/** Transfer a House through the sole-Owner transaction. */
 export async function transferHouseOwnership(
   request: TransferHouseOwnershipRequest,
   dependencies: MembershipAdminDependencies,

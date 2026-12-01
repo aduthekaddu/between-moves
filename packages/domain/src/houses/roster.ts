@@ -3,7 +3,7 @@ import type { AuthorizationContext } from '../shared/authorization-context';
 import type { Clock } from '../shared/clock';
 import type { AuthorizeHouseAction, MembershipRole } from './authorization';
 
-/** [BM-015] One active Member as their House sees them. */
+/** One active Member as their House sees them. */
 export interface HouseRosterMember {
   readonly membershipId: string;
   readonly displayName: string;
@@ -12,7 +12,7 @@ export interface HouseRosterMember {
 }
 
 /**
- * [BM-015] The active Members of one House: the Owner first, then Stewards, then Members, each
+ * The active Members of one House: the Owner first, then Stewards, then Members, each
  * group by name. It carries the viewer's own membership so a page can offer only what their
  * role permits.
  */
@@ -24,7 +24,7 @@ export interface HouseRoster {
   readonly members: readonly HouseRosterMember[];
 }
 
-/** [BM-015] [DR-MEM-04] A roster read requires a House-issued context. */
+/** [DR-MEM-04] A roster read requires a House-issued context. */
 export interface HouseRosterReadRepository {
   readRoster(context: AuthorizationContext): Promise<HouseRoster | null>;
 }
@@ -32,7 +32,7 @@ export interface HouseRosterReadRepository {
 export type PendingInvitationKind = 'shared' | 'single';
 
 /**
- * [BM-014] A usable Invitation as its House administrators see it. Only the token digest is
+ * A usable Invitation as its House administrators see it. Only the token digest is
  * stored, so a pending Invitation's link can never be shown again; it can only be revoked.
  */
 export interface PendingInvitation {
@@ -46,7 +46,7 @@ export interface PendingInvitation {
   readonly creatorName: string;
 }
 
-/** [BM-014] Unrevoked, unexpired Invitations with uses left, newest first. */
+/** Unrevoked, unexpired Invitations with uses left, newest first. */
 export interface PendingInvitationReadRepository {
   listPending(context: AuthorizationContext, now: Date): Promise<readonly PendingInvitation[]>;
 }

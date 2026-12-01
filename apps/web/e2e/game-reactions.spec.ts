@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -6,11 +5,11 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, test } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { expectNoBlockingAxeViolations } from './support/accessibility';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000000941';
 const gameId = '01941f29-7c00-7000-8000-000000000942';
 let database: Database | undefined;
@@ -19,10 +18,6 @@ let world: TwoHousesWithMembers | undefined;
 function fixture(): TwoHousesWithMembers {
   if (world === undefined) throw new Error('Reaction E2E fixture is not ready');
   return world;
-}
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
 }
 
 async function seedCompletedGame(): Promise<void> {
@@ -109,11 +104,6 @@ test.describe('completed Game Reactions', () => {
       'aria-pressed',
       'true',
     );
-    const scan = await new AxeBuilder({ page }).analyze();
-    expect(
-      scan.violations.filter(
-        (violation) => violation.impact === 'serious' || violation.impact === 'critical',
-      ),
-    ).toEqual([]);
+    await expectNoBlockingAxeViolations(page);
   });
 });

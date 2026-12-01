@@ -11,7 +11,6 @@ export interface ChatMetricStubs {
   snapshot(): ChatMetricSnapshot;
 }
 
-/** [BM-040] In-process seam for House-chat send, delete, and rate-limit counters. */
 export function createChatMetricStubs(): ChatMetricStubs {
   let chatSends = 0;
   let chatDeletes = 0;

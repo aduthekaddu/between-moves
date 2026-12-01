@@ -7,7 +7,6 @@ import type {
   SetGameReactionRequest,
 } from '@between-moves/domain';
 
-/** [BM-031] [DR-REACT-01] Set or replace one Member's current Reaction. */
 export async function setGameReaction(
   request: SetGameReactionRequest,
   dependencies: SetGameReactionDependencies,
@@ -25,7 +24,6 @@ export async function setGameReaction(
   });
 }
 
-/** [BM-031] Read the viewer's persisted selection for a completed Game. */
 export async function readCurrentGameReaction(
   request: ReadCurrentGameReactionRequest,
   dependencies: ReadGameReactionDependencies,

@@ -19,7 +19,7 @@ function nudgeStage(event: ClaimedOutboxEvent): NudgeStage {
   return stage;
 }
 
-/** [BM-029] [DR-DELIV-01/03] Delivers via provider-idempotent outbox event IDs. */
+/** Delivers via provider-idempotent outbox event IDs. */
 export function createNudgeEmailConsumer(dependencies: {
   readonly clock: Clock;
   readonly gate: NudgeDeliveryGate;

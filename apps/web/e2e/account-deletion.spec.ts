@@ -1,18 +1,17 @@
-import AxeBuilder from '@axe-core/playwright';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect, type BrowserContext, type Page } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
+import { expect, type BrowserContext } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
+import { expectNoBlockingAxeViolations } from './support/accessibility';
+import { sessionCookie, signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000005301';
 const gameId = '01941f29-7c00-7000-8000-000000005302';
 const beaNote = 'I should have seen Qxf7 coming.';
@@ -24,21 +23,9 @@ function fixture(): TwoHousesWithMembers {
   return world;
 }
 
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
-}
-
 /** Sign a browser in with a real cookie, so downloads and navigations carry it too. */
 async function signIn(context: BrowserContext, token: string, origin: string): Promise<void> {
-  await context.addCookies([
-    {
-      name: 'between-moves.session_token',
-      value: `${token}.${await makeSignature(token, secret)}`,
-      url: origin,
-      httpOnly: true,
-      sameSite: 'Lax',
-    },
-  ]);
+  await context.addCookies([await sessionCookie(token, origin)]);
 }
 
 /** Ada beat Bea in a completed Game, and Bea left a note on it. Both are signed in. */
@@ -80,15 +67,6 @@ async function seedCompletedGame(): Promise<void> {
   );
 }
 
-async function expectAccessible(page: Page): Promise<void> {
-  const scan = await new AxeBuilder({ page }).analyze();
-  expect(
-    scan.violations.filter(
-      (violation) => violation.impact === 'serious' || violation.impact === 'critical',
-    ),
-  ).toEqual([]);
-}
-
 test.describe('account export and deletion', () => {
   test.beforeAll(async () => {
     database = createDatabase(testDatabaseUrl);
@@ -127,7 +105,7 @@ test.describe('account export and deletion', () => {
     await expect(page).toHaveURL('/account');
     await expect(page.getByRole('heading', { level: 1, name: 'Bea' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Knights at Dusk' })).toBeVisible();
-    await expectAccessible(page);
+    await expectNoBlockingAxeViolations(page);
 
     const downloading = page.waitForEvent('download');
     await page.getByRole('link', { name: 'Download your data' }).click();
@@ -152,7 +130,7 @@ test.describe('account export and deletion', () => {
     const confirmDeletion = page.getByRole('button', { name: 'Delete forever' });
     await expect(confirmDeletion).toBeDisabled();
     await page.getByLabel('Type “delete my account” to confirm').fill('delete my account');
-    await expectAccessible(page);
+    await expectNoBlockingAxeViolations(page);
     await confirmDeletion.click();
     await expect(page).toHaveURL('/');
 
@@ -174,7 +152,7 @@ test.describe('account export and deletion', () => {
     await expect(notes.getByRole('heading', { name: 'Former member' })).toBeVisible();
     await expect(notes.getByText(beaNote, { exact: true })).toBeVisible();
     await expect(adaPage.getByText('Bea', { exact: true })).toHaveCount(0);
-    await expectAccessible(adaPage);
+    await expectNoBlockingAxeViolations(adaPage);
     await testInfo.attach('game-after-deletion', {
       body: await adaPage.screenshot({ fullPage: true }),
       contentType: 'image/png',
@@ -200,6 +178,6 @@ test.describe('account export and deletion', () => {
       page.getByText('You own Knights at Dusk. Transfer ownership before you delete your account.'),
     ).toBeVisible();
     await expect(page.getByRole('button', { name: 'Delete my account' })).toHaveCount(0);
-    await expectAccessible(page);
+    await expectNoBlockingAxeViolations(page);
   });
 });
