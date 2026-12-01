@@ -699,6 +699,72 @@ describe('live move entry', () => {
     });
   });
 
+  describe('the poll and the live stream (#52)', () => {
+    const token = {
+      token: 'poll-token',
+      channel: 'opaque-game-channel',
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    };
+    const POLL_MS = 3000;
+
+    function readsOfTheGame() {
+      return fetchMock.mock.calls.filter(
+        ([url, options]) =>
+          String(url).endsWith('/games/game') && (options as RequestInit)?.method === undefined,
+      ).length;
+    }
+
+    /** Advances in one second steps, so each read answers before the next timer fires. */
+    async function advance(ms: number) {
+      for (let elapsed = 0; elapsed < ms; elapsed += 1000) {
+        await act(async () => vi.advanceTimersByTime(1000));
+      }
+    }
+
+    async function mountWithStream() {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      vi.stubGlobal('EventSource', FakeEventSource);
+      fetchMock.mockImplementation((url: string) =>
+        Promise.resolve(json(url.endsWith('/realtime-token') ? token : initial)),
+      );
+      await mount();
+      return FakeEventSource.instances[0]!;
+    }
+
+    it('reads the Game 3 s later while the stream is open and delivers nothing', async () => {
+      const source = await mountWithStream();
+      await act(async () => source.onopen?.());
+      const afterOpen = readsOfTheGame();
+      await advance(POLL_MS);
+      expect(readsOfTheGame()).toBe(afterOpen + 1);
+    });
+
+    it('does not postpone the next poll when the stream opens again', async () => {
+      const source = await mountWithStream();
+      await act(async () => source.onopen?.());
+      await advance(2000);
+      await act(async () => source.onopen?.());
+      const afterReopen = readsOfTheGame();
+      await advance(1000);
+      expect(readsOfTheGame()).toBe(afterReopen + 1);
+    });
+
+    it('reads once when the stream opens, for what it missed while it was down', async () => {
+      const source = await mountWithStream();
+      const beforeOpen = readsOfTheGame();
+      await act(async () => source.onopen?.());
+      expect(readsOfTheGame()).toBe(beforeOpen + 1);
+    });
+
+    it('still reads on focus while the stream is open', async () => {
+      const source = await mountWithStream();
+      await act(async () => source.onopen?.());
+      const afterOpen = readsOfTheGame();
+      await act(async () => window.dispatchEvent(new Event('focus')));
+      expect(readsOfTheGame()).toBe(afterOpen + 1);
+    });
+  });
+
   it('shows the newest board when a send fails after a refresh landed during it (#63)', async () => {
     const offered: MoveEntryPosition = {
       ...initial,

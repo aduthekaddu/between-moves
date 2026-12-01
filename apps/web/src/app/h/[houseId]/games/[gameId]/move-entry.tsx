@@ -35,6 +35,13 @@ export { UNDO_WINDOW_MS };
 /** An open correspondence board re-reads the canonical Game this often while visible. */
 const CORRESPONDENCE_REFRESH_MS = 60_000;
 
+/**
+ * An active live board reads the Game this often, open stream or not. Realtime fan-out is
+ * process-local, so an open stream does not prove the next event arrives (#149), and a late Move
+ * costs the player clock time. Do not lengthen this before delivery is cross-instance.
+ */
+const LIVE_POLL_MS = 3_000;
+
 const noSquares: ReadonlySet<ChessSquare> = new Set();
 
 /** One position as the board draws it, so its pieces and marks always agree. */
@@ -134,7 +141,10 @@ export function MoveEntry({
     document.addEventListener('visibilitychange', refocus);
     const timer =
       position.state === 'active'
-        ? window.setInterval(() => dispatch({ type: 'reconcileWanted', background: true }), 3000)
+        ? window.setInterval(
+            () => dispatch({ type: 'reconcileWanted', background: true }),
+            LIVE_POLL_MS,
+          )
         : undefined;
     return () => {
       window.removeEventListener('focus', refocus);

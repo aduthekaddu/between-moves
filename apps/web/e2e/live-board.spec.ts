@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import { opaqueRealtimeChannelId, signRealtimePublish } from '@between-moves/adapters';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -6,7 +7,9 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { e2eEnvironment } from './environment';
 import { test } from './support/app-origin';
 import { signedCookie } from './support/auth';
 
@@ -126,6 +129,43 @@ async function seedMoveThroughCommand(
     },
   );
   expect(response.status()).toBe(200);
+}
+
+let eventNumber = 0;
+
+/** What the outbox worker does after a Move commits: a signed publish onto the Game's channel. */
+async function publishMoveAccepted(page: Page, origin: string): Promise<void> {
+  const serverKey = e2eEnvironment(origin).REALTIME_SERVER_KEY!;
+  const seeded = fixture();
+  eventNumber += 1;
+  const body = JSON.stringify({
+    // A retried test starts a new worker with the counter at 0, and the server remembers every id.
+    id: randomUUID(),
+    channel: opaqueRealtimeChannelId(serverKey, 'game', seeded.first.houseId, gameId),
+    name: 'game.move-accepted',
+    sequence: String(eventNumber),
+    data: { houseId: seeded.first.houseId, aggregateId: gameId },
+    occurredAt: new Date().toISOString(),
+  });
+  const response = await page.request.post('/api/internal/realtime/publish', {
+    headers: {
+      'content-type': 'application/json',
+      'x-realtime-signature': signRealtimePublish(serverKey, body),
+    },
+    data: body,
+  });
+  expect(response.status()).toBe(204);
+}
+
+/**
+ * An event that arrives while a read is out starts no new read (#137), so publish again until the
+ * board shows what the event announced.
+ */
+async function publishUntil(page: Page, origin: string, shown: () => Promise<void>): Promise<void> {
+  await expect(async () => {
+    await publishMoveAccepted(page, origin);
+    await shown();
+  }).toPass({ timeout: 15_000, intervals: [250, 500, 1000] });
 }
 
 function clockSeconds(text: string | null): number {
@@ -252,10 +292,10 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    await expect(page.locator('[data-square="e4"]')).toHaveAttribute(
-      'aria-label',
-      'e4, white pawn',
-      { timeout: 7000 },
+    await publishUntil(page, origin, () =>
+      expect(page.locator('[data-square="e4"]')).toHaveAttribute('aria-label', 'e4, white pawn', {
+        timeout: 1500,
+      }),
     );
     await expect(page.locator('[data-movable]')).toHaveCount(0);
     await page.screenshot({
@@ -383,7 +423,9 @@ test.describe('[BM-042] live board', () => {
       from: 'e2',
       to: 'e4',
     });
-    await expect(page.getByTestId('turn-status')).toHaveText('Black to move', { timeout: 7000 });
+    await publishUntil(page, origin, () =>
+      expect(page.getByTestId('turn-status')).toHaveText('Black to move', { timeout: 1500 }),
+    );
     await expect(page.locator('[role="gridcell"][aria-selected="true"]')).toHaveCount(0);
     await seedMoveThroughCommand(page, {
       origin,
@@ -393,7 +435,9 @@ test.describe('[BM-042] live board', () => {
       from: 'e7',
       to: 'e5',
     });
-    await expect(page.getByTestId('turn-status')).toHaveText('White to move', { timeout: 7000 });
+    await publishUntil(page, origin, () =>
+      expect(page.getByTestId('turn-status')).toHaveText('White to move', { timeout: 1500 }),
+    );
     await expect(page.locator('[data-square="e5"]')).toHaveAttribute(
       'aria-label',
       'e5, black pawn',
@@ -401,17 +445,21 @@ test.describe('[BM-042] live board', () => {
     await expect(page.getByText('Your move', { exact: true })).toBeVisible();
   });
 
-  test('does not let an older in-flight read overwrite a submitted move', async ({ page }) => {
+  test('does not let an older in-flight read overwrite a submitted move', async ({
+    page,
+    origin,
+  }) => {
+    const streamOpened = page.waitForResponse((response) =>
+      response.url().includes(`/api/houses/${fixture().first.houseId}/games/${gameId}/live?token=`),
+    );
     await openGame(page);
+    await streamOpened;
     let releaseRead: (() => void) | undefined;
-    let readStarted: (() => void) | undefined;
     let readFinished: (() => void) | undefined;
     const finished = new Promise<void>((resolve) => {
       readFinished = resolve;
     });
-    const started = new Promise<void>((resolve) => {
-      readStarted = resolve;
-    });
+    let readHeld = false;
     const held = new Promise<void>((resolve) => {
       releaseRead = resolve;
     });
@@ -423,12 +471,13 @@ test.describe('[BM-042] live board', () => {
       }
       first = false;
       const stale = await route.fetch();
-      readStarted?.();
+      readHeld = true;
       await held;
       await route.fulfill({ response: stale }).catch(() => {});
       readFinished?.();
     });
-    await started; // Hold the periodic read, leaving move entry available.
+    // Hold the read the realtime event starts, leaving move entry available.
+    await publishUntil(page, origin, async () => expect(readHeld).toBe(true));
     await submitE4(page);
     releaseRead?.();
     await finished;
@@ -452,8 +501,14 @@ test.describe('[BM-042] live board', () => {
   }) => {
     await openGame(page);
     await page.route(`**${positionUrl()}`, (route) => route.fulfill({ status: 503, body: '{}' }));
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible();
+    // A focus while the read that follows the stream opening is still out starts no read (#137), so
+    // focus again until it does.
+    await expect(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible({
+        timeout: 1000,
+      });
+    }).toPass({ timeout: 10_000, intervals: [250, 500, 1000] });
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
     await page.unroute(`**${positionUrl()}`);
     await page.route(`**${positionUrl()}`, async (route) => {
