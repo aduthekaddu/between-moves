@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
@@ -6,31 +5,18 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
+import { expectNoBlockingAxeViolations } from './support/accessibility';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 let database: Database | undefined;
 let world: TwoHousesWithMembers | undefined;
 
 function fixture(): TwoHousesWithMembers {
   if (world === undefined) throw new Error('Charter E2E fixture is not ready');
   return world;
-}
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
-}
-
-async function expectNoBlockingAxeViolations(page: import('@playwright/test').Page): Promise<void> {
-  const scan = await new AxeBuilder({ page }).analyze();
-  expect(
-    scan.violations.filter(
-      (violation) => violation.impact === 'serious' || violation.impact === 'critical',
-    ),
-  ).toEqual([]);
 }
 
 test.describe('Charter authoring and publication', () => {

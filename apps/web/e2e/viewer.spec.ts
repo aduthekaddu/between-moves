@@ -1,14 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { createDatabase } from '@between-moves/db/database';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
-}
 
 test('[BM-007] anonymous protected-route access returns 401', async ({ request }) => {
   const response = await request.get('/api/viewer');

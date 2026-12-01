@@ -6,12 +6,11 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, type Page } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000000941';
 const gameId = '01941f29-7c00-7000-8000-000000000942';
 const initialFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -24,11 +23,7 @@ function fixture(): TwoHousesWithMembers {
   return world;
 }
 
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
-}
-
-async function expectNoBlockingAxeViolations(page: Page): Promise<void> {
+async function expectNoAxeViolations(page: Page): Promise<void> {
   const scan = await new AxeBuilder({ page }).analyze();
   expect(scan.violations).toEqual([]);
 }
@@ -176,7 +171,7 @@ test.describe('[BM-042] live board', () => {
     const before = clockSeconds(await white.textContent());
     await expect.poll(async () => clockSeconds(await white.textContent())).toBeLessThan(before);
     await expect(black).toHaveText('5:00');
-    await expectNoBlockingAxeViolations(page);
+    await expectNoAxeViolations(page);
     await page.screenshot({ path: testInfo.outputPath('live-before-move.png'), fullPage: true });
     await submitE4(page);
     await expect(page.locator('[data-square="e4"]')).toHaveAttribute(
@@ -202,7 +197,7 @@ test.describe('[BM-042] live board', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await expectNoBlockingAxeViolations(page);
+    await expectNoAxeViolations(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: testInfo.outputPath('live-after-move.png'), fullPage: true });
   });
@@ -505,6 +500,6 @@ test.describe('[BM-042] live board', () => {
     await expect(page.getByText('You ran out of time. Bea won', { exact: true })).toBeVisible();
     await expect(page.getByTestId('white-clock')).toHaveText('0:00');
     await expect(page.locator('.live-clock[data-running="true"]')).toHaveCount(0);
-    await expectNoBlockingAxeViolations(page);
+    await expectNoAxeViolations(page);
   });
 });
