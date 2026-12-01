@@ -14,7 +14,7 @@ function parseMessage(value: unknown): MagicLinkEmail {
   return { email, signInUrl: url.toString() };
 }
 
-/** [BM-008] [DR-ID-03] AES-256-GCM keeps token/email plaintext out of the durable outbox. */
+/** AES-256-GCM keeps token/email plaintext out of the durable outbox. */
 export class AesGcmMagicLinkDeliveryCodec implements MagicLinkDeliveryCodec {
   private readonly codec: AesGcmDeliveryCodec<MagicLinkEmail>;
 
