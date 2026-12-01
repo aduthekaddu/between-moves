@@ -324,6 +324,8 @@ export {
   GAME_MOVE_ACCEPTED_TOPIC,
   GAME_REALTIME_TOPICS,
   isGameRealtimeTopic,
+  houseDayStart,
+  houseLocalDate,
   houseLocalDateTimeToInstant,
   materializeNightSchedule,
   nightAttendanceSourceKey,

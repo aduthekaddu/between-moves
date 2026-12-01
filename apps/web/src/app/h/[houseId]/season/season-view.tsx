@@ -6,7 +6,7 @@ import type {
   NightHostCandidate,
   NightRecurrence,
 } from '@between-moves/domain';
-import { seasonDayLabel } from './season-opening';
+import { seasonDatesLabel } from './season-opening';
 import type { ReactNode } from 'react';
 import { CharterAuthoringForm } from './charter-authoring-form';
 import { CloseSeasonPanel } from './close-season-panel';
@@ -62,9 +62,7 @@ function ActiveSeason({
       <dl className="season-active__details">
         <div>
           <dt>Dates</dt>
-          <dd>
-            {seasonDayLabel(season.startsAt)} – {seasonDayLabel(season.endsAt)}
-          </dd>
+          <dd>{seasonDatesLabel(season.startsAt, timeZone)}</dd>
         </div>
         <div>
           <dt>Correspondence pace</dt>
@@ -124,7 +122,9 @@ export function SeasonView({
   readonly standings?: readonly StandingRow[];
 }) {
   const recap =
-    lastClosed === null ? null : <FinalStandings houseId={houseId} season={lastClosed} />;
+    lastClosed === null ? null : (
+      <FinalStandings houseId={houseId} season={lastClosed} timeZone={timeZone} />
+    );
   if (season !== null && season.state !== 'draft') {
     const frozen =
       season.state === 'closing' && lastClosed?.seasonId === season.seasonId ? recap : null;
@@ -165,6 +165,7 @@ export function SeasonView({
   return (
     <CharterAuthoringForm
       houseId={houseId}
+      timeZone={timeZone}
       {...seasonOpeningFor(season, today)}
       previousSeasonTitle={lastClosed?.title}
       recap={recap}

@@ -14,7 +14,7 @@ import { standingRows } from '../../../modules/seasons/standing-rows';
 import { getSeasonStandings } from '../../../modules/seasons/standings';
 import { welcomeCookieName } from './house-guide';
 import { HouseHomeView } from './house-home-view';
-import { houseLocalDate } from './season/season-opening';
+import { houseLocalDate } from '@between-moves/domain';
 
 export const dynamic = 'force-dynamic';
 
