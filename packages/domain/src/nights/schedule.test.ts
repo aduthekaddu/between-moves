@@ -221,3 +221,26 @@ describe('A House-local minute that a spring-forward skips', () => {
     expect(open('2026-03-02', publishedAt)).toHaveLength(4);
   });
 });
+
+describe('A House-local minute that is not on any calendar', () => {
+  it.each(['2026-02-30T10:00', '2026-04-31T10:00', '2026-06-15T24:00', '2026-06-15T10:60'])(
+    '[BM-020] refuses %s',
+    (minute) => {
+      expect(() => houseLocalDateTimeToInstant(minute, 'America/New_York')).toThrow(
+        expect.objectContaining({
+          code: 'validation_failed',
+          message: 'Night recurrence falls on an invalid local time',
+        }),
+      );
+    },
+  );
+
+  it('[BM-020] still moves a skipped minute forward and keeps a repeated one', () => {
+    expect(houseLocalDateTimeToInstant('2026-03-08T02:30', 'America/New_York').toISOString()).toBe(
+      '2026-03-08T07:30:00.000Z',
+    );
+    expect(houseLocalDateTimeToInstant('2026-11-01T01:30', 'America/New_York').toISOString()).toBe(
+      '2026-11-01T05:30:00.000Z',
+    );
+  });
+});
