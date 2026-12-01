@@ -1,7 +1,7 @@
 import { AuthenticationRequiredError, type AuthenticatedViewer } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
-import { createInvitationRateLimit } from '../../../../kernel/invitation-rate-limit';
-import { InMemoryRateLimiter } from '../../../../kernel/rate-limit';
+import { createInvitationRateLimit } from '@/kernel/invitation-rate-limit';
+import { InMemoryRateLimiter } from '@/kernel/rate-limit';
 import { createInspectInvitationRequestHandler } from './handler';
 
 const viewer: AuthenticatedViewer = {

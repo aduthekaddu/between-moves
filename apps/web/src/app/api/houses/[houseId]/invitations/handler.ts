@@ -8,8 +8,8 @@ import {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
-import type { InvitationRateLimit } from '../../../../../kernel/invitation-rate-limit';
-import { problemResponse as problem, readJsonBody } from '../../../../../kernel/request';
+import type { InvitationRateLimit } from '@/kernel/invitation-rate-limit';
+import { problemResponse as problem, readJsonBody } from '@/kernel/request';
 
 const houseIdSchema = z.string().uuid();
 const MAXIMUM_BODY_BYTES = 4_096;

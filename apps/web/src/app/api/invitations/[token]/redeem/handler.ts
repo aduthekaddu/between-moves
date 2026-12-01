@@ -7,8 +7,8 @@ import {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
-import type { InvitationRateLimit } from '../../../../../kernel/invitation-rate-limit';
-import { problemResponse as problem, readRequestId } from '../../../../../kernel/request';
+import type { InvitationRateLimit } from '@/kernel/invitation-rate-limit';
+import { problemResponse as problem, readRequestId } from '@/kernel/request';
 
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const problemInstance = '/api/invitations/[token]/redeem';
