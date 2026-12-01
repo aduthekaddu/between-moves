@@ -40,12 +40,14 @@ export type Command =
 
 /**
  * What to tell the player once the read after a Move answer settles. `taken` is a 2xx the client
- * could not read, so it does not know whether the Move was saved or the flag fell.
+ * could not read, so it does not know whether the Move was saved or the flag fell. `unanswered`
+ * is a send with no answer by its deadline; the read shows whether `command` landed.
  */
 type Settle =
   | { readonly kind: 'accepted'; readonly san: string }
   | { readonly kind: 'flag' }
-  | { readonly kind: 'taken' };
+  | { readonly kind: 'taken' }
+  | { readonly kind: 'unanswered'; readonly command: SubmitCommand };
 
 /** The message and alert when the read after a Move answer fails. */
 function notRefreshed(settle: Settle): { readonly message: string; readonly alert: string } {
@@ -65,10 +67,16 @@ function notRefreshed(settle: Settle): { readonly message: string; readonly aler
         message: 'Your Move reached the server. Refresh the Game before moving again.',
         alert: 'Your Move reached the server, but the Game could not be refreshed.',
       };
+    case 'unanswered':
+      return {
+        message: 'Your Move got no answer, and the Game could not be refreshed.',
+        alert: 'Your Move got no answer, and the Game could not be refreshed.',
+      };
   }
 }
 
-function settledMessage(settle: Settle, newest: MoveEntryPosition): string {
+function settledMessage(settle: Settle, landed: BoardState): string {
+  const newest = landed.snapshot;
   const after =
     newest.state === 'completed' ? 'Game complete.' : `${turnLabel(newest.sideToMove)}.`;
   switch (settle.kind) {
@@ -78,6 +86,11 @@ function settledMessage(settle: Settle, newest: MoveEntryPosition): string {
       return 'Time expired. Game complete.';
     case 'taken':
       return `Your Move reached the server. ${after}`;
+    case 'unanswered': {
+      const played = heldMove(newest, settle.command);
+      if (played !== undefined) return `Move accepted: ${played.san}. ${after}`;
+      return landed.command.kind === 'retryable' ? `Your Move was not saved. ${after}` : after;
+    }
   }
 }
 
@@ -208,9 +221,11 @@ export function boardAlert(state: BoardState): BoardAlert | null {
   // The line stays until that read lands, so a poll that fails again does not announce it again.
   const unsynced =
     sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
+  // After a send with no answer, only the read says whether the Move was saved.
+  const unanswered = sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered';
   const lines = [
     notice,
-    retry ? NOT_SAVED : '',
+    retry && !unanswered ? NOT_SAVED : '',
     unsynced === null
       ? ''
       : unsynced.settle === null
@@ -568,7 +583,7 @@ function readAnswered(
       const { settle } = applied.sync;
       const repaired: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
       if (settle === null) return [repaired, effects];
-      return [{ ...repaired, message: settledMessage(settle, applied.snapshot) }, effects];
+      return [{ ...repaired, message: settledMessage(settle, repaired) }, effects];
     }
     return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
@@ -586,14 +601,13 @@ function readAnswered(
     snapshot.version >= state.snapshot.version
       ? applySnapshot(state, snapshot, background)
       : [state, []];
-  const newest = applied.snapshot;
   const landed: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
   if (sync.kind === 'stale' && sync.again) {
     const [reading, read] = readAfterAnswer(landed, null, settle);
     return [reading, [...effects, ...read]];
   }
   if (settle === null) return [landed, effects];
-  return [{ ...landed, message: settledMessage(settle, newest) }, effects];
+  return [{ ...landed, message: settledMessage(settle, landed) }, effects];
 }
 
 function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer): Step {
@@ -686,9 +700,21 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
       const held = heldMove(state.snapshot, command.command);
       if (held !== undefined) {
         const accepted: Settle = { kind: 'accepted', san: held.san };
-        return [{ ...answered, message: settledMessage(accepted, state.snapshot) }, []];
+        return [{ ...answered, message: settledMessage(accepted, answered) }, []];
       }
       return [{ ...answered, command: { kind: 'retryable', command: command.command } }, []];
+    }
+    case 'timedOut': {
+      const held = heldMove(state.snapshot, command.command) !== undefined;
+      const [checking, effects] = readAfterAnswer(
+        {
+          ...answered,
+          command: held ? noCommand : { kind: 'retryable', command: command.command },
+        },
+        ahead,
+        { kind: 'unanswered', command: command.command },
+      );
+      return [{ ...checking, message: 'Your Move got no answer. Checking the Game.' }, effects];
     }
   }
 }

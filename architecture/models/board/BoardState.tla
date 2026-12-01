@@ -226,6 +226,11 @@ NetworkFails(m) ==
      \* A 2xx the client cannot read: the request was taken, but its board is unknown.
      \/ /\ m.type = "postr" /\ m.kind \in {"accepted", "flag"}
         /\ net' = (net \ {m}) \cup {[m EXCEPT !.kind = "taken", !.v = 0, !.p = 0]}
+     \* No answer by the send's deadline, before or after the server took the request.
+     \/ /\ Machine /\ m.type = "post"
+        /\ net' = (net \ {m}) \cup {Msg("postr", TRUE, TRUE, 0, 0, m.id, m.base, "timeout")}
+     \/ /\ Machine /\ m.type = "postr" /\ m.kind \notin {"unreachable", "timeout"}
+        /\ net' = (net \ {m}) \cup {[m EXCEPT !.kind = "timeout", !.v = 0, !.p = 0]}
   /\ UNCHANGED <<server, accepted, mode, snap, sync, cmd, rv, nextCmd, heard, canon, captured, drawn>>
   /\ screen' = BoardShown'
 
@@ -302,6 +307,11 @@ MoveArrives(m) ==
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind \in {"accepted", "conflict", "flag", "taken"} ->
                     /\ cmd' = NoCommand /\ ReadAfterAnswer(sync.ahead, snap, n)
+                    /\ UNCHANGED <<snap, canon, captured, drawn>>
+               [] m.kind = "timeout" ->
+                    /\ cmd' = IF snap.p > cmd.base THEN NoCommand
+                              ELSE [cmd EXCEPT !.kind = "retryable"]
+                    /\ ReadAfterAnswer(sync.ahead, snap, n)
                     /\ UNCHANGED <<snap, canon, captured, drawn>>
                [] m.kind = "rejected" ->
                     /\ cmd' = NoCommand /\ net' = n

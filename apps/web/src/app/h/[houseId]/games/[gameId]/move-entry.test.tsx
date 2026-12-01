@@ -114,6 +114,7 @@ afterEach(async () => {
   delete (document as { elementFromPoint?: unknown }).elementFromPoint;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function mount(position = initial) {
@@ -413,7 +414,6 @@ describe('live move entry', () => {
 
     await act(async () => answerRead(json(initial)));
     expect(alertText()).toBeNull();
-    vi.useRealTimers();
   });
 
   it('shows no retry when a read that was out before the Move holds it and the send then fails (#113)', async () => {
@@ -438,7 +438,6 @@ describe('live move entry', () => {
       'e4, white pawn',
     );
     expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
-    vi.useRealTimers();
   });
 
   it('says what the board shows once Refresh board works after an accepted Move (#111)', async () => {
@@ -491,6 +490,92 @@ describe('live move entry', () => {
     expect(container.textContent).not.toContain("wasn't saved");
     expect(container.textContent).toContain('Bea won');
     expect(container.querySelector('[data-movable]')).toBeNull();
+  });
+
+  it.each([
+    [
+      'did not land',
+      initial,
+      "Your last change wasn't saved",
+      'Your Move was not saved. White to move.',
+    ],
+    ['landed', afterMove, null, 'Move accepted: e4. Black to move.'],
+  ])(
+    'ends a Move send that gets no answer and reads the Game, which shows it %s (#103)',
+    async (_, game, alert, status) => {
+      await mount();
+      const deadlines = new Map<AbortSignal, () => void>();
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+        const controller = new AbortController();
+        deadlines.set(controller.signal, () =>
+          controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+        );
+        return controller.signal;
+      });
+      const requests: string[] = [];
+      let send: RequestInit | undefined;
+      let read: (response: Response) => void = () => {};
+      fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+        requests.push(options?.method ?? 'GET');
+        if (options?.method !== 'POST') return new Promise<Response>((resolve) => (read = resolve));
+        send = options;
+        return new Promise<Response>((_resolve, reject) =>
+          options.signal?.addEventListener('abort', () => reject(options.signal?.reason)),
+        );
+      });
+      await proposeMove();
+      expect(container.textContent).toContain('Sending your Move');
+      expect(send?.signal, 'the Move send has a deadline').toBeDefined();
+
+      await act(async () => deadlines.get(send!.signal!)!());
+      expect(requests).toEqual(['POST', 'GET']);
+      expect(container.textContent).toContain('Refreshing the board');
+      expect(alertText()).toBeNull();
+      expect(container.querySelector('[data-movable]')).toBeNull();
+
+      await act(async () => read(json(game)));
+      expect(requests).toEqual(['POST', 'GET']);
+      expect(alertText()).toEqual(alert === null ? null : expect.stringContaining(alert));
+      expect(container.textContent).toContain(alert === null ? 'Waiting on Bea' : 'Try again');
+      expect(liveStatus()).toBe(status);
+    },
+  );
+
+  it('shows the accepted Move and no Try again when a read out before the send landed it and the send then times out (#103)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await mount();
+    const deadlines = new Map<AbortSignal, () => void>();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const controller = new AbortController();
+      deadlines.set(controller.signal, () =>
+        controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+      );
+      return controller.signal;
+    });
+    const reads: ((response: Response) => void)[] = [];
+    let send: RequestInit | undefined;
+    fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+      if (options?.method !== 'POST') {
+        return new Promise<Response>((resolve) => reads.push(resolve));
+      }
+      send = options;
+      return new Promise<Response>((_resolve, reject) =>
+        options.signal?.addEventListener('abort', () => reject(options.signal?.reason)),
+      );
+    });
+    await act(async () => vi.advanceTimersByTime(3000));
+    await proposeMove();
+    expect(container.textContent).toContain('Sending your Move');
+    await act(async () => reads[0]!(json(afterMove)));
+
+    await act(async () => deadlines.get(send!.signal!)!());
+    expect(reads).toHaveLength(2);
+    expect(alertText()).toBeNull();
+    await act(async () => reads[1]!(json(afterMove)));
+    expect(alertText()).toBeNull();
+    expect(container.textContent).not.toContain('Try again');
+    expect(container.textContent).toContain('Waiting on Bea');
+    expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
   });
 
   it('shows the newest board when a send fails after a refresh landed during it (#63)', async () => {
@@ -635,9 +720,7 @@ describe('correspondence move entry', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+  afterEach(() => {});
 
   it('shows where a picked piece can go', async () => {
     await mount(correspondence);
