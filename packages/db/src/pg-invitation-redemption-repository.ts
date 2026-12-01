@@ -145,7 +145,7 @@ async function activeMemberCount(client: PoolClient, houseId: string): Promise<n
   return parseInteger(result.rows[0]?.count, 'active member count');
 }
 
-/** [BM-016] [DR-INVITE-07..11] Serialized, capacity-safe Invitation redemption. */
+/** Serialized, capacity-safe Invitation redemption. */
 export class PgInvitationRedemptionRepository implements InvitationRedemptionRepository {
   constructor(private readonly database: Pool) {}
 

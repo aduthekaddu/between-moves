@@ -1,5 +1,9 @@
 import type { NightRailSnapshotResponse } from '@between-moves/contracts';
-import { applyRailRealtimeEventOrRepair, type RailRealtimeEvent } from '@between-moves/domain';
+import {
+  applyRailRealtimeEventOrRepair,
+  compareNightRailReads,
+  type RailRealtimeEvent,
+} from '@between-moves/domain';
 import {
   parseNightRailSnapshot,
   serializeNightRailSnapshot,
@@ -36,4 +40,12 @@ export async function applyOrRepairNightRail(
     snapshot: serializeNightRailSnapshot(result.snapshot),
     outcome: result.outcome,
   };
+}
+
+/** [BM-038] Order a rail read against the rail on screen; throws when the read does not parse. */
+export function compareNightRailSnapshots(
+  incoming: NightRailSnapshotResponse,
+  current: NightRailSnapshotResponse,
+) {
+  return compareNightRailReads(parseNightRailSnapshot(incoming), parseNightRailSnapshot(current));
 }

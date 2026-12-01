@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Piece } from '../../../../_components/piece';
 import {
+  boardAlert,
   canMove as boardTakesMove,
   liveBoard,
   movableSquares,
@@ -243,6 +244,7 @@ export function MoveEntry({
   // A reviewed position is labelled by its own turn, even in a finished Game.
   const boardActive = reviewing || position.state === 'active';
   const balance = materialBalance(board.pieces);
+  const alert = boardAlert(state);
   const status = boardStatus({
     position,
     fresh: state.sync.kind === 'fresh',
@@ -308,10 +310,10 @@ export function MoveEntry({
           </button>
         </div>
       ) : null}
-      {state.alert === '' ? null : (
+      {alert === null ? null : (
         <div className="move-entry__banner" role="alert">
-          <span>{state.alert}</span>
-          {state.command.kind !== 'retryable' ? null : (
+          <span>{alert.text}</span>
+          {!alert.retry ? null : (
             <button
               type="button"
               onClick={() => dispatch({ type: 'retryPressed' })}
@@ -320,7 +322,7 @@ export function MoveEntry({
               Try again
             </button>
           )}
-          {state.sync.kind !== 'failed' ? null : (
+          {!alert.refresh ? null : (
             <button type="button" onClick={() => dispatch({ type: 'refreshRequested' })}>
               Refresh board
             </button>

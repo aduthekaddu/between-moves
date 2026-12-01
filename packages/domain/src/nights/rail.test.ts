@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyRailRealtimeEvent,
   applyRailRealtimeEventOrRepair,
+  compareNightRailReads,
   GAME_COMPLETED_TOPIC,
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
@@ -260,5 +261,85 @@ describe('Night rail snapshot application', () => {
     );
 
     expect(result).toEqual({ snapshot: repaired, outcome: 'repaired' });
+  });
+});
+
+describe('Night rail read order', () => {
+  const board = snapshot().activeBoards[0]!;
+  const at = (gameSequence: bigint, nightSequence = 1n) =>
+    snapshot({ nightSequence, activeBoards: [{ ...board, sequence: gameSequence }] });
+
+  it('[BM-038] lands a read that is the same or newer on every sequence both rails hold', () => {
+    expect(compareNightRailReads(at(1n), at(1n))).toBe('same-or-newer');
+    expect(compareNightRailReads(at(12n, 2n), at(9n))).toBe('same-or-newer');
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    expect(
+      compareNightRailReads(
+        snapshot({ activeBoards: [{ ...board, sequence: 9n }, newGame] }),
+        at(9n),
+      ),
+    ).toBe('same-or-newer');
+  });
+
+  it('[BM-038] calls a read older when one shared sequence is behind and none is ahead', () => {
+    expect(compareNightRailReads(at(9n), at(12n))).toBe('older');
+    expect(compareNightRailReads(at(12n, 1n), at(12n, 2n))).toBe('older');
+    const finished = snapshot({
+      activeBoards: [],
+      recentResults: [
+        {
+          gameId,
+          sequence: 13n,
+          result: 'draw',
+          resultReason: null,
+          completedAt: new Date('2026-09-04T15:00:00.000Z'),
+          white: board.white,
+          black: board.black,
+        },
+      ],
+    });
+    expect(compareNightRailReads(at(12n), finished)).toBe('older');
+  });
+
+  it('[BM-038] calls a read mixed when it is ahead on one sequence and behind on another', () => {
+    expect(compareNightRailReads(at(1n, 2n), at(2n, 1n))).toBe('mixed');
+  });
+
+  it('[BM-038] calls a read mixed when it brings a Game the rail on screen lacks and is behind on another', () => {
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    expect(
+      compareNightRailReads(
+        snapshot({ activeBoards: [{ ...board, sequence: 9n }, newGame] }),
+        at(12n),
+      ),
+    ).toBe('mixed');
+    const finishedNewGame = {
+      gameId: newGame.gameId,
+      sequence: 4n,
+      result: 'draw' as const,
+      resultReason: null,
+      completedAt: new Date('2026-09-04T15:00:00.000Z'),
+      white: board.white,
+      black: board.black,
+    };
+    expect(
+      compareNightRailReads(
+        snapshot({
+          activeBoards: [{ ...board, sequence: 9n }],
+          recentResults: [finishedNewGame],
+        }),
+        at(12n),
+      ),
+    ).toBe('mixed');
+  });
+
+  it('[BM-038] still calls a read older when the Game it lacks is only on the rail on screen', () => {
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    expect(
+      compareNightRailReads(
+        at(9n),
+        snapshot({ activeBoards: [{ ...board, sequence: 12n }, newGame] }),
+      ),
+    ).toBe('older');
   });
 });

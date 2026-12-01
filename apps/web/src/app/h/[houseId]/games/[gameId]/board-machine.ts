@@ -7,9 +7,7 @@ import type { MoveAnswer, MoveEntryPosition } from './move-entry-wire';
 /** A correspondence Move waits this long before it is sent, so a slip can be taken back. */
 export const UNDO_WINDOW_MS = 5_000;
 
-export const COULD_NOT_SYNC = 'Could not sync the Game. Refresh before moving.';
-const SAVED_NOT_REFRESHED = 'The Move was saved, but the full Game could not be refreshed.';
-const TAKEN_NOT_REFRESHED = 'Your Move reached the server, but the Game could not be refreshed.';
+const COULD_NOT_SYNC = 'Could not sync the Game. Refresh before moving.';
 const NOT_SAVED = "Something went wrong. Your last change wasn't saved — try again.";
 
 export interface SubmitCommand {
@@ -55,7 +53,7 @@ function notRefreshed(settle: Settle): { readonly message: string; readonly aler
     case 'accepted':
       return {
         message: `Move accepted: ${settle.san}. Refresh the Game before moving again.`,
-        alert: SAVED_NOT_REFRESHED,
+        alert: 'The Move was saved, but the full Game could not be refreshed.',
       };
     case 'flag':
       return {
@@ -65,7 +63,7 @@ function notRefreshed(settle: Settle): { readonly message: string; readonly aler
     case 'taken':
       return {
         message: 'Your Move reached the server. Refresh the Game before moving again.',
-        alert: TAKEN_NOT_REFRESHED,
+        alert: 'Your Move reached the server, but the Game could not be refreshed.',
       };
   }
 }
@@ -100,7 +98,8 @@ export type Sync =
       readonly ahead: KnownBoard | null;
       readonly again: boolean;
     }
-  | { readonly kind: 'failed'; readonly ahead: KnownBoard | null };
+  /** `settle` stays from the read that failed, so the read that repairs it can still say it. */
+  | { readonly kind: 'failed'; readonly settle: Settle | null; readonly ahead: KnownBoard | null };
 
 export interface BoardState {
   readonly live: boolean;
@@ -116,7 +115,8 @@ export interface BoardState {
   /** The ply of the player's own Move that already slid, so its arrival does not slide again. */
   readonly ownSlidePly: number | null;
   readonly message: string;
-  readonly alert: string;
+  /** What the server said to the last Move, until the player starts another. `boardAlert` adds the rest. */
+  readonly notice: string;
   readonly offlineBannerDismissed: boolean;
 }
 
@@ -187,9 +187,37 @@ export function initialBoardState(initial: MoveEntryPosition): BoardState {
     slide: null,
     ownSlidePly: null,
     message: '',
-    alert: '',
+    notice: '',
     offlineBannerDismissed: false,
   };
+}
+
+export interface BoardAlert {
+  readonly text: string;
+  /** Try again sends the retryable command. */
+  readonly retry: boolean;
+  /** Refresh board reads the Game after a failed read. */
+  readonly refresh: boolean;
+}
+
+/** The banner, from the state it describes, so it lasts exactly as long as that state does. */
+export function boardAlert(state: BoardState): BoardAlert | null {
+  const { notice, command, sync } = state;
+  const retry = command.kind === 'retryable';
+  // A background read of a fresh board stays fresh, so a stale background read follows a failed one.
+  // The line stays until that read lands, so a poll that fails again does not announce it again.
+  const unsynced =
+    sync.kind === 'failed' || (sync.kind === 'stale' && sync.background) ? sync : null;
+  const lines = [
+    notice,
+    retry ? NOT_SAVED : '',
+    unsynced === null
+      ? ''
+      : unsynced.settle === null
+        ? COULD_NOT_SYNC
+        : notRefreshed(unsynced.settle).alert,
+  ].filter((line) => line !== '');
+  return lines.length === 0 ? null : { text: lines.join(' '), retry, refresh: unsynced !== null };
 }
 
 export function turnLabel(side: SideToMove): string {
@@ -301,7 +329,7 @@ function startRead(state: BoardState, background: boolean): Step {
           kind: 'stale',
           reading: requestId,
           background,
-          settle: null,
+          settle: state.sync.kind === 'failed' ? state.sync.settle : null,
           ahead: aheadOf(state.sync),
           again: false,
         };
@@ -365,7 +393,7 @@ function send(
       ...state,
       nextRequestId: requestId + 1,
       command: { kind: 'sending', command, requestId },
-      alert: '',
+      notice: '',
       message: `Sending ${command.proposal.from} to ${command.proposal.to}.`,
     },
     [{ kind: 'sendMove', requestId, command, keepalive }],
@@ -430,19 +458,29 @@ function play(
   return commit(state, { from, to }, via, commandId, env);
 }
 
+/** A tap or a drag: the board takes it only when it takes a Move. */
+function takesGesture(state: BoardState, env: Environment): boolean {
+  return canMove(state, env) && state.command.kind !== 'sending';
+}
+
+/** Any gesture on the board starts a new Move, so the last Move's notice and retry give way. */
+function touched(state: BoardState): BoardState {
+  return {
+    ...state,
+    notice: '',
+    command: state.command.kind === 'retryable' ? noCommand : state.command,
+  };
+}
+
 function tapSquare(
   state: BoardState,
   square: ChessSquare,
   commandId: string,
   env: Environment,
 ): Step {
-  if (!canMove(state, env) || state.command.kind === 'sending') return [state, []];
+  if (!takesGesture(state, env)) return [state, []];
   const legal = legalMoves(liveBoard(state).fen);
-  const cleared: BoardState = {
-    ...state,
-    alert: '',
-    command: state.command.kind === 'retryable' ? noCommand : state.command,
-  };
+  const cleared = touched(state);
   const { selection } = cleared;
   if (selection.kind === 'piece') {
     if (square === selection.from) {
@@ -468,21 +506,27 @@ function releaseStaged(state: BoardState, keepalive: boolean, env: Environment):
   return send({ ...state, command: noCommand }, state.command.command, keepalive, env);
 }
 
+/** The snapshot's Move that the command proposes, when a read already brought it in. */
+function heldMove(snapshot: MoveEntryPosition, command: SubmitCommand) {
+  const { from, to, promotion } = command.proposal;
+  return snapshot.moves.find(
+    (move) => move.ply === command.expectedPly + 1 && move.uci === `${from}${to}${promotion ?? ''}`,
+  );
+}
+
 function knownVersion(state: BoardState): number {
   return liveBoard(state).version;
 }
 
-/** Takes in a newer full snapshot: drops a stale selection or retry, and slides a new arrival. */
+/**
+ * Takes in a newer full snapshot: drops a stale selection, and slides a new arrival. A retry stays
+ * until the Game moves on, because only then can the unsaved Move be out of date.
+ */
 function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, background: boolean): Step {
   const versionMoved = snapshot.version !== knownVersion(state);
   let next: BoardState = { ...state, snapshot };
-  if (!background || versionMoved) {
-    next = {
-      ...next,
-      selection: noSelection,
-      command: next.command.kind === 'retryable' ? noCommand : next.command,
-    };
-  }
+  if (!background || versionMoved) next = { ...next, selection: noSelection };
+  if (versionMoved && next.command.kind === 'retryable') next = { ...next, command: noCommand };
   const arrived = snapshot.moves.at(-1);
   // Draw offers and resignations move the version too; only a new ply is an arrival.
   if (
@@ -506,13 +550,6 @@ function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, backgroun
   ];
 }
 
-/** The banner a failed read raised goes once a read lands; a Move's own notice stays. */
-function withoutSyncAlert(alert: string): string {
-  return alert === SAVED_NOT_REFRESHED || alert === TAKEN_NOT_REFRESHED || alert === COULD_NOT_SYNC
-    ? ''
-    : alert;
-}
-
 function readAnswered(
   state: BoardState,
   requestId: number,
@@ -528,14 +565,10 @@ function readAnswered(
     const kept = ahead !== null && ahead.version > snapshot.version ? ahead : null;
     // A failed read left the board waiting for a snapshot; one as new as everything known repairs it.
     if (applied.sync.kind === 'failed' && kept === null) {
-      return [
-        {
-          ...applied,
-          sync: { kind: 'fresh', reading: null },
-          alert: withoutSyncAlert(applied.alert),
-        },
-        effects,
-      ];
+      const { settle } = applied.sync;
+      const repaired: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
+      if (settle === null) return [repaired, effects];
+      return [{ ...repaired, message: settledMessage(settle, applied.snapshot) }, effects];
     }
     return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
@@ -543,13 +576,9 @@ function readAnswered(
   const settle = sync.kind === 'stale' ? sync.settle : null;
   const ahead = aheadOf(sync);
   if (snapshot === null || (ahead !== null && snapshot.version < ahead.version)) {
-    const failed: BoardState = {
-      ...state,
-      sync: { kind: 'failed', ahead: aheadOf(sync) },
-      alert: COULD_NOT_SYNC,
-    };
+    const failed: BoardState = { ...state, sync: { kind: 'failed', settle, ahead: aheadOf(sync) } };
     if (settle === null) return [failed, []];
-    return [{ ...failed, ...notRefreshed(settle) }, []];
+    return [{ ...failed, message: notRefreshed(settle).message }, []];
   }
 
   // An earlier read can already have brought a newer snapshot than this one.
@@ -558,11 +587,7 @@ function readAnswered(
       ? applySnapshot(state, snapshot, background)
       : [state, []];
   const newest = applied.snapshot;
-  const landed: BoardState = {
-    ...applied,
-    sync: { kind: 'fresh', reading: null },
-    alert: withoutSyncAlert(applied.alert),
-  };
+  const landed: BoardState = { ...applied, sync: { kind: 'fresh', reading: null } };
   if (sync.kind === 'stale' && sync.again) {
     const [reading, read] = readAfterAnswer(landed, null, settle);
     return [reading, [...effects, ...read]];
@@ -625,7 +650,7 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         ...answered,
         ownSlidePly: null,
         selection: noSelection,
-        alert:
+        notice:
           position === null
             ? "That Game changed. Here's the latest board."
             : "That position moved on. Here's the latest board.",
@@ -651,17 +676,20 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
           ...answered,
           selection: noSelection,
           ownSlidePly: null,
-          alert: answer.illegal
+          notice: answer.illegal
             ? 'That Move is not legal from the current position. Choose another Move.'
             : NOT_SAVED,
         },
         [],
       ];
-    case 'unreachable':
-      return [
-        { ...answered, command: { kind: 'retryable', command: command.command }, alert: NOT_SAVED },
-        [],
-      ];
+    case 'unreachable': {
+      const held = heldMove(state.snapshot, command.command);
+      if (held !== undefined) {
+        const accepted: Settle = { kind: 'accepted', san: held.san };
+        return [{ ...answered, message: settledMessage(accepted, state.snapshot) }, []];
+      }
+      return [{ ...answered, command: { kind: 'retryable', command: command.command } }, []];
+    }
   }
 }
 
@@ -671,18 +699,21 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
     case 'squareTapped':
       return tapSquare(state, event.square, event.commandId, env);
     case 'dragStarted': {
-      const { selection } = state;
-      if (selection.kind === 'piece' && selection.from === event.square) return [state, []];
-      return [pick(state, event.square, legalMoves(liveBoard(state).fen)), []];
+      if (!takesGesture(state, env)) return [state, []];
+      const cleared = touched(state);
+      const { selection } = cleared;
+      if (selection.kind === 'piece' && selection.from === event.square) return [cleared, []];
+      return [pick(cleared, event.square, legalMoves(liveBoard(state).fen)), []];
     }
     case 'pieceDropped': {
-      if (!canMove(state, env) || state.command.kind === 'sending') return [state, []];
+      if (!takesGesture(state, env)) return [state, []];
+      const cleared = touched(state);
       const legal = legalMoves(liveBoard(state).fen);
       if (event.to !== null && event.to !== event.from) {
-        const played = play(state, event.from, event.to, 'drag', event.commandId, env, legal);
+        const played = play(cleared, event.from, event.to, 'drag', event.commandId, env, legal);
         if (played !== null) return played;
       }
-      return [pick(state, event.from, legal), []];
+      return [pick(cleared, event.from, legal), []];
     }
     case 'promotionChosen': {
       const { selection } = state;

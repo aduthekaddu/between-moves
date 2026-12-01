@@ -5,7 +5,7 @@ import type {
 } from '@between-moves/domain';
 import type { Pool } from 'pg';
 
-/** [BM-011] [DR-HOUSE-02] PostgreSQL transaction for the first House Owner and audit. */
+/** PostgreSQL transaction for the first House Owner and audit. */
 export class PgHouseCreationRepository implements HouseCreationRepository {
   constructor(private readonly pool: Pool) {}
 
