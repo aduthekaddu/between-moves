@@ -10,7 +10,7 @@ import {
   type ReadHouseChatRequest,
 } from '@between-moves/domain';
 
-/** [BM-040] [DR-SEC-01] Authorize and persist one House chat message before publication. */
+/** Authorize and persist one House chat message before publication. */
 export async function postHouseChat(
   request: PostHouseChatRequest,
   dependencies: PostHouseChatDependencies,
@@ -30,7 +30,7 @@ export async function postHouseChat(
   });
 }
 
-/** [BM-040] Read recent durable House chat before realtime attaches. */
+/** Read recent durable House chat before realtime attaches. */
 export async function readHouseChat(
   request: ReadHouseChatRequest,
   dependencies: ReadHouseChatDependencies,
@@ -43,7 +43,6 @@ export async function readHouseChat(
   return dependencies.chat.readRecent(context, request.nightId);
 }
 
-/** [BM-040] Soft-delete a House chat message as an owner or steward. */
 export async function deleteHouseChat(
   request: DeleteHouseChatRequest,
   dependencies: DeleteHouseChatDependencies,

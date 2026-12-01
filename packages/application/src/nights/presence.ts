@@ -6,7 +6,7 @@ import {
   type NightPresenceSnapshot,
 } from '@between-moves/domain';
 
-/** [BM-039] Re-authorize every ephemeral enter/leave and accept only server-signed identity. */
+/** Re-authorize every ephemeral enter/leave and accept only server-signed identity. */
 export async function changeNightPresence(
   request: NightPresenceRequest,
   dependencies: NightPresenceDependencies,

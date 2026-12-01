@@ -10,7 +10,7 @@ export interface ViewerResolver<RequestContext> {
   requireViewer(request: RequestContext): Promise<AuthenticatedViewer>;
 }
 
-/** [BM-007] [DR-ID-01] Resolve identity without granting any House permissions. */
+/** Resolve identity without granting any House permissions. */
 export function createViewerResolver<RequestContext>(
   sessions: SessionIdentityReader<RequestContext>,
 ): ViewerResolver<RequestContext> {

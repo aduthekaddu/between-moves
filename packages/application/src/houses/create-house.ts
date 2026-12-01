@@ -8,7 +8,6 @@ import {
   type HouseCreationResult,
 } from '@between-moves/domain';
 
-/** [BM-011] [DR-HOUSE-01..02] Create a House through one transactional repository command. */
 export async function createHouse(
   command: CreateHouseCommand,
   viewer: AuthenticatedViewer,

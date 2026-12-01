@@ -10,7 +10,7 @@ export interface ResendDeliveryEventDependencies {
   readonly repository: EmailDeliveryEventRepository;
 }
 
-/** [BM-030] [DR-DELIV-01] Persists one effect per verified provider event ID. */
+/** Persists one effect per verified provider event ID. */
 export function recordResendDeliveryEvent(
   event: ResendDeliveryEvent,
   dependencies: ResendDeliveryEventDependencies,

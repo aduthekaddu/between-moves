@@ -4,7 +4,6 @@ import type {
   GameSeatAcceptanceResult,
 } from '@between-moves/domain';
 
-/** [BM-023] [DR-SEAT-03] Authorize and accept one House-scoped Open seat. */
 export async function acceptGameSeat(
   request: AcceptGameSeatRequest,
   dependencies: GameSeatAcceptanceDependencies,

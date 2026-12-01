@@ -20,7 +20,7 @@ export interface MagicLinkDeliveryQueueDependencies {
 
 export type QueueMagicLinkDelivery = (message: MagicLinkEmail) => Promise<void>;
 
-/** [BM-008] [DR-ID-03] Persists only a sealed email/link envelope through BM-006. */
+/** Persists only a sealed email/link envelope through the outbox. */
 export function createMagicLinkDeliveryQueue(
   dependencies: MagicLinkDeliveryQueueDependencies,
 ): QueueMagicLinkDelivery {
@@ -49,7 +49,7 @@ function sealedPayload(event: ClaimedOutboxEvent): string {
   return event.payload.sealed;
 }
 
-/** [BM-008] Delivers at least once while the sender enforces event-id idempotency. */
+/** Delivers at least once while the sender enforces event-id idempotency. */
 export function createMagicLinkEmailConsumer(dependencies: {
   readonly codec: MagicLinkDeliveryCodec;
   readonly sender: MagicLinkEmailSender;
