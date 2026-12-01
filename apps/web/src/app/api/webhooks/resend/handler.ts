@@ -1,5 +1,5 @@
 import type { EmailDeliveryEventRecordResult, ResendDeliveryEvent } from '@between-moves/domain';
-import { problemResponse } from '../../../../kernel/request';
+import { problemResponse } from '@/kernel/request';
 
 const MAXIMUM_BODY_BYTES = 64 * 1_024;
 

@@ -1,6 +1,6 @@
 import { parseResendWebhook, SystemClock } from '@between-moves/adapters';
-import { getConfig } from '../../../../config';
-import { recordEmailDeliveryEvent } from '../../../../server/email-delivery';
+import { getConfig } from '@/config';
+import { recordEmailDeliveryEvent } from '@/server/email-delivery';
 import { createResendWebhookHandler } from './handler';
 
 export const dynamic = 'force-dynamic';
