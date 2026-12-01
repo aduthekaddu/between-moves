@@ -924,6 +924,103 @@ describe('board machine', () => {
     });
   });
 
+  describe('the Undo and selection lines follow the board they describe (#148)', () => {
+    const pickE2: BoardEvent = { type: 'squareTapped', square: 'e2', commandId: 'c1' };
+    const promoting: MoveEntryPosition = {
+      ...start,
+      currentFen: requireFen('k7/4P3/8/8/8/8/8/K7 w - - 0 1'),
+    };
+    const resigned: MoveEntryPosition = {
+      ...start,
+      version: 1,
+      state: 'completed',
+      result: 'black_win',
+    };
+    const stagedDuringRead = (): BoardState =>
+      run(initialBoardState(start), [{ type: 'reconcileWanted', background: true }, ...playE4])
+        .state;
+
+    it('says the Game is complete after Undo when a read ended it during the Undo window', () => {
+      const { state } = run(stagedDuringRead(), [
+        { type: 'readAnswered', requestId: 1, snapshot: resigned },
+        { type: 'undoPressed' },
+      ]);
+      expect(statusLine(state)).toBe('e4 taken back. Game complete.');
+    });
+
+    it('drops the Undo lead when a read brings another Move after Undo', () => {
+      const { state } = run(initialBoardState(start), [
+        ...playE4,
+        { type: 'undoPressed' },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
+      ]);
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    it('says whose turn it is after Undo', () => {
+      const { state } = run(initialBoardState(start), [...playE4, { type: 'undoPressed' }]);
+      expect(statusLine(state)).toBe('e4 taken back. White to move.');
+    });
+
+    it('drops "selected" when a read that moves the board clears the selection', () => {
+      const picked = run(initialBoardState(start), [pickE2]).state;
+      expect(statusLine(picked)).toBe('e2 selected. 2 legal moves.');
+      const { state } = run(picked, [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
+      ]);
+      expect(state.selection.kind).toBe('none');
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+
+    it('drops "selected" when a read that only moves the version clears the selection', () => {
+      const { state } = run(initialBoardState(start), [
+        pickE2,
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: { ...start, version: 1 } },
+      ]);
+      expect(state.selection.kind).toBe('none');
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('keeps "selected" while a read leaves the selection alone', () => {
+      const { state } = run(initialBoardState(start), [
+        pickE2,
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(state.selection.kind).toBe('piece');
+      expect(statusLine(state)).toBe('e2 selected. 2 legal moves.');
+    });
+
+    it('drops the promotion prompt when a read clears the selection', () => {
+      const asking = run(initialBoardState(promoting), [
+        { type: 'squareTapped', square: 'e7', commandId: 'c1' },
+        { type: 'squareTapped', square: 'e8', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(asking)).toBe('Choose the piece your pawn becomes.');
+      const { state } = run(asking, [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: { ...promoting, version: 1 } },
+      ]);
+      expect(state.selection.kind).toBe('none');
+      expect(statusLine(state)).toBe('White to move.');
+    });
+
+    it('drops "has no legal move" when a read brings another Move', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'a1', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(tapped)).toContain('The piece on a1 has no legal move.');
+      const { state } = run(tapped, [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: afterE4 },
+      ]);
+      expect(statusLine(state)).toBe('Black to move.');
+    });
+  });
+
   describe('an event or focus that arrives while a read is out (#137)', () => {
     const polling = (): BoardState =>
       run(initialBoardState(start), [{ type: 'reconcileWanted', background: true }]).state;

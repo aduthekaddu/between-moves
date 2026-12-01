@@ -1202,6 +1202,47 @@ describe('correspondence move entry', () => {
     );
   });
 
+  it('says the Game is complete after Undo when a refresh ended it during the Undo window (#148)', async () => {
+    await mount(correspondence);
+    let land: (response: Response) => void = () => {};
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (land = resolve)));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await proposeMove();
+    await act(async () =>
+      land(json({ ...correspondence, version: 1, state: 'completed', result: 'black_win' })),
+    );
+    await act(async () => buttonNamed('Undo').click());
+    expect(liveStatus()).toBe('e4 taken back. Game complete.');
+  });
+
+  it('drops the Undo line when a read brings another Move after Undo (#148)', async () => {
+    await mount(correspondence);
+    await proposeMove();
+    await act(async () => buttonNamed('Undo').click());
+    fetchMock.mockResolvedValue(
+      json({
+        ...correspondence,
+        currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+        currentPly: 1,
+        sideToMove: 'black',
+        version: 1,
+        moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+      }),
+    );
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(liveStatus()).toBe('Black to move.');
+  });
+
+  it('drops the selection line when a read clears the selection (#148)', async () => {
+    await mount(correspondence);
+    await click('[data-square="e2"]');
+    expect(liveStatus()).toBe('e2 selected. 2 legal moves.');
+    fetchMock.mockResolvedValue(json({ ...correspondence, version: 1 }));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(square('e2')?.getAttribute('aria-selected')).not.toBe('true');
+    expect(liveStatus()).toBe('White to move.');
+  });
+
   it('asks for a refresh when the server sends a board it cannot read', async () => {
     await mount(correspondence);
     fetchMock.mockResolvedValue(json({ ...correspondence, version: 1, currentFen: 'not a board' }));
