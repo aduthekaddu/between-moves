@@ -1074,6 +1074,57 @@ describe('board machine', () => {
       expect(statusLine(state)).toBe('Black to move.');
     });
 
+    /** Polls three times while every read fails, and returns the line and banner after each step. */
+    function pollWhileFailing(from: BoardState): {
+      lines: string[];
+      alerts: (string | undefined)[];
+    } {
+      const lines = [statusLine(from)];
+      const alerts = [boardAlert(from)?.text];
+      let state = from;
+      for (let poll = 0; poll < 3; poll++) {
+        state = run(state, [{ type: 'reconcileWanted', background: true }]).state;
+        lines.push(statusLine(state));
+        alerts.push(boardAlert(state)?.text);
+        if (state.sync.kind === 'failed' || state.sync.reading === null) throw new Error('no read');
+        state = run(state, [
+          { type: 'readAnswered', requestId: state.sync.reading, snapshot: null },
+        ]).state;
+        lines.push(statusLine(state));
+        alerts.push(boardAlert(state)?.text);
+      }
+      return { lines, alerts };
+    }
+
+    it('keeps one failed-read line while polls fail, the way the banner does', () => {
+      const failed = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'accepted', move: accepted } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+      ]).state;
+      const { lines, alerts } = pollWhileFailing(failed);
+      expect(new Set(lines)).toEqual(
+        new Set(['Move accepted: e4. Refresh the Game before moving again.']),
+      );
+      expect(new Set(alerts)).toEqual(
+        new Set(['The Move was saved, but the full Game could not be refreshed.']),
+      );
+    });
+
+    it('keeps the no-answer failed-read line while polls fail', () => {
+      const failed = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+      ]).state;
+      const { lines } = pollWhileFailing(failed);
+      expect(new Set(lines)).toEqual(
+        new Set(['Your Move got no answer, and the Game could not be refreshed.']),
+      );
+    });
+
     /** Answers the read that is out, or starts one first, until the board is fresh. */
     function landReads(from: BoardState, snapshot: MoveEntryPosition): BoardState {
       let state = from;
@@ -1141,6 +1192,18 @@ describe('board machine', () => {
         'Choose one of your pieces.',
       );
       expect(statusLine(polled(tapped, resigned))).toBe('Game complete.');
+    });
+
+    it('stops telling the player to choose a piece when a read hands the turn to the opponent', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+      ]).state;
+      const afterD4: MoveEntryPosition = {
+        ...afterE4,
+        currentFen: requireFen('rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 1'),
+        moves: [{ ply: 1, uci: 'd2d4', san: 'd4' }],
+      };
+      expect(statusLine(polled(tapped, afterD4))).toBe('Black to move.');
     });
 
     it('stops saying the selection was cleared when a read ends the Game', () => {
