@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./time-zones": "./src/houses/current-time-zone-name.ts",
     "./testing": "./src/testing/index.ts"
   },
   "engines": {

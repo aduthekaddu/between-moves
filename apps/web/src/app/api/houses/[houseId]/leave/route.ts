@@ -1,6 +1,6 @@
-import { membershipAdminHandlerDependencies } from '../../../../../server/membership-admin';
-import { createLeaveHouseHandler } from '../../../../../server/membership-admin-handler';
-import { readRequestId } from '../../../../../kernel/request';
+import { membershipAdminHandlerDependencies } from '@/server/membership-admin';
+import { createLeaveHouseHandler } from '@/server/membership-admin-handler';
+import { readRequestId } from '@/kernel/request';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

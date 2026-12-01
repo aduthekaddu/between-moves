@@ -1,9 +1,9 @@
 import { SystemClock } from '@between-moves/adapters';
-import { getConfig } from '../../../../../config';
-import { createHouseInvitation } from '../../../../../server/invitations';
-import { getLogger } from '../../../../../server/logger';
-import { getInvitationRateLimit } from '../../../../../server/rate-limit';
-import { requireViewer } from '../../../../../server/viewer';
+import { getConfig } from '@/config';
+import { createHouseInvitation } from '@/server/invitations';
+import { getLogger } from '@/server/logger';
+import { getInvitationRateLimit } from '@/server/rate-limit';
+import { requireViewer } from '@/server/viewer';
 import { createInvitationRequestHandler } from './handler';
 
 export const dynamic = 'force-dynamic';

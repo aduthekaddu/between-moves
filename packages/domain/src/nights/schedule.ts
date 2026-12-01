@@ -1,4 +1,4 @@
-import type { NightRecurrence } from '../seasons';
+import { SEASON_WINDOW_MS, type NightRecurrence } from '../seasons';
 import { DomainError } from '../shared/errors';
 
 export const DEFAULT_NIGHT_DURATION_MS = 2 * 60 * 60 * 1_000;
@@ -43,20 +43,41 @@ function offsetAt(instantMs: number, timeZone: string): number {
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - instantMs;
 }
 
+/** Whether `parts` name a minute that exists on the calendar (no Feb 30, no hour 24). */
+function isCalendarMinute(parts: CalendarParts, wallClockMs: number): boolean {
+  const date = new Date(wallClockMs);
+  return (
+    date.getUTCFullYear() === parts.year &&
+    date.getUTCMonth() === parts.month - 1 &&
+    date.getUTCDate() === parts.day &&
+    date.getUTCHours() === parts.hour &&
+    date.getUTCMinutes() === parts.minute
+  );
+}
+
+/**
+ * The instant a House clock shows `parts`. A minute that a spring-forward skips resolves to the
+ * same minute after the change (02:30 becomes 03:30 when 02:00 jumps to 03:00), as calendars do.
+ */
 function wallClockInstant(parts: CalendarParts, timeZone: string): Date {
   const wallClockMs = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
-  let instantMs = wallClockMs - offsetAt(wallClockMs, timeZone);
-  instantMs = wallClockMs - offsetAt(instantMs, timeZone);
-  const instant = new Date(instantMs);
-  const resolved = zonedParts(instant, timeZone);
-  if (
-    Object.keys(parts).some(
-      (key) => resolved[key as keyof CalendarParts] !== parts[key as keyof CalendarParts],
-    )
-  ) {
+  if (!isCalendarMinute(parts, wallClockMs)) {
     throw new DomainError('validation_failed', 'Night recurrence falls on an invalid local time');
   }
-  return instant;
+  const firstOffset = offsetAt(wallClockMs, timeZone);
+  const secondOffset = offsetAt(wallClockMs - firstOffset, timeZone);
+  const instant = new Date(wallClockMs - secondOffset);
+  const resolved = zonedParts(instant, timeZone);
+  if (
+    Object.keys(parts).every(
+      (key) => resolved[key as keyof CalendarParts] === parts[key as keyof CalendarParts],
+    )
+  ) {
+    return instant;
+  }
+  // In a gap the two probes see the offsets on either side; the earlier, smaller one moves the
+  // minute forward by the gap length.
+  return new Date(wallClockMs - Math.min(firstOffset, secondOffset));
 }
 
 /** [BM-020] Resolve one House-local minute to its UTC instant. */
@@ -127,37 +148,87 @@ export function houseDayStart(date: string, timeZone: string): Date {
   return new Date(Math.min(...starts));
 }
 
-function firstNightDate(input: {
+interface NightInterval {
+  readonly scheduledStart: Date;
+  readonly scheduledEnd: Date;
+}
+
+/** [BM-020] A Night belongs inside its Season: it starts and ends within the Season's window. */
+export function nightFitsSeason(
+  night: NightInterval,
+  season: { readonly startsAt: Date; readonly endsAt: Date },
+): boolean {
+  return night.scheduledStart >= season.startsAt && night.scheduledEnd <= season.endsAt;
+}
+
+/** The four weekly Nights from the first `recurrence` minute at or after `seasonStartsAt`. */
+function weeklyNights(input: {
   readonly seasonStartsAt: Date;
   readonly recurrence: NightRecurrence;
   readonly timeZone: string;
-}): { readonly date: CalendarDate; readonly start: Date } {
+}): readonly NightInterval[] {
   const localStart = zonedParts(input.seasonStartsAt, input.timeZone);
   const localStartDay = new Date(
     Date.UTC(localStart.year, localStart.month - 1, localStart.day),
   ).getUTCDay();
   const [hour, minute] = input.recurrence.localTime.split(':').map(Number) as [number, number];
-  let date = addCalendarDays(localStart, (input.recurrence.weekday - localStartDay + 7) % 7);
-  let start = wallClockInstant({ ...date, hour, minute }, input.timeZone);
-  if (start < input.seasonStartsAt) {
-    date = addCalendarDays(date, 7);
-    start = wallClockInstant({ ...date, hour, minute }, input.timeZone);
+  let first = addCalendarDays(localStart, (input.recurrence.weekday - localStartDay + 7) % 7);
+  if (wallClockInstant({ ...first, hour, minute }, input.timeZone) < input.seasonStartsAt) {
+    first = addCalendarDays(first, 7);
   }
-  return { date, start };
+  return [0, 1, 2, 3].map((week) => {
+    const scheduledStart = wallClockInstant(
+      { ...addCalendarDays(first, week * 7), hour, minute },
+      input.timeZone,
+    );
+    return {
+      scheduledStart,
+      scheduledEnd: new Date(scheduledStart.getTime() + DEFAULT_NIGHT_DURATION_MS),
+    };
+  });
 }
 
-/** The earliest House-local start date, from the day of `publishedAt`, whose first Night is ahead. */
-function earliestOpeningDate(input: {
+type OpeningRefusal = 'first_night_started' | 'last_night_ends_after_season';
+
+/** [BM-019] [BM-020] Why a Season with these Nights cannot open at `publishedAt`, or null. */
+function openingRefusal(input: {
+  readonly nights: readonly NightInterval[];
+  readonly seasonStartsAt: Date;
+  readonly seasonEndsAt: Date;
   readonly publishedAt: Date;
-  readonly recurrence: NightRecurrence;
-  readonly timeZone: string;
-}): CalendarDate {
-  const today = zonedParts(input.publishedAt, input.timeZone);
-  const fromToday = firstNightDate({
-    ...input,
-    seasonStartsAt: houseDayStart(calendarDateText(today), input.timeZone),
-  });
-  return fromToday.start >= input.publishedAt ? today : addCalendarDays(today, 1);
+}): OpeningRefusal | null {
+  if ((input.nights[0] as NightInterval).scheduledStart < input.publishedAt) {
+    return 'first_night_started';
+  }
+  const season = { startsAt: input.seasonStartsAt, endsAt: input.seasonEndsAt };
+  return input.nights.every((night) => nightFitsSeason(night, season))
+    ? null
+    : 'last_night_ends_after_season';
+}
+
+/** The first House-local start date from `from` that a Season opened at `publishedAt` can use. */
+function firstWorkingDate(
+  from: CalendarDate,
+  input: {
+    readonly publishedAt: Date;
+    readonly recurrence: NightRecurrence;
+    readonly timeZone: string;
+  },
+): CalendarDate {
+  // Of any seven days in a row, the first Night has passed on at most one and the last Night
+  // overruns the Season on at most one, so a week always holds a date that works.
+  for (let day = 0; day < 7; day += 1) {
+    const date = addCalendarDays(from, day);
+    const seasonStartsAt = houseDayStart(calendarDateText(date), input.timeZone);
+    const refusal = openingRefusal({
+      nights: weeklyNights({ ...input, seasonStartsAt }),
+      seasonStartsAt,
+      seasonEndsAt: new Date(seasonStartsAt.getTime() + SEASON_WINDOW_MS),
+      publishedAt: input.publishedAt,
+    });
+    if (refusal === null) return date;
+  }
+  throw new Error('No start date in the next week can open this Season');
 }
 
 function longDate({ year, month, day }: CalendarDate): string {
@@ -171,7 +242,8 @@ function longDate({ year, month, day }: CalendarDate): string {
 
 /**
  * [BM-020] [DR-SEASON-03] Expand a four-week House-local recurrence into UTC intervals.
- * [BM-019] A Season published at `publishedAt` must not have a first Night that already started.
+ * [BM-019] A Season published at `publishedAt` must not have a first Night that already started,
+ * and every Night must end by the Season's end. A refusal names the nearest start date that works.
  */
 export function materializeNightSchedule(input: {
   readonly ids: readonly [string, string, string, string];
@@ -181,33 +253,27 @@ export function materializeNightSchedule(input: {
   readonly recurrence: NightRecurrence;
   readonly timeZone: string;
 }): readonly MaterializedNight[] {
-  const first = firstNightDate(input);
-  if (first.start < input.publishedAt) {
+  const nights = weeklyNights(input);
+  const refusal = openingRefusal({ ...input, nights });
+  if (refusal === 'first_night_started') {
+    const today = zonedParts(input.publishedAt, input.timeZone);
     throw new DomainError(
       'validation_failed',
-      `The first Night has already started. Choose a start date of ${longDate(earliestOpeningDate(input))} or later.`,
+      `The first Night has already started. Choose a start date of ${longDate(firstWorkingDate(today, input))}.`,
     );
   }
-  const [hour, minute] = input.recurrence.localTime.split(':').map(Number) as [number, number];
-  const schedule = input.ids.map((nightId, index) => {
-    const scheduledStart =
-      index === 0
-        ? first.start
-        : wallClockInstant(
-            { ...addCalendarDays(first.date, index * 7), hour, minute },
-            input.timeZone,
-          );
-    return {
-      nightId,
-      scheduledStart,
-      scheduledEnd: new Date(scheduledStart.getTime() + DEFAULT_NIGHT_DURATION_MS),
-    };
-  });
+  if (refusal === 'last_night_ends_after_season') {
+    const nextDay = addCalendarDays(zonedParts(input.seasonStartsAt, input.timeZone), 1);
+    throw new DomainError(
+      'validation_failed',
+      `The last Night would end after the Season ends. Choose a start date of ${longDate(firstWorkingDate(nextDay, input))}.`,
+    );
+  }
   if (
     new Set(input.ids).size !== input.ids.length ||
-    schedule.some((night) => night.nightId.length === 0)
+    input.ids.some((nightId) => nightId.length === 0)
   ) {
     throw new DomainError('validation_failed', 'Charter recurrence must produce four Nights');
   }
-  return schedule;
+  return nights.map((night, index) => ({ nightId: input.ids[index] as string, ...night }));
 }

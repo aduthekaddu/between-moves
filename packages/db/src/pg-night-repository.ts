@@ -1,5 +1,6 @@
 import {
   DomainError,
+  nightFitsSeason,
   type AuthorizationContext,
   type HouseNightView,
   type NightChangeInput,
@@ -8,6 +9,7 @@ import {
 } from '@between-moves/domain';
 import type { Pool, PoolClient } from 'pg';
 import {
+  nightDate,
   nightRsvpJoin,
   nightString,
   nightViewColumns,
@@ -61,8 +63,10 @@ export class PgNightRepository implements NightRepository {
   async change(context: AuthorizationContext, input: NightChangeInput): Promise<NightChangeResult> {
     return transaction(this.database, async (client) => {
       const result = await client.query<NightRow>(
-        `select ${nightViewColumns}, m.id::text as actor_membership_id
+        `select ${nightViewColumns}, m.id::text as actor_membership_id,
+                s.starts_at as season_starts_at, s.ends_at as season_ends_at
            from house_nights n
+           join seasons s on s.id = n.season_id and s.house_id = n.house_id
            join houses h on h.id = n.house_id and h.status = 'active'
            join memberships m
              on m.house_id = n.house_id
@@ -89,6 +93,16 @@ export class PgNightRepository implements NightRepository {
           : previous.scheduledStart;
       const scheduledEnd =
         input.command.kind === 'reschedule' ? input.command.scheduledEnd : previous.scheduledEnd;
+      const season = {
+        startsAt: nightDate(row.season_starts_at, 'Season start'),
+        endsAt: nightDate(row.season_ends_at, 'Season end'),
+      };
+      if (
+        input.command.kind === 'reschedule' &&
+        !nightFitsSeason({ scheduledStart, scheduledEnd }, season)
+      ) {
+        throw new DomainError('validation_failed', 'A Night must start and end inside its Season');
+      }
       const state = input.command.kind === 'cancel' ? 'cancelled' : 'scheduled';
       if (
         state === previous.state &&
