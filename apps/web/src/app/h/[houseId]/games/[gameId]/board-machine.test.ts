@@ -1077,7 +1077,11 @@ describe('board machine', () => {
     /** Answers the read that is out, or starts one first, until the board is fresh. */
     function landReads(from: BoardState, snapshot: MoveEntryPosition): BoardState {
       let state = from;
-      for (let step = 0; step < 4 && (state.sync.kind !== 'fresh' || state.sync.reading !== null); step++) {
+      for (
+        let step = 0;
+        step < 4 && (state.sync.kind !== 'fresh' || state.sync.reading !== null);
+        step++
+      ) {
         if (state.sync.kind === 'failed' || state.sync.reading === null) {
           state = run(state, [{ type: 'reconcileWanted', background: false }]).state;
         }

@@ -55,17 +55,21 @@ export type Unsent =
   { readonly kind: 'unknown'; readonly readsFrom: number } | { readonly kind: 'absent' };
 
 /**
- * What the status line says. `text` is a fixed line. `turn` is a lead sentence, maybe empty, and
- * then whose turn it is on the board the player sees, which `statusLine` reads when the line is
- * drawn, so a later read cannot leave the turn behind. `selection` says what the player picked,
- * which `statusLine` reads from `selection`, so the line ends when the selection does.
+ * What the status line says. `text` is a fixed line. `hint` is a line about a gesture, which
+ * `statusLine` drops when the Game ends. `turn` is a lead sentence, maybe empty, and then whose turn
+ * it is on the board the player sees, which `statusLine` reads when the line is drawn, so a later
+ * read cannot leave the turn behind. `selection` says what the player picked, which `statusLine`
+ * reads from `selection`, so the line ends when the selection does. A read of the Game that failed
+ * is not stored here: `statusLine` reads it from `sync`, so it ends when that failure does.
  */
 export type Status =
   | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'hint'; readonly text: string }
   | { readonly kind: 'turn'; readonly lead: string }
   | { readonly kind: 'selection' };
 
 const say = (text: string): Status => ({ kind: 'text', text });
+const hint = (text: string): Status => ({ kind: 'hint', text });
 const leading = (lead: string): Status => ({ kind: 'turn', lead });
 const turnOnly: Status = leading('');
 const selecting: Status = { kind: 'selection' };
@@ -301,11 +305,16 @@ export function turnLabel(side: SideToMove): string {
 
 /** The status line, from the state it describes, so it lasts exactly as long as that state does. */
 export function statusLine(state: BoardState): string {
-  const { command, status } = state;
+  const { command, status, sync } = state;
   if (command.kind === 'sending') {
     return `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
   }
+  // The banner reports a failed read for as long as it lasts, and so does the line.
+  if (sync.kind === 'failed' && sync.settle !== null) {
+    return notRefreshed(sync.settle, state.snapshot).message;
+  }
   if (status.kind === 'text') return status.text;
+  if (status.kind === 'hint' && state.snapshot.state === 'active') return status.text;
   const { selection } = state;
   if (status.kind === 'selection' && selection.kind !== 'none') {
     if (selection.kind === 'promotion') return 'Choose the piece your pawn becomes.';
@@ -585,7 +594,7 @@ function tapSquare(
   const { selection } = cleared;
   if (selection.kind === 'piece') {
     if (square === selection.from) {
-      return [{ ...cleared, selection: noSelection, status: say('Selection cleared.') }, []];
+      return [{ ...cleared, selection: noSelection, status: hint('Selection cleared.') }, []];
     }
     const played = play(cleared, selection.from, square, 'tap', commandId, env, legal);
     if (played !== null) return played;
@@ -598,7 +607,7 @@ function tapSquare(
       selection: noSelection,
       status: own
         ? leading(`The piece on ${square} has no legal move.`)
-        : say('Choose one of your pieces.'),
+        : hint('Choose one of your pieces.'),
     },
     [],
   ];
@@ -651,25 +660,13 @@ function notSent(state: BoardState, command: SubmitCommand): BoardState {
 }
 
 /**
- * The status line for a Move that got no answer. While a check of the Game is out or has failed,
- * it says what the banner says; otherwise it says only what the player can know.
+ * The status line for a Move that got no answer. While a check of the Game is out, it says so;
+ * otherwise it says only what the player can know. A check that failed is read from `sync`.
  */
 function unsentStatus(state: BoardState, command: SubmitCommand): Status {
   const { sync } = state;
-  if (sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered') {
-    return say(
-      sync.kind === 'failed' ? notRefreshed(sync.settle, state.snapshot).message : CHECKING,
-    );
-  }
+  if (sync.kind !== 'fresh' && sync.settle?.kind === 'unanswered') return say(CHECKING);
   return settledStatus({ kind: 'unanswered', command }, state);
-}
-
-/** The status once a send's answer ends it: a failed read the banner still reports, else the turn. */
-function answeredStatus(state: BoardState): Status {
-  const { sync } = state;
-  return sync.kind === 'failed' && sync.settle !== null
-    ? say(notRefreshed(sync.settle, state.snapshot).message)
-    : turnOnly;
 }
 
 /**
@@ -801,14 +798,7 @@ function readAnswered(
   if (snapshot === null || (ahead !== null && snapshot.version < ahead.version)) {
     const failed: BoardState = { ...state, sync: { kind: 'failed', settle, ahead: aheadOf(sync) } };
     if (settle === null) return [failed, []];
-    return [
-      {
-        ...failed,
-        status: say(notRefreshed(settle, state.snapshot).message),
-        notice: noticeAfter(failed.notice, settle, state.snapshot),
-      },
-      [],
-    ];
+    return [{ ...failed, notice: noticeAfter(failed.notice, settle, state.snapshot) }, []];
   }
 
   // An earlier read can already have brought a newer snapshot than this one.
@@ -834,7 +824,7 @@ function readAnswered(
 function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer): Step {
   const { command } = state;
   if (command.kind !== 'sending' || command.requestId !== requestId) return [state, []];
-  const answered: BoardState = { ...state, command: noCommand, status: answeredStatus(state) };
+  const answered: BoardState = { ...state, command: noCommand, status: turnOnly };
   const ahead = aheadOf(state.sync);
   switch (answer.kind) {
     case 'accepted': {
