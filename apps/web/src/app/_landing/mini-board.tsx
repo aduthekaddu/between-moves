@@ -1,3 +1,5 @@
+import { fenPlacement } from '@/lib/fen-placement';
+
 const files = 'abcdefgh';
 const kinds: Readonly<Record<string, string>> = {
   k: 'king',
@@ -13,21 +15,14 @@ export type MiniPieces = Readonly<Record<string, string>>;
 /** FEN placement → { e4: 'white-pawn', … } */
 export function fenToPieces(fen: string): MiniPieces {
   const pieces: Record<string, string> = {};
-  (fen.split(' ')[0] ?? '').split('/').forEach((row, r) => {
-    let f = 0;
-    for (const token of row) {
-      const empty = Number(token);
-      if (Number.isInteger(empty) && empty > 0) {
-        f += empty;
-        continue;
-      }
-      const kind = kinds[token.toLowerCase()];
-      if (kind !== undefined) {
-        pieces[`${files[f]}${8 - r}`] =
-          `${token === token.toUpperCase() ? 'white' : 'black'}-${kind}`;
-      }
-      f += 1;
-    }
+  fenPlacement(fen, 'lenient').forEach((cells, rankIndex) => {
+    cells.forEach((cell, fileIndex) => {
+      const kind = kinds[cell.toLowerCase()];
+      const file = files[fileIndex];
+      if (kind === undefined || file === undefined || rankIndex > 7) return;
+      pieces[`${file}${8 - rankIndex}`] =
+        `${cell === cell.toUpperCase() ? 'white' : 'black'}-${kind}`;
+    });
   });
   return pieces;
 }
