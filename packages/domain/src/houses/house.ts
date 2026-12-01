@@ -1,5 +1,6 @@
 import type { Clock } from '../shared/clock';
 import { DomainError } from '../shared/errors';
+import { ianaTimeZones } from './iana-time-zones';
 
 const MAX_HOUSE_NAME_LENGTH = 80;
 const MAX_HOUSE_DESCRIPTION_LENGTH = 500;
@@ -52,16 +53,24 @@ function validation(message: string): never {
   throw new DomainError('validation_failed', message);
 }
 
-function canonicalTimeZone(value: string): string {
-  const timeZone = value.trim();
-  if (timeZone.length === 0 || /^[+-]/.test(timeZone)) {
-    validation('House time zone must be an IANA name');
-  }
+const ianaTimeZoneByLowerCase = new Map(ianaTimeZones.map((name) => [name.toLowerCase(), name]));
+
+function acceptedByIntl(timeZone: string): boolean {
   try {
-    return new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
   } catch {
+    return false;
+  }
+}
+
+/** Keeps the IANA name the Owner chose, in IANA casing. ICU would replace Asia/Kolkata with Asia/Calcutta. */
+function validateTimeZone(value: string): string {
+  const timeZone = ianaTimeZoneByLowerCase.get(value.trim().toLowerCase());
+  if (timeZone === undefined || !acceptedByIntl(timeZone)) {
     return validation('House time zone must be an IANA name');
   }
+  return timeZone;
 }
 
 /** [BM-011] [DR-HOUSE-01] Validate server-authoritative House creation input. */
@@ -78,7 +87,7 @@ export function validateCreateHouseCommand(
     validation('House description must contain at most 500 characters');
   }
 
-  return { name, description, timeZone: canonicalTimeZone(command.timeZone) };
+  return { name, description, timeZone: validateTimeZone(command.timeZone) };
 }
 
 /** Slugs are opaque route identifiers, generated only from server-owned House identity. */

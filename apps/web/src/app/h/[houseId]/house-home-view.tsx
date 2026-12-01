@@ -136,6 +136,7 @@ export function HouseHomeView({
               <HouseSetup
                 houseId={home.houseId}
                 houseName={home.name}
+                timeZone={home.timeZone}
                 steps={guide.steps}
                 opening={opening.initial}
                 progress={opening.progress}

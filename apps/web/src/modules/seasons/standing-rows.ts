@@ -1,4 +1,5 @@
 import {
+  FORMER_MEMBER_DISPLAY_NAME,
   rankFinalStandings,
   type FinalSeasonStanding,
   type HouseRoster,
@@ -21,7 +22,7 @@ export function standingRows(
   return rankFinalStandings(standings)
     .map((standing) => ({
       ...standing,
-      displayName: names.get(standing.membershipId) ?? 'Former member',
+      displayName: names.get(standing.membershipId) ?? FORMER_MEMBER_DISPLAY_NAME,
       isViewer: standing.membershipId === roster.viewerMembershipId,
     }))
     .sort(

@@ -429,6 +429,7 @@ export class PgSeasonRepository
         seasonStartsAt: input.startsAt,
         seasonEndsAt: input.endsAt,
         recurrence: parseNightRecurrence(charterRow.night_recurrence),
+        publishedAt: input.publishedAt,
         timeZone: parseString(charterRow.time_zone, 'House time zone'),
       });
       await client.query(

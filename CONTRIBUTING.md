@@ -82,6 +82,14 @@ The numbered migrations are the only copy of the schema. No ORM schema file mirr
 
 `pnpm db:migrate:down` reverses the latest migration. It throws when `APP_ENV` is `production`. The guard is `packages/db/src/migrate-cli.ts`.
 
+## Update the time zone list
+
+A House stores its time zone as an IANA name, in IANA casing. `validateCreateHouseCommand` looks the name up in `packages/domain/src/houses/iana-time-zones.ts`, ignoring case, and also needs `Intl` to accept it. The runtime cannot give the casing: on Node 24, `Intl` turns `Asia/Kolkata` into `Asia/Calcutta` and `europe/kyiv` into `Europe/Kiev`. The file is generated from tzdata. When tzdata adds a zone, regenerate it:
+
+```bash
+pnpm time-zones:generate /usr/share/zoneinfo/tzdata.zi
+```
+
 ## Deploy
 
 Follow [ops/deploy.md](ops/deploy.md). The worker commands `trigger:dev` and `trigger:deploy` are scripts on `apps/worker`, not on the root package.
