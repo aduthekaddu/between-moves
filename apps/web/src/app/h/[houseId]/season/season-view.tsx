@@ -16,7 +16,7 @@ import { NightSchedule } from './night-schedule';
 import { PointsRecipe } from './points-recipe';
 import { PreviousSeason } from './previous-season';
 import { seasonOpeningFor } from './season-opening';
-import type { StandingRow } from '../../../../modules/seasons/standing-rows';
+import type { StandingRow } from '@/modules/seasons/standing-rows';
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 

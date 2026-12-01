@@ -1,5 +1,5 @@
 import type { GameNotesView, GamePosition, GameReactionValue } from '@between-moves/domain';
-import { AppMasthead } from '../../../../_components/app-masthead';
+import { AppMasthead } from '@/app/_components/app-masthead';
 import { requireFen } from './board-model';
 import type { RematchOffer } from './game-end';
 import { GameNotes } from './game-notes';

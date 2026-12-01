@@ -4,10 +4,7 @@ import {
   compareNightRailReads,
   type RailRealtimeEvent,
 } from '@between-moves/domain';
-import {
-  parseNightRailSnapshot,
-  serializeNightRailSnapshot,
-} from '../../../../../modules/nights/rail-snapshot';
+import { parseNightRailSnapshot, serializeNightRailSnapshot } from '@/modules/nights/rail-snapshot';
 
 export interface RailWireEvent {
   readonly topic: string;
