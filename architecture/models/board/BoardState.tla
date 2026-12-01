@@ -69,7 +69,7 @@ StartRead(bg) ==
   THEN /\ UNCHANGED net
        \* A poll, focus or event that finds a read out: the read may have left before whatever
        \* prompted it, so the machine asks for one more background read after the answer.
-       /\ sync' = IF Variant # "dropsEvent" /\ sync.again = "none"
+       /\ sync' = IF Machine /\ Variant # "dropsEvent" /\ sync.again = "none"
                   THEN [sync EXCEPT !.again = "background"]
                   ELSE sync
        /\ owed' = Machine
