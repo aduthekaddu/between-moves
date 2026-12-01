@@ -135,7 +135,7 @@ const gamePlayerColumns = `
   black_member.id::text as black_membership_id,
   coalesce(black_member.display_name_snapshot, black_user.display_name) as black_name`;
 
-/** [BM-038] [BM-039] [DR-SEC-01] House-scoped durable boards and results only. */
+/** House-scoped durable boards and results only. */
 export class PgNightRailRepository implements NightRailRepository {
   constructor(private readonly database: Pool) {}
 

@@ -32,7 +32,7 @@ function parseDate(value: unknown): Date {
   return parsed;
 }
 
-/** [BM-031] [DR-REACT-01] PostgreSQL-enforced current-Reaction upsert. */
+/** PostgreSQL-enforced current-Reaction upsert. */
 export class PgGameReactionRepository implements GameReactionRepository {
   constructor(private readonly database: Pool) {}
 

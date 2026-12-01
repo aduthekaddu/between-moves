@@ -36,7 +36,7 @@ function eventPayload(event: ClaimedOutboxEvent): {
   return { recipientMembershipId, ply: Number(ply), stage };
 }
 
-/** [BM-029] Issues a `VerifiedNudgeDelivery` only while the Nudge is still due; holds no lock across the send. */
+/** Issues a `VerifiedNudgeDelivery` only while the Nudge is still due; holds no lock across the send. */
 export class PgNudgeDeliveryGate implements NudgeDeliveryGate {
   constructor(private readonly database: Pool) {}
 

@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
@@ -6,11 +5,11 @@ import {
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
 import { expect, test } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
+import { expectNoBlockingAxeViolations } from './support/accessibility';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000000991';
 const charterId = '01941f29-7c00-7000-8000-000000000993';
 const nightId = '01941f29-7c00-7000-8000-000000000992';
@@ -20,10 +19,6 @@ let world: TwoHousesWithMembers | undefined;
 function fixture(): TwoHousesWithMembers {
   if (world === undefined) throw new Error('House chat E2E fixture is not ready');
   return world;
-}
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
 }
 
 async function seedLiveNight(): Promise<void> {
@@ -172,11 +167,6 @@ test.describe('House chat', () => {
 
     await page.reload();
     await expect(page.getByText('No messages yet.')).toBeVisible();
-    const scan = await new AxeBuilder({ page }).analyze();
-    expect(
-      scan.violations.filter(
-        (violation) => violation.impact === 'serious' || violation.impact === 'critical',
-      ),
-    ).toEqual([]);
+    await expectNoBlockingAxeViolations(page);
   });
 });

@@ -6,8 +6,8 @@ import {
 } from '@between-moves/db/testing';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { expect, test } from '@playwright/test';
-import { makeSignature } from 'better-auth/crypto';
 import { unusedPreloads } from './support/unused-preloads';
+import { signedCookie } from './support/auth';
 
 /**
  * A page must not fetch what it does not show. Next.js serialises the root not-found page
@@ -16,7 +16,6 @@ import { unusedPreloads } from './support/unused-preloads';
  * ordinary routes, where nothing may fail to load and every preload must have a user.
  */
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 let database: Database;
 let world: TwoHousesWithMembers;
 
@@ -54,7 +53,7 @@ test.describe('page loading', () => {
       if (route === 'house home') {
         const token = world.first.member.sessionToken;
         await page.setExtraHTTPHeaders({
-          cookie: `between-moves.session_token=${token}.${await makeSignature(token, secret)}`,
+          cookie: await signedCookie(token),
         });
         path = `/h/${world.first.houseId}`;
       }

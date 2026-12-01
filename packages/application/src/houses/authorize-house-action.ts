@@ -87,7 +87,7 @@ async function resolveEvaluation(
   }
 }
 
-/** [BM-012] [DR-PERM-01..03] Build the single House permission authority. */
+/** Build the single House permission authority. */
 export function createAuthorizeHouseAction(
   dependencies: HouseAuthorizationDependencies,
 ): AuthorizeHouseAction {

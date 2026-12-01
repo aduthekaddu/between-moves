@@ -65,7 +65,7 @@ async function authorizeStartOrEnd(
   );
 }
 
-/** [BM-035] [DR-NIGHT-03] Start an authorized House Night with server time. */
+/** Start an authorized House Night with server time. */
 export async function startNight(
   request: NightLifecycleRequest,
   dependencies: NightLifecycleDependencies,
@@ -80,7 +80,7 @@ export async function startNight(
   );
 }
 
-/** [BM-035] [BM-036] [DR-NIGHT-03] End an authorized Night and settle its open attendance. */
+/** End an authorized Night and settle its open attendance. */
 export async function endNight(
   request: NightLifecycleRequest,
   dependencies: NightLifecycleDependencies,
@@ -96,7 +96,7 @@ export async function endNight(
   );
 }
 
-/** [BM-035] [DR-PERM-02] Assign a temporary Night host without a permanent role. */
+/** Assign a temporary Night host without a permanent role. */
 export async function assignNightHost(
   request: AssignNightHostRequest,
   dependencies: NightLifecycleDependencies,
@@ -113,7 +113,6 @@ export async function assignNightHost(
   });
 }
 
-/** [BM-035] Active House Members available for temporary Night host duty. */
 export async function readNightHostCandidates(
   request: ReadScheduledNightsRequest,
   dependencies: NightLifecycleDependencies,
@@ -126,7 +125,7 @@ export async function readNightHostCandidates(
   return dependencies.lifecycle.listHostCandidates(context);
 }
 
-/** [BM-035] Record one Member's RSVP with server-owned time. */
+/** Record one Member's RSVP with server-owned time. */
 export async function rsvpNight(
   request: NightRsvpRequest,
   dependencies: NightLifecycleDependencies,

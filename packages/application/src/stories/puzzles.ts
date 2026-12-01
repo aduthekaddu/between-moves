@@ -39,7 +39,7 @@ export interface PublishHousePuzzleDependencies {
   readonly clock: Clock;
 }
 
-/** [BM-046] A Member's confirmation creates one published House Puzzle. */
+/** A Member's confirmation creates one published House Puzzle. */
 export async function publishHousePuzzle(
   request: PublishHousePuzzleRequest,
   dependencies: PublishHousePuzzleDependencies,

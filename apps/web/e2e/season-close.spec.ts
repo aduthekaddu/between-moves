@@ -1,17 +1,16 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { createDatabase, type Database } from '@between-moves/db/database';
 import {
   resetTwoHousesWithMembers,
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { makeSignature } from 'better-auth/crypto';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
+import { expectAccessible } from './support/accessibility';
+import { signedCookie } from './support/auth';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
-const secret = 'e2e-better-auth-secret-at-least-32-characters';
 const seasonId = '01941f29-7c00-7000-8000-000000004901';
 const charterId = '01941f29-7c00-7000-8000-000000004902';
 let database: Database | undefined;
@@ -20,22 +19,6 @@ let world: TwoHousesWithMembers | undefined;
 function fixture(): TwoHousesWithMembers {
   if (world === undefined) throw new Error('Season close E2E fixture is not ready');
   return world;
-}
-
-async function signedCookie(token: string): Promise<string> {
-  return `between-moves.session_token=${token}.${await makeSignature(token, secret)}`;
-}
-
-async function expectAccessibleNarrowLayout(page: Page): Promise<void> {
-  const scan = await new AxeBuilder({ page }).analyze();
-  expect(
-    scan.violations.filter(
-      (violation) => violation.impact === 'serious' || violation.impact === 'critical',
-    ),
-  ).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  );
 }
 
 test.describe('BM-047 Season close', () => {
@@ -119,7 +102,7 @@ test.describe('BM-047 Season close', () => {
     const ownerPage = await ownerContext.newPage();
     await ownerPage.goto(`/h/${first.houseId}/season`);
     await expect(ownerPage.getByRole('heading', { name: 'Close the Season' })).toBeVisible();
-    await expectAccessibleNarrowLayout(ownerPage);
+    await expectAccessible(ownerPage);
 
     await ownerPage.getByRole('button', { name: 'Close Season' }).click();
     const confirmation = ownerPage.getByRole('group', { name: 'Confirm Season close' });
@@ -130,12 +113,12 @@ test.describe('BM-047 Season close', () => {
     await expect(ownerPage.getByRole('heading', { name: 'Autumn tables' })).toBeVisible();
     await expect(ownerPage.locator('.season-final__table li')).toHaveCount(3);
     await expect(ownerPage.getByRole('heading', { level: 1 })).toHaveText('Open a Season');
-    await expectAccessibleNarrowLayout(ownerPage);
+    await expectAccessible(ownerPage);
 
     await memberPage.reload();
     await expect(memberPage.getByText('Season closed · Final standings')).toBeVisible();
     await expect(memberPage.getByText('The table is waiting.')).toBeVisible();
-    await expectAccessibleNarrowLayout(memberPage);
+    await expectAccessible(memberPage);
 
     const persisted = await database?.pool.query(
       `select s.state, s.closed_at is not null as closed,

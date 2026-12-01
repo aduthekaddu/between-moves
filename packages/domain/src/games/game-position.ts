@@ -25,7 +25,7 @@ export interface GamePositionMove {
   readonly san: string;
 }
 
-/** [BM-027] Durable, server-derived state used to seed the Game board. */
+/** Durable, server-derived state used to seed the Game board. */
 export interface GamePosition {
   readonly gameId: string;
   readonly mode: 'correspondence' | 'live';
@@ -49,9 +49,9 @@ export interface GamePosition {
   readonly resultReason: GameCompletionReason | null;
   readonly inCheck: boolean;
   readonly moves: readonly GamePositionMove[];
-  /** [BM-028] [DR-DRAW-02] An unanswered draw offer; the next Move withdraws it. */
+  /** [DR-DRAW-02] An unanswered draw offer; the next Move withdraws it. */
   readonly pendingDrawOffer: PendingDrawOffer | null;
-  /** [BM-028] An offer at the current ply was declined; the next offer waits for another Move. */
+  /** An offer at the current ply was declined; the next offer waits for another Move. */
   readonly drawOfferDeclined: boolean;
   /** Wins are counted for this Game's White and Black players, whatever colours they had. */
   readonly headToHead: HeadToHead;

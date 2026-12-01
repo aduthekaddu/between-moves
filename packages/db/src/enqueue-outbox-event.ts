@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 
 export type OutboxTransaction = Pick<Pool, 'query'>;
 
-/** [BM-006] DR-DELIV-01 inserts an event through the caller's state-change transaction. */
+/** DR-DELIV-01 inserts an event through the caller's state-change transaction. */
 export async function enqueueOutboxEvent(
   event: NewOutboxEvent,
   transaction: OutboxTransaction,

@@ -1,4 +1,4 @@
-/** [BM-009] [DR-SEC-04] Framework-agnostic defensive rate-limit policy. */
+/** [DR-SEC-04] Framework-agnostic defensive rate-limit policy. */
 export interface RateLimitPolicy {
   readonly limit: number;
   readonly windowSeconds: number;

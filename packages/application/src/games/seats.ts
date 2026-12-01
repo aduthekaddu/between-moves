@@ -17,7 +17,6 @@ function idempotencyPayload(request: CreateGameSeatRequest): string {
   });
 }
 
-/** [BM-022] [DR-SEAT-01..02] Authorize and create one correspondence Open seat. */
 export async function createGameSeat(
   request: CreateGameSeatRequest,
   dependencies: GameSeatCreationDependencies,

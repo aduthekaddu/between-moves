@@ -128,7 +128,6 @@ async function findIdempotentCreation(
   };
 }
 
-/** [BM-014] [DR-INVITE-01..06] PostgreSQL Invitation creation and audit adapter. */
 export class PgInvitationRepository
   implements
     InvitationCreationRepository,

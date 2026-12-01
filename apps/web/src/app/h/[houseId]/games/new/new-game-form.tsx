@@ -6,7 +6,7 @@ import {
   newIdempotencyKey,
   postHouseCommand,
   problemDetail,
-} from '../../../../_components/house-command';
+} from '@/app/_components/house-command';
 
 export interface Opponent {
   readonly membershipId: string;

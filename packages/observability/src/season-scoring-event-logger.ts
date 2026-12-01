@@ -14,7 +14,6 @@ export interface SeasonScoringEventRecorderOptions {
   readonly logger: StructuredLogger;
 }
 
-/** [BM-034] Record metadata-only scoring consumption and cap/idempotency outcomes. */
 export function createSeasonScoringEventRecorder(options: SeasonScoringEventRecorderOptions) {
   return {
     record(observation: SeasonScoringEventObservation): void {

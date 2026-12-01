@@ -6,7 +6,7 @@ import type {
 } from '@between-moves/domain';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
-/** [BM-014] [DR-INVITE-02] Issue a 256-bit token while exposing only its digest to storage. */
+/** Issue a 256-bit token while exposing only its digest to storage. */
 export class SecureInvitationTokenIssuer implements InvitationTokenIssuer, InvitationTokenDigester {
   constructor(private readonly idempotencySecret: string) {}
 

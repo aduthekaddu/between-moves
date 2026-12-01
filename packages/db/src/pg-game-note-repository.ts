@@ -40,7 +40,7 @@ function parseNote(row: NoteRow): GameNote {
   };
 }
 
-/** [BM-032] [DR-NOTE-01] PostgreSQL-enforced one-note-per-Member persistence. */
+/** PostgreSQL-enforced one-note-per-Member persistence. */
 export class PgGameNoteRepository implements GameNoteRepository {
   constructor(private readonly database: Pool) {}
 

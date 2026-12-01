@@ -57,13 +57,13 @@ export interface QualifyNightAttendanceInput {
   readonly qualifiedAt: Date;
   readonly reason: NightAttendanceQualificationReason;
   /**
-   * [BM-033] [DR-NIGHT-05] A completed live Game counts even for a player who never pulled up
+   * [DR-NIGHT-05] A completed live Game counts even for a player who never pulled up
    * a chair: with this ID, qualification creates their attendance row first.
    */
   readonly attendanceId?: string;
 }
 
-/** [BM-036] Server-side close of every open interval when a Night ends. */
+/** Server-side close of every open interval when a Night ends. */
 export interface NightAttendanceSettlementInput {
   readonly houseId: string;
   readonly nightId: string;
@@ -77,7 +77,7 @@ export interface NightAttendanceSettlementResult {
   readonly qualified: number;
 }
 
-/** [BM-033] [DR-NIGHT-05] A completed live Game on a Night, read from durable Game state. */
+/** [DR-NIGHT-05] A completed live Game on a Night, read from durable Game state. */
 export interface CompletedLiveNightGame {
   readonly houseId: string;
   readonly gameId: string;
@@ -100,7 +100,7 @@ export interface LiveGameAttendanceConsumerDependencies {
   readonly events: NightAttendanceEventRecorder;
 }
 
-/** [BM-033] [BM-036] [DR-NIGHT-02/05] Unique per (night, member); server-timed join/leave accrue into scoring. */
+/** [DR-NIGHT-02/05] Unique per (night, member); server-timed join/leave accrue into scoring. */
 export interface NightAttendanceRepository {
   join(
     context: AuthorizationContext,
@@ -114,7 +114,7 @@ export interface NightAttendanceRepository {
   qualify(input: QualifyNightAttendanceInput): Promise<NightAttendanceLeaveResult | null>;
 }
 
-/** [BM-036] The viewer's own attendance for one Night, or `null` before their first join. */
+/** The viewer's own attendance for one Night, or `null` before their first join. */
 export interface NightAttendanceReadRepository {
   readViewerAttendance(
     context: AuthorizationContext,
@@ -167,12 +167,12 @@ export interface NightAttendanceDependencies {
   readonly joinLeave: NightJoinLeaveRecorder;
 }
 
-/** [BM-033] [DR-SCORE-08] Stable attendance source key for at-least-once scoring. */
+/** [DR-SCORE-08] Stable attendance source key for at-least-once scoring. */
 export function nightAttendanceSourceKey(nightId: string): string {
   return `night:${nightId}`;
 }
 
-/** [BM-036] Accrue closed-interval seconds from a server-owned leave (or settlement) instant. */
+/** Accrue closed-interval seconds from a server-owned leave (or settlement) instant. */
 export function accumulatedAttendanceSeconds(input: {
   readonly accumulatedSeconds: number;
   readonly currentJoinedAt: Date | null;
@@ -186,7 +186,7 @@ export function accumulatedAttendanceSeconds(input: {
   return input.accumulatedSeconds + Math.floor(elapsedMilliseconds / 1_000);
 }
 
-/** [BM-036] True only on the first crossing of the 15-minute duration threshold. */
+/** True only on the first crossing of the 15-minute duration threshold. */
 export function crossedAttendanceDurationThreshold(input: {
   readonly alreadyQualified: boolean;
   readonly previousSeconds: number;

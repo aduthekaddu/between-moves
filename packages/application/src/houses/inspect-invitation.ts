@@ -4,7 +4,6 @@ import type {
   InvitationPreview,
 } from '@between-moves/domain';
 
-/** [BM-014] [DR-INVITE-02/13] Inspect a usable Invitation through its digest. */
 export function inspectInvitation(
   request: InspectInvitationRequest,
   dependencies: InvitationInspectionDependencies,

@@ -45,7 +45,7 @@ function eventFor(nudge: DueNudge, id: string, now: Date): NudgeOutboxEvent {
   };
 }
 
-/** [BM-029] [DR-CORR-02/04] Scans deadlines without changing overdue Game state. */
+/** Scans deadlines without changing overdue Game state. */
 export function createNudgeDispatcher(options: NudgeDispatcherOptions): NudgeDispatcher {
   const advanceWindowMs = options.advanceWindowMs ?? DEFAULT_NUDGE_ADVANCE_WINDOW_MS;
   const batchSize = options.batchSize ?? DEFAULT_NUDGE_BATCH_SIZE;

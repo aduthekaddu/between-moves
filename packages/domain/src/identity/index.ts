@@ -1,4 +1,4 @@
-/** [BM-007] [DR-ID-01] A request is either anonymous or mapped to one durable user. */
+/** [DR-ID-01] A request is either anonymous or mapped to one durable user. */
 export interface AnonymousViewer {
   readonly kind: 'anonymous';
 }
@@ -23,7 +23,7 @@ export interface SessionIdentityReader<RequestContext> {
   read(request: RequestContext): Promise<SessionIdentity | null>;
 }
 
-/** [BM-008] [DR-ID-03] Secret-bearing email data exists only at trusted delivery seams. */
+/** [DR-ID-03] Secret-bearing email data exists only at trusted delivery seams. */
 export interface MagicLinkEmail {
   readonly email: string;
   readonly signInUrl: string;
@@ -47,7 +47,7 @@ export interface MagicLinkEmailSender {
   ): Promise<MagicLinkEmailSendResult>;
 }
 
-/** [BM-010] [DR-ID-02] Account recovery can target only an active durable identity. */
+/** [DR-ID-02] Account recovery can target only an active durable identity. */
 export interface AccountRecoveryReader {
   hasActiveAccount(email: string): Promise<boolean>;
 }
