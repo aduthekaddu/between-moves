@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { standingsPreview, type StandingRow } from '../../../modules/seasons/standing-rows';
 import { pointsLabel } from './season/final-standings';
 
@@ -37,9 +38,9 @@ export function SeasonTableCard({
           ))}
         </ol>
       )}
-      <a className="move-shelf__start" href={`/h/${encodeURIComponent(houseId)}/season`}>
+      <Link className="move-shelf__start" href={`/h/${encodeURIComponent(houseId)}/season`}>
         Full table
-      </a>
+      </Link>
     </section>
   );
 }

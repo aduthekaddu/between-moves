@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type {
   MoveShelf,
   MoveShelfActiveGame,
@@ -51,7 +52,7 @@ function ActiveGameCard({
 
   return (
     <li data-game-id={game.gameId}>
-      <a
+      <Link
         className={`move-card${overdue ? ' move-card--overdue' : ''}`}
         href={`/h/${encodeURIComponent(houseId)}/games/${encodeURIComponent(game.gameId)}`}
       >
@@ -64,7 +65,7 @@ function ActiveGameCard({
           {kind === 'waiting' && overdue ? 'Move overdue · ' : ''}
           <Deadline dueAt={game.moveDueAt} viewedAt={viewedAt} />
         </span>
-      </a>
+      </Link>
     </li>
   );
 }
@@ -131,9 +132,9 @@ export function MoveShelfView({
       {empty ? (
         <div className="move-shelf__empty">
           <p>No games yet.</p>
-          <a className="move-shelf__start" href={`/h/${encodeURIComponent(houseId)}/games/new`}>
+          <Link className="move-shelf__start" href={`/h/${encodeURIComponent(houseId)}/games/new`}>
             Start a game
-          </a>
+          </Link>
         </div>
       ) : (
         <div className="move-shelf__groups">
