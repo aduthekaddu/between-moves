@@ -7,6 +7,7 @@ import type {
 } from '@between-moves/contracts';
 import { NIGHT_CHAT_POSTED_TOPIC } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
+import { retainNewerChatSnapshot } from './chat-realtime';
 import {
   retainNewerPresence,
   startNightRailLive,
@@ -134,7 +135,7 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
     },
     readChat: () => currentChat,
     applyChat: (incoming) => {
-      currentChat = incoming;
+      currentChat = retainNewerChatSnapshot(incoming, currentChat ?? incoming);
     },
     onLive,
   });
@@ -171,6 +172,86 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
 
 async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const repairedRail: NightRailSnapshotResponse = {
+  ...rail,
+  nightSequence: '2',
+  activeBoards: [
+    {
+      ...rail.activeBoards[0]!,
+      sequence: '9',
+      currentFen: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+      currentPly: 9,
+      lastSan: 'Nf3',
+    },
+  ],
+};
+
+function gapEvent(session: ReturnType<typeof liveSession>): void {
+  session.event('game.move-accepted', boardId, '9', {
+    ply: 9,
+    san: 'Nf3',
+    fenAfter: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+    sideToMove: 'black',
+  });
+}
+
+function moveEvent(session: ReturnType<typeof liveSession>, sequence: string): void {
+  session.event('game.move-accepted', boardId, sequence, {
+    ply: Number(sequence),
+    san: 'Nf3',
+    fenAfter: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+    sideToMove: 'black',
+  });
+}
+
+function railAt(sequence: string, nightSequence = rail.nightSequence): NightRailSnapshotResponse {
+  return {
+    ...rail,
+    nightSequence,
+    activeBoards: [{ ...rail.activeBoards[0]!, sequence, currentPly: Number(sequence) }],
+  };
+}
+
+function postChat(session: ReturnType<typeof liveSession>, message: typeof caughtUp): void {
+  session.event(NIGHT_CHAT_POSTED_TOPIC, message.id, '1', {
+    nightId: chat.nightId,
+    messageId: message.id,
+    membershipId: message.membershipId,
+    authorDisplayName: message.authorDisplayName,
+    body: message.body,
+    createdAt: message.createdAt,
+    chatSequence: message.sequence,
+  });
+}
+
+const later = {
+  ...caughtUp,
+  id: '01941f29-7c00-7000-8000-000000000815',
+  body: 'Later',
+  sequence: '5',
+  createdAt: '2026-09-18T14:05:00.000Z',
+};
+const serverChat: HouseChatSnapshotResponse = {
+  ...chat,
+  chatSequence: '5',
+  messages: [...durableChat.messages, later],
+};
+
+function pending<T>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve: (value) => resolve(value) };
+}
+
+function collectUnhandledRejections(): { readonly reasons: unknown[]; stop(): void } {
+  const reasons: unknown[] = [];
+  const record = (reason: unknown) => reasons.push(reason);
+  process.on('unhandledRejection', record);
+  return { reasons, stop: () => process.off('unhandledRejection', record) };
 }
 
 describe('Night rail live session', () => {
@@ -327,5 +408,243 @@ describe('Night rail live session', () => {
     expect(session.snapshot.presence).toEqual([ada, bea]);
     expect(session.snapshot.presenceCount).toBe(2);
     session.stop();
+  });
+
+  it('[BM-038] retries a failed rail repair read every 30 seconds until the rail is repaired', async () => {
+    const rejections = collectUnhandledRejections();
+    vi.useFakeTimers();
+    try {
+      const session = liveSession();
+      await vi.advanceTimersByTimeAsync(0);
+      session.requests.refetchRail
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(repairedRail);
+
+      gapEvent(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('1');
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+      expect(session.snapshot.nightSequence).toBe('2');
+      expect(session.snapshot.activeBoards[0]).toMatchObject({ sequence: '9', lastSan: 'Nf3' });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+      session.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+    rejections.stop();
+    expect(rejections.reasons).toEqual([]);
+  });
+
+  it('[BM-038] stops retrying the rail read and writes nothing after stop', async () => {
+    vi.useFakeTimers();
+    try {
+      const session = liveSession();
+      await vi.advanceTimersByTimeAsync(0);
+      session.requests.refetchRail.mockRejectedValue(new Error('offline'));
+
+      gapEvent(session);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      session.stop();
+      session.requests.refetchRail.mockResolvedValue(repairedRail);
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[BM-040] keeps a chat post whose repair fails while a durable chat read is in flight', async () => {
+    const rejections = collectUnhandledRejections();
+    const firstDurable = pending<HouseChatSnapshotResponse>();
+    const session = liveSession(chat);
+    await settle();
+    session.requests.refetchChat
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => firstDurable.promise)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(serverChat);
+
+    postChat(session, caughtUp);
+    await settle();
+    postChat(session, later);
+    await settle();
+    firstDurable.resolve(durableChat);
+    await settle();
+    await settle();
+
+    expect(session.requests.refetchChat).toHaveBeenCalledTimes(4);
+    expect(session.chat?.chatSequence).toBe('5');
+    expect(session.chat?.messages.map((message) => message.body)).toContain('Later');
+    session.stop();
+    await settle();
+    rejections.stop();
+    expect(rejections.reasons).toEqual([]);
+  });
+
+  it('[BM-040] reads chat again when the stream reopens while the first open read is in flight', async () => {
+    const firstOpen = pending<HouseChatSnapshotResponse>();
+    const session = liveSession(chat);
+    await settle();
+    session.requests.refetchChat
+      .mockImplementationOnce(() => firstOpen.promise)
+      .mockResolvedValue(serverChat);
+
+    session.open();
+    await settle();
+    session.open();
+    firstOpen.resolve(durableChat);
+    await settle();
+    await settle();
+
+    expect(session.requests.refetchChat).toHaveBeenCalledTimes(2);
+    expect(session.chat?.chatSequence).toBe('5');
+    session.stop();
+  });
+
+  it('[BM-040] retries the durable chat read when the chat it read cannot be applied', async () => {
+    const rejections = collectUnhandledRejections();
+    vi.useFakeTimers();
+    try {
+      const session = liveSession(chat);
+      session.requests.refetchChat
+        .mockResolvedValueOnce({
+          ...durableChat,
+          messages: [{ ...caughtUp, createdAt: '2026-99-01T00:00:00.000Z' }],
+        })
+        .mockResolvedValue(durableChat);
+
+      session.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.chat).toEqual(chat);
+      expect(session.onLive).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(session.requests.refetchChat).toHaveBeenCalledTimes(2);
+      expect(session.chat?.chatSequence).toBe('3');
+      expect(session.onLive).toHaveBeenCalledOnce();
+      session.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+    rejections.stop();
+    expect(rejections.reasons).toEqual([]);
+  });
+
+  it('[BM-038] keeps a newer board when an older rail retry read lands after it', async () => {
+    const firstDurable = pending<NightRailSnapshotResponse>();
+    const session = liveSession();
+    await settle();
+    session.requests.refetchRail
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => firstDurable.promise)
+      .mockResolvedValue(railAt('12'));
+
+    moveEvent(session, '9');
+    await settle();
+    moveEvent(session, '12');
+    await settle();
+    expect(session.snapshot.activeBoards[0]?.sequence).toBe('12');
+    firstDurable.resolve(railAt('9'));
+    await settle();
+
+    expect(session.snapshot.activeBoards[0]?.sequence).toBe('12');
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+    session.stop();
+  });
+
+  it('[BM-038] repairs a second rail gap whose read fails while a rail retry read is in flight', async () => {
+    const firstDurable = pending<NightRailSnapshotResponse>();
+    const session = liveSession();
+    await settle();
+    session.requests.refetchRail
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => firstDurable.promise)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(railAt('12'));
+
+    moveEvent(session, '9');
+    await settle();
+    moveEvent(session, '12');
+    await settle();
+    firstDurable.resolve(railAt('9'));
+    await settle();
+    await settle();
+
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(4);
+    expect(session.snapshot.activeBoards[0]?.sequence).toBe('12');
+    session.stop();
+  });
+
+  it('[BM-038] reads the rail again when a read is newer on one aggregate and older on another', async () => {
+    vi.useFakeTimers();
+    try {
+      const repair = pending<NightRailSnapshotResponse>();
+      const mixed = { ...railAt('1', '2'), state: 'ended' as const };
+      const session = liveSession();
+      await vi.advanceTimersByTimeAsync(0);
+      session.requests.refetchRail
+        .mockImplementationOnce(() => repair.promise)
+        .mockResolvedValueOnce(mixed)
+        .mockResolvedValue({ ...railAt('2', '2'), state: 'ended' });
+
+      session.event('night.ended', rail.nightId, '3', { at: '2026-09-04T16:00:00.000Z' });
+      await vi.advanceTimersByTimeAsync(0);
+      moveEvent(session, '2');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('2');
+      repair.resolve(mixed);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('2');
+      expect(session.snapshot.nightSequence).toBe('1');
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+      expect(session.snapshot.nightSequence).toBe('2');
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('2');
+      session.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[BM-038] keeps the valid rail when a rail retry read has a bad timestamp', async () => {
+    const rejections = collectUnhandledRejections();
+    const session = liveSession();
+    await settle();
+    session.requests.refetchRail.mockResolvedValue({
+      ...repairedRail,
+      nightSequence: '1',
+      scheduledStart: '2026-99-04T14:00:00.000Z',
+    });
+
+    gapEvent(session);
+    await settle();
+    await settle();
+    expect(session.snapshot.scheduledStart).toBe(rail.scheduledStart);
+    session.event('night.ended', rail.nightId, '2', { at: '2026-09-04T16:00:00.000Z' });
+    await settle();
+
+    expect(session.snapshot.state).toBe('ended');
+    expect(session.snapshot.scheduledStart).toBe(rail.scheduledStart);
+    session.stop();
+    await settle();
+    rejections.stop();
+    expect(rejections.reasons).toEqual([]);
   });
 });

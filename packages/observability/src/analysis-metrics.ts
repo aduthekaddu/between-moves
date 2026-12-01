@@ -4,7 +4,6 @@ export interface AnalysisMetricSnapshot {
   readonly puzzle_candidate_created_total: number;
 }
 
-/** [BM-044] In-process metric seam for completed job duration and failures. */
 export function createAnalysisMetricStubs() {
   let durationMs = 0;
   let failures = 0;

@@ -18,7 +18,7 @@ interface RoleChangeRow extends QueryResultRow {
   readonly target_role: unknown;
 }
 
-/** [BM-015] [DR-ID-02] Commit a role, audit, and prior-session invalidation together. */
+/** Commit a role, audit, and prior-session invalidation together. */
 export async function changeMembershipRoleInPostgres(
   database: Pool,
   context: AuthorizationContext,

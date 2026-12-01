@@ -17,7 +17,6 @@ export interface MoveMetricStubs {
   snapshot(): MoveMetricSnapshot;
 }
 
-/** [BM-024] In-process seam for the required Move-path metrics. */
 export function createMoveMetricStubs(): MoveMetricStubs {
   const latencies: number[] = [];
   const liveLatencies: number[] = [];

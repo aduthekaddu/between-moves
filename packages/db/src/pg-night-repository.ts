@@ -37,7 +37,6 @@ async function transaction<T>(database: Pool, operation: (client: PoolClient) =>
   }
 }
 
-/** [BM-020] [DR-NIGHT-01/03] House-scoped Night reads, edits, and transactional audit. */
 export class PgNightRepository implements NightRepository {
   constructor(private readonly database: Pool) {}
 

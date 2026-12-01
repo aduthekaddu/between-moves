@@ -5,7 +5,6 @@ import type {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 
-/** [BM-006] DR-DELIV-01/DR-SEC-06 skeleton consumer deduplicated by event ID. */
 export class IdempotentLoggingConsumer implements OutboxConsumer {
   // Skeleton-only process-local dedupe; real consumers use durable provider/source unique keys.
   private readonly consumedEventIds = new Set<string>();

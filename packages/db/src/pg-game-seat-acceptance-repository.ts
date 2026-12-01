@@ -161,7 +161,7 @@ async function acceptInTransaction(
   };
 }
 
-/** [BM-023] [DR-SEAT-03] Lock and activate one Open seat in a single transaction. */
+/** Lock and activate one Open seat in a single transaction. */
 export class PgGameSeatAcceptanceRepository implements GameSeatAcceptanceRepository {
   constructor(private readonly database: Pool) {}
 
