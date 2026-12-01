@@ -5,7 +5,7 @@ import {
   type RedeemInvitationRequest,
 } from '@between-moves/domain';
 
-/** [BM-016] [DR-INVITE-07..10] Redeem one digest-bound Invitation for a signed-in person. */
+/** Redeem one digest-bound Invitation for a signed-in person. */
 export function redeemInvitation(
   request: RedeemInvitationRequest,
   dependencies: InvitationRedemptionDependencies,

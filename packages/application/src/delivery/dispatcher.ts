@@ -96,7 +96,7 @@ async function dispatchOne(
   }
 }
 
-/** [BM-006] DR-DELIV-01/03 orchestrates at-least-once delivery without concrete I/O. */
+/** DR-DELIV-01/03 orchestrates at-least-once delivery without concrete I/O. */
 export function createOutboxDispatcher(options: OutboxDispatcherOptions): OutboxDispatcher {
   const config: DispatcherConfig = {
     repository: options.repository,

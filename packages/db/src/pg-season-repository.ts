@@ -149,7 +149,6 @@ async function inTransaction<T>(database: Pool, operation: (client: PoolClient) 
   }
 }
 
-/** [BM-018] [DR-SEASON-01..05] PostgreSQL Season and Charter transaction authority. */
 export class PgSeasonRepository
   implements
     SeasonRepository,

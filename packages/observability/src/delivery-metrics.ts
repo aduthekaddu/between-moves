@@ -26,7 +26,7 @@ export interface DeliveryMetricStubs {
   snapshot(): DeliveryMetricSnapshot;
 }
 
-/** [BM-006] Operations §4.2 metric seam until the production exporter is wired. */
+/** Operations §4.2 metric seam until the production exporter is wired. */
 export function createDeliveryMetricStubs(): DeliveryMetricStubs {
   let outboxAgeSeconds = 0;
   let outboxRetryTotal = 0;

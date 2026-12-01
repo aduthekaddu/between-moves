@@ -55,7 +55,7 @@ function body(message: NudgeEmail, appOrigin: string | undefined, now: Date): st
   return lines.join('\n\n');
 }
 
-/** [BM-029] [PR-COPY-10/11] Fixed-origin Resend Nudge adapter; content is never logged. */
+/** Fixed-origin Resend Nudge adapter; content is never logged. */
 export class ResendNudgeEmailSender implements NudgeEmailSender {
   private readonly client: ResendEmailClient;
 

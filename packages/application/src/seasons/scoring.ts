@@ -157,7 +157,6 @@ async function consumePublishedPuzzle(
   );
 }
 
-/** [BM-034] [DR-SCORE-01..08] Consume fixed-recipe Season scoring sources. */
 export function createSeasonScoringConsumer(
   dependencies: SeasonScoringConsumerDependencies,
 ): OutboxConsumer {
@@ -182,7 +181,6 @@ export function createSeasonScoringConsumer(
   };
 }
 
-/** [BM-034] [DR-SCORE-07] Read one authorized House Season's ledger totals. */
 export async function readSeasonStandings(
   request: ReadSeasonStandingsRequest,
   dependencies: ReadSeasonStandingsDependencies,

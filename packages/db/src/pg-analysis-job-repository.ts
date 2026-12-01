@@ -26,7 +26,7 @@ export interface AnalysisCandidateCompletion extends AnalysisResultCompletion {
   readonly candidatesCreated: number;
 }
 
-/** [BM-044] One job per completion event; lease tokens fence delayed workers. */
+/** One job per completion event; lease tokens fence delayed workers. */
 export class PgAnalysisJobRepository {
   constructor(private readonly database: Pick<Pool, 'query' | 'connect'>) {}
 

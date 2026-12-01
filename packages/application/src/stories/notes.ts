@@ -8,7 +8,6 @@ import {
   type SaveGameNoteRequest,
 } from '@between-moves/domain';
 
-/** [BM-032] [DR-NOTE-01] Create or edit one Member's post-Game note. */
 export async function saveGameNote(
   request: SaveGameNoteRequest,
   dependencies: SaveGameNoteDependencies,
@@ -27,7 +26,6 @@ export async function saveGameNote(
   });
 }
 
-/** [BM-032] Read the House-visible notes attached to a completed Game. */
 export async function readGameNotes(
   request: ReadGameNotesRequest,
   dependencies: ReadGameNotesDependencies,

@@ -79,7 +79,6 @@ async function observeTransition<T>(input: {
   }
 }
 
-/** [BM-018] [DR-SEASON-01/04] Create an authorized House-scoped draft Season. */
 export async function draftSeason(
   request: DraftSeasonRequest,
   dependencies: SeasonDependencies,
@@ -113,7 +112,6 @@ export async function draftSeason(
   });
 }
 
-/** [BM-018] [DR-SEASON-02/03] Add the next validated Charter version to a draft Season. */
 export async function draftSeasonCharter(
   request: DraftSeasonCharterRequest,
   dependencies: SeasonDependencies,
@@ -134,7 +132,7 @@ export async function draftSeasonCharter(
   });
 }
 
-/** [BM-018] [DR-SEASON-03..05] Publish one Charter and activate its Season atomically. */
+/** Publish one Charter and activate its Season atomically. */
 export async function publishSeason(
   request: PublishSeasonRequest,
   dependencies: SeasonDependencies,

@@ -13,7 +13,7 @@ export interface ClosingBookEventRecorderOptions {
   readonly logger: StructuredLogger;
 }
 
-/** [BM-048] Record Closing Book generation and publication without any of its contents. */
+/** Record Closing Book generation and publication without any of its contents. */
 export function createClosingBookEventRecorder(options: ClosingBookEventRecorderOptions) {
   return {
     /** Log one generation outcome as `closing_book.generation`. */
