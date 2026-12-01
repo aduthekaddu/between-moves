@@ -1,0 +1,352 @@
+import { describe, expect, it } from 'vitest';
+import {
+  initialBoardState,
+  liveBoard,
+  shownPosition,
+  transition,
+  type BoardEffect,
+  type BoardEvent,
+  type BoardState,
+  type Environment,
+} from './board-machine';
+import { requireFen } from './board-model';
+import { replayPositions } from './game-review';
+import type { MoveEntryPosition } from './move-entry-wire';
+
+const env: Environment = { online: true, visible: true, wideEnough: true };
+
+const start: MoveEntryPosition = {
+  mode: 'correspondence',
+  currentFen: requireFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'),
+  currentPly: 0,
+  sideToMove: 'white',
+  version: 0,
+  state: 'active',
+  viewerColor: 'white',
+  white: { name: 'Ada' },
+  black: { name: 'Bea' },
+  moveDueAt: null,
+  result: null,
+  inCheck: false,
+  moves: [],
+};
+const afterE4: MoveEntryPosition = {
+  ...start,
+  currentFen: requireFen('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'),
+  currentPly: 1,
+  sideToMove: 'black',
+  version: 1,
+  moves: [{ ply: 1, uci: 'e2e4', san: 'e4' }],
+};
+const afterE5: MoveEntryPosition = {
+  ...afterE4,
+  currentFen: requireFen('rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2'),
+  currentPly: 2,
+  sideToMove: 'white',
+  version: 2,
+  moves: [...afterE4.moves, { ply: 2, uci: 'e7e5', san: 'e5' }],
+};
+
+/** Runs events in order and keeps every effect, as the store would. */
+function run(state: BoardState, events: readonly BoardEvent[], environment = env) {
+  const effects: BoardEffect[] = [];
+  let current = state;
+  for (const event of events) {
+    const [next, emitted] = transition(current, event, environment);
+    current = next;
+    effects.push(...emitted);
+  }
+  return { state: current, effects };
+}
+
+function placement(state: BoardState): string {
+  const shown = shownPosition(
+    state,
+    replayPositions(state.snapshot.moves, state.snapshot.currentFen),
+  );
+  return shown.fen.split(' ')[0]!;
+}
+
+const playE4: readonly BoardEvent[] = [
+  { type: 'squareTapped', square: 'e2', commandId: 'c1' },
+  { type: 'squareTapped', square: 'e4', commandId: 'c1' },
+];
+const e4Board = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR';
+const startBoard = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+
+describe('board machine', () => {
+  it('keeps a staged Move on the board when a read that started earlier lands (3f99799)', () => {
+    const { state } = run(initialBoardState(start), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'readAnswered', requestId: 1, snapshot: start },
+    ]);
+    expect(state.command.kind).toBe('staged');
+    expect(placement(state)).toBe(e4Board);
+  });
+
+  it('takes in what a read brings during the Undo window, and Undo shows it (304aa9e)', () => {
+    const resigned = {
+      ...start,
+      version: 1,
+      state: 'completed' as const,
+      result: 'black_win' as const,
+    };
+    const { state, effects } = run(initialBoardState(start), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'readAnswered', requestId: 1, snapshot: resigned },
+      { type: 'undoPressed' },
+    ]);
+    expect(state.snapshot.state).toBe('completed');
+    expect(placement(state)).toBe(startBoard);
+    expect(effects.filter((effect) => effect.kind === 'readGame')).toHaveLength(1);
+  });
+
+  it('shows the newest board after a failed send, not the board from before it (#63)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const elsewhere = { ...afterE4, mode: 'live' as const, version: 2 };
+    const { state } = run(initialBoardState(live), [
+      ...playE4,
+      { type: 'refreshRequested' },
+      { type: 'readAnswered', requestId: 2, snapshot: elsewhere },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+    ]);
+    expect(state.command.kind).toBe('retryable');
+    expect(placement(state)).toBe(e4Board);
+    expect(liveBoard(state).version).toBe(2);
+  });
+
+  describe('a refresh asked while a read is out', () => {
+    const resigned = {
+      ...start,
+      version: 1,
+      state: 'completed' as const,
+      result: 'black_win' as const,
+    };
+    const polling = (): BoardState =>
+      run(initialBoardState(start), [{ type: 'reconcileWanted', background: true }]).state;
+    const readsOf = (effects: readonly BoardEffect[]) =>
+      effects.filter((effect) => effect.kind === 'readGame');
+
+    it('waits for the read that is out, then reads again, so the board shows the action', () => {
+      const asked = run(polling(), [{ type: 'refreshRequested' }]);
+      expect(asked.effects).toEqual([]);
+      expect(asked.state.sync).toMatchObject({ kind: 'stale', reading: 1, again: true });
+
+      const earlier = run(asked.state, [{ type: 'readAnswered', requestId: 1, snapshot: start }]);
+      expect(readsOf(earlier.effects)).toEqual([{ kind: 'readGame', requestId: 2 }]);
+      expect(earlier.state.sync).toMatchObject({ kind: 'stale', reading: 2, again: false });
+
+      const later = run(earlier.state, [
+        { type: 'readAnswered', requestId: 2, snapshot: resigned },
+      ]);
+      expect(later.effects).toEqual([]);
+      expect(later.state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(later.state.snapshot.state).toBe('completed');
+    });
+
+    it('asks for one more read however many times it is asked', () => {
+      const { effects } = run(polling(), [
+        { type: 'refreshRequested' },
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: start },
+      ]);
+      expect(readsOf(effects)).toHaveLength(1);
+    });
+
+    it('does not read again when the read that was out fails', () => {
+      const { state, effects } = run(polling(), [
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+      ]);
+      expect(readsOf(effects)).toEqual([]);
+      expect(state.sync.kind).toBe('failed');
+    });
+
+    it('keeps what the Move answer said to tell the player until the last read lands', () => {
+      const { state } = run(initialBoardState(start), [
+        ...playE4,
+        { type: 'undoWindowEnded', clientCommandId: 'c1' },
+        {
+          type: 'moveAnswered',
+          requestId: 1,
+          answer: {
+            kind: 'accepted',
+            move: {
+              ply: 1,
+              uci: 'e2e4',
+              san: 'e4',
+              fenAfter: afterE4.currentFen,
+              sideToMove: 'black',
+              version: 1,
+            },
+          },
+        },
+        { type: 'refreshRequested' },
+        { type: 'readAnswered', requestId: 2, snapshot: afterE4 },
+      ]);
+      expect(state.sync).toMatchObject({ kind: 'stale', reading: 3 });
+      const settled = run(state, [{ type: 'readAnswered', requestId: 3, snapshot: afterE4 }]);
+      expect(settled.state.message).toBe('Move accepted: e4. Black to move.');
+    });
+  });
+
+  it('keeps a retried send in flight if a previously open promotion is chosen', () => {
+    const promotionStart = {
+      ...start,
+      currentFen: requireFen('4k3/P7/8/8/8/8/4P3/4K3 w - - 0 1'),
+    };
+    const { state: picking } = run(initialBoardState(promotionStart), [
+      ...playE4,
+      { type: 'undoWindowEnded', clientCommandId: 'c1' },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      { type: 'pieceDropped', from: 'a7', to: 'a8', commandId: 'c2' },
+    ]);
+    expect(picking.selection.kind).toBe('promotion');
+    const retried = run(picking, [{ type: 'retryPressed' }]);
+    expect(retried.effects).toMatchObject([
+      { kind: 'sendMove', requestId: 2, command: { clientCommandId: 'c1' } },
+    ]);
+    const chosen = run(retried.state, [{ type: 'promotionChosen', piece: 'q', commandId: 'c2' }]);
+    expect(chosen.state.command).toEqual(retried.state.command);
+    expect(chosen.effects).toEqual([]);
+    expect(chosen.state.selection.kind).toBe('none');
+  });
+
+  it('keeps the newer board when a retried Move returns its first answer (version is not ply)', () => {
+    const { state } = run(initialBoardState(start), [
+      ...playE4,
+      { type: 'undoWindowEnded', clientCommandId: 'c1' },
+      { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 2, snapshot: { ...afterE5, version: 3 } },
+      { type: 'retryPressed' },
+    ]);
+    expect(state.command.kind).toBe('none');
+    const retried = run(state, [
+      {
+        type: 'moveAnswered',
+        requestId: 3,
+        answer: {
+          kind: 'accepted',
+          move: {
+            ply: 1,
+            uci: 'e2e4',
+            san: 'e4',
+            fenAfter: afterE4.currentFen,
+            sideToMove: 'black',
+            version: 1,
+          },
+        },
+      },
+    ]);
+    expect(retried.state.snapshot.version).toBe(3);
+    expect(retried.state.snapshot.moves).toHaveLength(2);
+  });
+
+  it('reads again at once after an accepted Move, and an earlier read still counts', () => {
+    const live = { ...start, mode: 'live' as const };
+    const accepted = {
+      kind: 'accepted' as const,
+      move: {
+        ply: 1,
+        uci: 'e2e4',
+        san: 'e4',
+        fenAfter: afterE4.currentFen,
+        sideToMove: 'black' as const,
+        version: 1,
+      },
+    };
+    const sent = run(initialBoardState(live), [
+      { type: 'reconcileWanted', background: true },
+      ...playE4,
+      { type: 'moveAnswered', requestId: 2, answer: accepted },
+    ]);
+    expect(sent.effects.filter((effect) => effect.kind === 'readGame')).toEqual([
+      { kind: 'readGame', requestId: 1 },
+      { kind: 'readGame', requestId: 3 },
+    ]);
+    expect(placement(sent.state)).toBe(e4Board);
+    const landed = run(sent.state, [
+      { type: 'readAnswered', requestId: 3, snapshot: { ...afterE4, mode: 'live' } },
+    ]);
+    expect(landed.state.sync).toEqual({ kind: 'fresh', reading: null });
+    expect(landed.state.message).toBe('Move accepted: e4. Black to move.');
+    const late = run(landed.state, [
+      { type: 'readAnswered', requestId: 1, snapshot: live },
+      { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 2 } },
+    ]);
+    expect(late.state.snapshot.version).toBe(2);
+    expect(placement(late.state)).toBe(e4Board);
+  });
+
+  describe('an earlier read that lands after the current read failed', () => {
+    const live = { ...start, mode: 'live' as const };
+    const accepted = (version: number) => ({
+      kind: 'accepted' as const,
+      move: {
+        ply: 1,
+        uci: 'e2e4',
+        san: 'e4',
+        fenAfter: afterE4.currentFen,
+        sideToMove: 'black' as const,
+        version,
+      },
+    });
+    const failedRead = (answered: number) =>
+      run(initialBoardState(live), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'moveAnswered', requestId: 2, answer: accepted(answered) },
+        { type: 'readAnswered', requestId: 3, snapshot: null },
+      ]).state;
+
+    it('repairs the board when its snapshot is as new as everything the client knows', () => {
+      const failed = failedRead(1);
+      expect(failed.sync.kind).toBe('failed');
+      expect(failed.alert).toContain('could not be refreshed');
+
+      const { state } = run(failed, [
+        { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 3 } },
+      ]);
+      expect(state.snapshot.version).toBe(3);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: null });
+      expect(state.alert).toBe('');
+    });
+
+    it('stays failed while the Move answer knows a board the snapshot does not have', () => {
+      const failed = failedRead(2);
+      const { state } = run(failed, [
+        { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, mode: 'live', version: 1 } },
+      ]);
+      expect(state.snapshot.version).toBe(1);
+      expect(state.sync.kind).toBe('failed');
+      expect(liveBoard(state).version).toBe(2);
+    });
+  });
+
+  it('ignores late answers that bring nothing newer, and timers for other Moves', () => {
+    const staged = run(initialBoardState(start), playE4).state;
+    expect(run(staged, [{ type: 'readAnswered', requestId: 9, snapshot: start }]).state).toBe(
+      staged,
+    );
+    expect(
+      run(staged, [{ type: 'moveAnswered', requestId: 9, answer: { kind: 'unreachable' } }]).state,
+    ).toBe(staged);
+    expect(run(staged, [{ type: 'undoWindowEnded', clientCommandId: 'other' }]).state).toBe(staged);
+  });
+
+  it('slides and sounds a new ply, not a version bump', () => {
+    const opened = run(initialBoardState(afterE4), [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 1, snapshot: { ...afterE4, version: 2 } },
+    ]);
+    expect(opened.effects.some((effect) => effect.kind === 'playSound')).toBe(false);
+    const arrived = run(opened.state, [
+      { type: 'reconcileWanted', background: true },
+      { type: 'readAnswered', requestId: 2, snapshot: { ...afterE5, version: 3 } },
+    ]);
+    expect(arrived.effects).toContainEqual({ kind: 'playSound', san: 'e5' });
+  });
+});

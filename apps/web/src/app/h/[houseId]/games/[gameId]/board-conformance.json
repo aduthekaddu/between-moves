@@ -1,0 +1,13 @@
+{
+  "constants": {
+    "Variant": "\"machine\"",
+    "Modes": "{\"live\", \"correspondence\"}",
+    "MaxVersion": "2",
+    "MaxPly": "2",
+    "MaxCommands": "2",
+    "MaxFailures": "1"
+  },
+  "states": 42129,
+  "edges": 183459,
+  "sha256": "8be75efaa1e9f3175f49aaa9d27e36d6ba229922fb445d3c09e9c3fedaa2c013"
+}

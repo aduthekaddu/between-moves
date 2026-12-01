@@ -4,6 +4,14 @@ import nextTypeScript from 'eslint-config-next/typescript';
 import { testDatabaseEnvRule } from '../../tooling/eslint-test-database-env.mjs';
 import { rejectVerifiedNudgeDeliveryAssertion } from '../../tooling/verified-nudge-delivery-lint.mjs';
 
+const fenCast = {
+  selector: "TSAsExpression > TSTypeReference.typeAnnotation[typeName.name='Fen']",
+  message:
+    'Make a Fen with parseFen or requireFen from board-model.ts, so a board the client cannot draw takes the invalid path.',
+};
+const boardStateHooks =
+  'The board keeps its client state in one machine: add a field and an event in board-machine.ts, which board-store.ts runs. A second copy here goes stale when a late answer lands.';
+
 const restrictedSyntax = [
   ...testDatabaseEnvRule.slice(1),
   ...rejectVerifiedNudgeDeliveryAssertion.slice(1),
@@ -16,7 +24,38 @@ export default defineConfig([
     files: ['**/*.{js,mjs,cjs,jsx,ts,tsx}'],
     rules: {
       'react/no-danger': 'error',
-      'no-restricted-syntax': ['error', ...restrictedSyntax],
+      'no-restricted-syntax': ['error', ...restrictedSyntax, fenCast],
+    },
+  },
+  {
+    files: ['**/board-model.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...restrictedSyntax] },
+  },
+  {
+    files: ['**/games/*/move-entry.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react',
+              importNames: ['useState', 'useRef', 'useReducer'],
+              message: boardStateHooks,
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...restrictedSyntax,
+        fenCast,
+        {
+          selector:
+            "MemberExpression[object.name='React'][property.name=/^(useState|useRef|useReducer)$/]",
+          message: boardStateHooks,
+        },
+      ],
     },
   },
   {
@@ -26,6 +65,7 @@ export default defineConfig([
       'no-restricted-syntax': [
         'error',
         ...restrictedSyntax,
+        fenCast,
         {
           selector:
             'Literal[value=/127[.]0[.]0[.]1:[0-9]/], TemplateElement[value.cooked=/127[.]0[.]0[.]1:[0-9]/]',
@@ -44,6 +84,8 @@ export default defineConfig([
     rules: {
       'no-restricted-syntax': [
         'error',
+        ...restrictedSyntax,
+        fenCast,
         {
           selector:
             "JSXOpeningElement[name.name='img']:not(:has(JSXAttribute[name.name='loading']))",
