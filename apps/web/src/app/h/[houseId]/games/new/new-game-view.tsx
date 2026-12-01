@@ -1,3 +1,4 @@
+import Link from 'next/link';
 /* eslint-disable @next/next/no-img-element -- Native images avoid Next/Image inline styles under strict CSP. */
 import type { HouseHome } from '@between-moves/domain';
 import knightsDuel from '@/app/_art/knights-duel.webp';
@@ -54,17 +55,17 @@ export function NewGameView({
                 ? 'Open a Season to set the table.'
                 : 'Ask the Owner or a Steward to open the next Season.'}
             </p>
-            <a className="house-status__action new-game-closed__action" href={`${base}/season`}>
+            <Link className="house-status__action new-game-closed__action" href={`${base}/season`}>
               {canPublishCharter ? 'Open a Season' : 'See the Season'}
-            </a>
+            </Link>
           </section>
         ) : opponents.length === 0 ? (
           <section className="new-game-closed" aria-labelledby="new-game-alone-title">
             <h2 id="new-game-alone-title">You need someone to play</h2>
             <p>You are the only Member so far. Invite a friend, then come back to set the board.</p>
-            <a className="house-status__action new-game-closed__action" href={`${base}/members`}>
+            <Link className="house-status__action new-game-closed__action" href={`${base}/members`}>
               Invite a Member
-            </a>
+            </Link>
           </section>
         ) : (
           <NewGameForm
