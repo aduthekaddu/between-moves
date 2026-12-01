@@ -3,12 +3,12 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { AppMasthead } from '../../../_components/app-masthead';
-import { getConfig } from '../../../../config';
-import { getNightHostCandidates } from '../../../../modules/nights/lifecycle';
-import { getHouseHome } from '../../../../server/house-home';
-import { getHouseSeason, getLastClosedSeason } from '../../../../server/seasons';
-import { getScheduledNights } from '../../../../server/nights';
-import { readStandingRows } from '../../../../modules/seasons/standings';
+import { getConfig } from '@/config';
+import { getNightHostCandidates } from '@/modules/nights/lifecycle';
+import { getHouseHome } from '@/server/house-home';
+import { getHouseSeason, getLastClosedSeason } from '@/server/seasons';
+import { getScheduledNights } from '@/server/nights';
+import { readStandingRows } from '@/modules/seasons/standings';
 import { houseLocalDate } from '@between-moves/domain';
 import { SeasonView } from './season-view';
 

@@ -2,10 +2,10 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { getConfig } from '../../../../../config';
-import { getViewerNightAttendance } from '../../../../../modules/nights/attendance';
-import { getHouseChat, serializeHouseChatSnapshot } from '../../../../../modules/nights/chat';
-import { getNightRail, serializeNightRailSnapshot } from '../../../../../modules/nights/rail';
+import { getConfig } from '@/config';
+import { getViewerNightAttendance } from '@/modules/nights/attendance';
+import { getHouseChat, serializeHouseChatSnapshot } from '@/modules/nights/chat';
+import { getNightRail, serializeNightRailSnapshot } from '@/modules/nights/rail';
 import { NightRailView } from './night-rail-view';
 
 export const dynamic = 'force-dynamic';

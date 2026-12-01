@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { getConfig } from '../../../../config';
-import { readHousePuzzles } from '../../../../modules/stories/puzzles';
+import { getConfig } from '@/config';
+import { readHousePuzzles } from '@/modules/stories/puzzles';
 import { PuzzleReview } from './puzzle-review';
 
 export const dynamic = 'force-dynamic';
