@@ -35,14 +35,12 @@ export { UNDO_WINDOW_MS };
 /** An open correspondence board re-reads the canonical Game this often while visible. */
 const CORRESPONDENCE_REFRESH_MS = 60_000;
 
-/** A live board whose stream is down polls this often, so a Move still arrives at once. */
-const LIVE_POLL_MS = 3_000;
-
 /**
- * A live board whose stream is open reads this often for an event it missed, such as one that came
- * while a read was out (#137).
+ * An active live board reads the Game this often, open stream or not. Realtime fan-out is
+ * process-local, so an open stream does not prove the next event arrives (#149), and a late Move
+ * costs the player clock time. Do not lengthen this before delivery is cross-instance.
  */
-const LIVE_BACKUP_POLL_MS = 15_000;
+const LIVE_POLL_MS = 3_000;
 
 const noSquares: ReadonlySet<ChessSquare> = new Set();
 
@@ -92,7 +90,7 @@ export function MoveEntry({
   const now = useMinuteClock();
   const [state, store] = useBoardStore(houseId, gameId, initial, sound.play);
   const { dispatch } = store;
-  const { snapshot: position, selection, live, stream } = state;
+  const { snapshot: position, selection, live } = state;
   const liveViewport = useSyncExternalStore(
     subscribeToLiveViewport,
     () => window.matchMedia(LIVE_VIEWPORT).matches,
@@ -141,20 +139,19 @@ export function MoveEntry({
     refocus(); // Replace the SSR snapshot after hydration, including any delivery delay.
     window.addEventListener('focus', refocus);
     document.addEventListener('visibilitychange', refocus);
+    const timer =
+      position.state === 'active'
+        ? window.setInterval(
+            () => dispatch({ type: 'reconcileWanted', background: true }),
+            LIVE_POLL_MS,
+          )
+        : undefined;
     return () => {
       window.removeEventListener('focus', refocus);
       document.removeEventListener('visibilitychange', refocus);
+      window.clearInterval(timer);
     };
-  }, [dispatch, live]);
-
-  useEffect(() => {
-    if (!live || position.state !== 'active') return;
-    const timer = window.setInterval(
-      () => dispatch({ type: 'reconcileWanted', background: true }),
-      stream === 'open' ? LIVE_BACKUP_POLL_MS : LIVE_POLL_MS,
-    );
-    return () => window.clearInterval(timer);
-  }, [dispatch, live, position.state, stream]);
+  }, [dispatch, live, position.state]);
 
   useEffect(() => {
     if (live || position.state !== 'active') return;
@@ -178,7 +175,6 @@ export function MoveEntry({
     let renewal: ReturnType<typeof setTimeout> | undefined;
     const subscribe = async () => {
       source?.close();
-      dispatch({ type: 'streamClosed' });
       try {
         const response = await fetch(
           `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}/realtime-token`,
@@ -203,9 +199,7 @@ export function MoveEntry({
         source = new EventSource(
           `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}/live?token=${encodeURIComponent(issued.token)}`,
         );
-        source.onopen = () => dispatch({ type: 'streamOpened' });
-        // The browser reconnects by itself; the poll covers the gap until it opens again.
-        source.onerror = () => dispatch({ type: 'streamClosed' });
+        source.onopen = () => dispatch({ type: 'reconcileWanted', background: true });
         source.onmessage = (event) => {
           try {
             const envelope: unknown = JSON.parse(event.data);
