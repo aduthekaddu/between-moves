@@ -252,10 +252,13 @@ ReadArrives(m) ==
      THEN IF Machine /\ m.ok /\ m.v > snap.v
           THEN /\ snap' = [v |-> m.v, p |-> m.p]
                /\ cmd' = RetryCleared(TRUE, m.v)
-               \* A failed sync is repaired by an earlier read that is as new as everything known.
+               \* A failed sync is repaired by an earlier read that is as new as everything known,
+               \* and so is a background read that follows the failure: it keeps reading, as a fresh
+               \* board's poll does, but no longer holds the board back.
                /\ sync' = IF sync.kind = "fresh" THEN sync
-                          ELSE IF sync.kind = "failed" /\ ~Kept(sync.ahead, [v |-> m.v, p |-> m.p]).has
-                          THEN Fresh(FALSE)
+                          ELSE IF (sync.kind = "failed" \/ (sync.kind = "stale" /\ sync.bg))
+                                  /\ ~Kept(sync.ahead, [v |-> m.v, p |-> m.p]).has
+                          THEN Fresh(sync.reading)
                           ELSE [sync EXCEPT !.ahead = Kept(sync.ahead, [v |-> m.v, p |-> m.p])]
                /\ UNCHANGED <<canon, drawn>>
           ELSE UNCHANGED <<snap, sync, cmd, canon, drawn>>

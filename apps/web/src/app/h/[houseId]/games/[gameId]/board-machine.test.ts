@@ -506,6 +506,124 @@ describe('board machine', () => {
     });
   });
 
+  describe('the status and the banner follow the same board after overlapping reads (#127)', () => {
+    const live = { ...start, mode: 'live' as const };
+    const landed = { ...afterE4, mode: 'live' as const };
+    const accepted = {
+      kind: 'accepted' as const,
+      move: {
+        ply: 1,
+        uci: 'e2e4',
+        san: 'e4',
+        fenAfter: afterE4.currentFen,
+        sideToMove: 'black' as const,
+        version: 1,
+      },
+    };
+
+    it('clears the failed read line when an earlier read lands the Move while a poll is out', () => {
+      const polling = run(initialBoardState(live), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'moveAnswered', requestId: 2, answer: accepted },
+        { type: 'readAnswered', requestId: 3, snapshot: null },
+        { type: 'reconcileWanted', background: true },
+      ]).state;
+      expect(boardAlert(polling)?.text).toContain('could not be refreshed');
+
+      const { state } = run(polling, [{ type: 'readAnswered', requestId: 1, snapshot: landed }]);
+      expect(boardAlert(state)).toBeNull();
+      expect(state.sync).toEqual({ kind: 'fresh', reading: 4 });
+      expect(state.message).toBe('Move accepted: e4. Black to move.');
+    });
+
+    it('says the Move was accepted when a later read brings the Move a failed send left retryable', () => {
+      const unsaved = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: live },
+      ]).state;
+      expect(unsaved.command.kind).toBe('retryable');
+      expect(unsaved.message).toBe('Your Move was not saved. White to move.');
+
+      const { state } = run(unsaved, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 3, snapshot: landed },
+      ]);
+      expect(state.command.kind).toBe('none');
+      expect(state.message).toBe('Move accepted: e4. Black to move.');
+      expect(boardAlert(state)).toBeNull();
+    });
+
+    it('tells the player when a different Move at the same ply drops the retry', () => {
+      const promotionStart = {
+        ...live,
+        currentFen: requireFen('4k3/P7/8/8/8/8/8/4K3 w - - 0 1'),
+      };
+      const knight: MoveEntryPosition = {
+        ...promotionStart,
+        currentFen: requireFen('N3k3/8/8/8/8/8/8/4K3 b - - 0 1'),
+        currentPly: 1,
+        sideToMove: 'black',
+        version: 1,
+        moves: [{ ply: 1, uci: 'a7a8n', san: 'a8=N' }],
+      };
+      const unsaved = run(initialBoardState(promotionStart), [
+        { type: 'dragStarted', square: 'a7' },
+        { type: 'pieceDropped', from: 'a7', to: 'a8', commandId: 'c1' },
+        { type: 'promotionChosen', piece: 'q', commandId: 'c1' },
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      ]).state;
+      expect(boardAlert(unsaved)).toMatchObject({ retry: true });
+
+      const { state } = run(unsaved, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: knight },
+      ]);
+      expect(state.command.kind).toBe('none');
+      expect(boardAlert(state)).toEqual({
+        text: "That position moved on. Here's the latest board.",
+        retry: false,
+        refresh: false,
+      });
+    });
+
+    it('does not say no answer when a read already showed the Move during the send and the check read fails', () => {
+      const checking = run(initialBoardState(live), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'readAnswered', requestId: 1, snapshot: landed },
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+      ]).state;
+      expect(boardAlert(checking)).toBeNull();
+
+      const { state } = run(checking, [{ type: 'readAnswered', requestId: 3, snapshot: null }]);
+      expect(state.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(boardAlert(state)?.text).toBe(
+        'The Move was saved, but the full Game could not be refreshed.',
+      );
+    });
+
+    it('does not say no answer when an earlier read shows the Move after the send timed out and the check read fails', () => {
+      const checking = run(initialBoardState(live), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 1, snapshot: landed },
+      ]).state;
+      expect(placement(checking)).toBe(e4Board);
+
+      const { state } = run(checking, [{ type: 'readAnswered', requestId: 3, snapshot: null }]);
+      expect(state.sync.kind).toBe('failed');
+      expect(state.message).toBe('Move accepted: e4. Refresh the Game before moving again.');
+      expect(boardAlert(state)).toEqual({
+        text: 'The Move was saved, but the full Game could not be refreshed.',
+        retry: false,
+        refresh: true,
+      });
+    });
+  });
+
   it('ignores late answers that bring nothing newer, and timers for other Moves', () => {
     const staged = run(initialBoardState(start), playE4).state;
     expect(run(staged, [{ type: 'readAnswered', requestId: 9, snapshot: start }]).state).toBe(

@@ -578,6 +578,127 @@ describe('live move entry', () => {
     expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
   });
 
+  describe('after overlapping reads the status line and the banner say the same thing (#127)', () => {
+    /** Holds every read until the test answers it, and a send until it fails or its deadline passes. */
+    function holdRequests() {
+      const deadlines = new Map<AbortSignal, () => void>();
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+        const controller = new AbortController();
+        deadlines.set(controller.signal, () =>
+          controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+        );
+        return controller.signal;
+      });
+      const reads: ((response: Response) => void)[] = [];
+      const sends: { signal: AbortSignal; fail: () => void }[] = [];
+      fetchMock.mockImplementation((_url: string, options?: RequestInit) => {
+        if (options?.method !== 'POST') {
+          return new Promise<Response>((resolve) => reads.push(resolve));
+        }
+        return new Promise<Response>((_resolve, reject) => {
+          const signal = options.signal!;
+          sends.push({ signal, fail: () => reject(new TypeError('Failed to fetch')) });
+          signal.addEventListener('abort', () => reject(signal.reason));
+        });
+      });
+      return {
+        reads,
+        sends,
+        timeOutSend: (index: number) => deadlines.get(sends[index]!.signal)!(),
+      };
+    }
+
+    it('drops the failed read line when an earlier read lands the Move while a poll is out', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      await mount();
+      const held = holdRequests();
+      await act(async () => vi.advanceTimersByTime(3000));
+      await proposeMove();
+      await act(async () => held.timeOutSend(0));
+      await act(async () => held.reads[1]!(json({}, 503)));
+      expect(alertText()).toContain(
+        'Your Move got no answer, and the Game could not be refreshed.',
+      );
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(held.reads).toHaveLength(3);
+      expect(buttonNamed('Refresh board')).toBeDefined();
+
+      await act(async () => held.reads[0]!(json(afterMove)));
+      expect(alertText()).toBeNull();
+      expect(container.textContent).not.toContain('Refresh board');
+      expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
+      await act(async () => held.reads[2]!(json(afterMove)));
+      expect(alertText()).toBeNull();
+    });
+
+    it('says the Move was accepted when a poll brings a Move the check read did not find', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      await mount();
+      const held = holdRequests();
+      await proposeMove();
+      await act(async () => held.timeOutSend(0));
+      await act(async () => held.reads[0]!(json(initial)));
+      expect(liveStatus()).toBe('Your Move was not saved. White to move.');
+      expect(buttonNamed('Try again')).toBeDefined();
+
+      await act(async () => vi.advanceTimersByTime(3000));
+      await act(async () => held.reads[1]!(json(afterMove)));
+      expect(container.textContent).not.toContain('Try again');
+      expect(alertText()).toBeNull();
+      expect(liveStatus()).toBe('Move accepted: e4. Black to move.');
+    });
+
+    it('tells the player when a promotion from another tab at the same ply drops Try again', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const promoting: MoveEntryPosition = {
+        ...initial,
+        currentFen: requireFen('8/4P3/8/8/8/8/8/k6K w - - 0 1'),
+      };
+      fetchMock.mockResolvedValue(json(promoting));
+      await mount(promoting);
+      const held = holdRequests();
+      await click('[data-square="e7"]');
+      await click('[data-square="e8"]');
+      await act(async () => buttonNamed('Queen').click());
+      await act(async () => held.sends[0]!.fail());
+      expect(alertText()).toContain("Your last change wasn't saved");
+      expect(buttonNamed('Try again')).toBeDefined();
+
+      await act(async () => vi.advanceTimersByTime(3000));
+      await act(async () =>
+        held.reads[0]!(
+          json({
+            ...promoting,
+            currentFen: requireFen('4N3/8/8/8/8/8/8/k6K b - - 0 1'),
+            currentPly: 1,
+            sideToMove: 'black',
+            version: 1,
+            moves: [{ ply: 1, uci: 'e7e8n', san: 'e8=N' }],
+          }),
+        ),
+      );
+      expect(container.textContent).not.toContain('Try again');
+      expect(alertText()).toBe("That position moved on. Here's the latest board.");
+    });
+
+    it('does not say no answer when an earlier read already showed the Move and the check read fails', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      await mount();
+      const held = holdRequests();
+      await act(async () => vi.advanceTimersByTime(3000));
+      await proposeMove();
+      await act(async () => held.reads[0]!(json(afterMove)));
+      await act(async () => held.timeOutSend(0));
+      await act(async () => held.reads[1]!(json({}, 503)));
+
+      expect(alertText()).toContain(
+        'The Move was saved, but the full Game could not be refreshed.',
+      );
+      expect(buttonNamed('Refresh board')).toBeDefined();
+      expect(liveStatus()).toBe('Move accepted: e4. Refresh the Game before moving again.');
+    });
+  });
+
   it('shows the newest board when a send fails after a refresh landed during it (#63)', async () => {
     const offered: MoveEntryPosition = {
       ...initial,
