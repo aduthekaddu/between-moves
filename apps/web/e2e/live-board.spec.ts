@@ -516,7 +516,12 @@ test.describe('[BM-042] live board', () => {
     await openGame(page);
     await page.route(`**${positionUrl()}`, (route) => route.fulfill({ status: 503, body: '{}' }));
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible();
+    await expect(
+      page.locator('span').filter({ hasText: 'Could not sync the Game. Refresh before moving.' }),
+    ).toBeVisible();
+    await expect(page.locator('p.visually-hidden[aria-live="polite"]')).toHaveText(
+      'Could not sync the Game. Refresh before moving.',
+    );
     await expect(page.locator('[role="gridcell"][aria-disabled="true"]')).toHaveCount(64);
     await page.unroute(`**${positionUrl()}`);
     await page.route(`**${positionUrl()}`, async (route) => {
@@ -530,7 +535,12 @@ test.describe('[BM-042] live board', () => {
     await page.getByRole('button', { name: 'Refresh board' }).click();
     await malformedRead;
     await expect(page.getByRole('button', { name: 'Refresh board' })).toBeVisible();
-    await expect(page.getByText('Could not sync the Game. Refresh before moving.')).toBeVisible();
+    await expect(
+      page.locator('span').filter({ hasText: 'Could not sync the Game. Refresh before moving.' }),
+    ).toBeVisible();
+    await expect(page.locator('p.visually-hidden[aria-live="polite"]')).toHaveText(
+      'Could not sync the Game. Refresh before moving.',
+    );
     await page.unroute(`**${positionUrl()}`);
     await page.getByRole('button', { name: 'Refresh board' }).click();
     await expect(page.getByText('Your move', { exact: true })).toBeVisible();
