@@ -130,6 +130,21 @@ function withContents(overrides: Partial<ClosingBookContents>): HouseClosingBook
 }
 
 describe('Closing Book view', () => {
+  it('[BM-019] ends the cover dates four House-calendar weeks after the start across a clock change', () => {
+    const html = render({
+      ...withContents({
+        season: {
+          ...contents.season,
+          startsAt: '2026-10-09T23:00:00.000Z',
+          endsAt: '2026-11-06T23:00:00.000Z',
+        },
+      }),
+      timeZone: 'Europe/London',
+    });
+
+    expect(html).toContain('10 Oct – 7 Nov 2026');
+  });
+
   it('[BM-048] binds the cover with the House, Season dates, leader, and totals', () => {
     const html = render(shelf());
 

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import {
   openSeason,
+  problemMessage,
   type ProblemDetails,
   type SeasonOpening,
   type SeasonOpeningProgress,
@@ -12,11 +13,13 @@ import {
 /** [BM-019] Open a four-week Season with the Season page's starting values, in one press. */
 export function OpenSeasonButton({
   houseId,
+  timeZone,
   opening,
   progress: initialProgress,
   primary,
 }: {
   readonly houseId: string;
+  readonly timeZone: string;
   readonly opening: SeasonOpening;
   readonly progress: SeasonOpeningProgress;
   readonly primary: boolean;
@@ -25,7 +28,10 @@ export function OpenSeasonButton({
   const [draftIdempotencyKey] = useState(() => crypto.randomUUID());
   const [progress, setProgress] = useState(initialProgress);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    readonly message: string;
+    readonly pickDate: boolean;
+  } | null>(null);
 
   async function open() {
     setPending(true);
@@ -33,6 +39,7 @@ export function OpenSeasonButton({
     try {
       await openSeason({
         houseId,
+        timeZone,
         opening,
         progress,
         draftIdempotencyKey,
@@ -40,7 +47,11 @@ export function OpenSeasonButton({
       });
       router.refresh();
     } catch (failure) {
-      setError((failure as ProblemDetails).detail ?? 'The Season did not open. Try again.');
+      const problem = failure as ProblemDetails;
+      setError({
+        message: problemMessage(problem) ?? 'The Season did not open. Try again.',
+        pickDate: problem.errors?._form !== undefined,
+      });
       setPending(false);
     }
   }
@@ -55,7 +66,19 @@ export function OpenSeasonButton({
       >
         {pending ? 'Opening the Season…' : 'Open the Season'}
       </button>
-      {error === null ? null : <p role="alert">{error}</p>}
+      {error === null ? null : (
+        <p role="alert">
+          {error.message}
+          {error.pickDate ? (
+            <>
+              {' '}
+              <a href={`/h/${encodeURIComponent(houseId)}/season`}>
+                Choose the date on the Season page.
+              </a>
+            </>
+          ) : null}
+        </p>
+      )}
     </div>
   );
 }

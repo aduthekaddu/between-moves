@@ -1,0 +1,331 @@
+import type {
+  HouseChatSnapshotResponse,
+  NightPresenceCommandBody,
+  NightPresenceResponse,
+  NightRailSnapshotResponse,
+  RealtimeTokenResponse,
+} from '@between-moves/contracts';
+import { NIGHT_CHAT_POSTED_TOPIC } from '@between-moves/domain';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  retainNewerPresence,
+  startNightRailLive,
+  type NightRailLiveSource,
+} from './night-rail-live';
+
+const ada = {
+  clientId: '01941f29-7c00-7000-8000-000000000101',
+  displayName: 'Ada',
+  signature: 'a'.repeat(43),
+};
+const bea = {
+  clientId: '01941f29-7c00-7000-8000-000000000102',
+  displayName: 'Bea',
+  signature: 'b'.repeat(43),
+};
+const boardId = '01941f29-7c00-7000-8000-000000000801';
+
+const rail: NightRailSnapshotResponse = {
+  houseId: '01941f29-7c00-7000-8000-000000000201',
+  nightId: '01941f29-7c00-7000-8000-000000000901',
+  seasonId: '01941f29-7c00-7000-8000-000000000701',
+  state: 'live',
+  scheduledStart: '2026-09-04T14:00:00.000Z',
+  scheduledEnd: '2026-09-04T16:00:00.000Z',
+  startedAt: '2026-09-04T14:00:00.000Z',
+  endedAt: null,
+  nightSequence: '1',
+  presence: [],
+  presenceCount: 0,
+  activeBoards: [
+    {
+      gameId: boardId,
+      sequence: '1',
+      currentFen: '8/8/8/8/4P3/8/8/8 b - - 0 1',
+      currentPly: 1,
+      sideToMove: 'black',
+      lastSan: 'e4',
+      white: { membershipId: '01941f29-7c00-7000-8000-000000000621', name: 'Ada' },
+      black: { membershipId: '01941f29-7c00-7000-8000-000000000623', name: 'Bea' },
+    },
+  ],
+  recentResults: [],
+};
+
+const chat: HouseChatSnapshotResponse = {
+  houseId: rail.houseId,
+  nightId: rail.nightId,
+  chatSequence: '1',
+  currentMembershipId: '01941f29-7c00-7000-8000-000000000621',
+  canModerate: false,
+  messages: [
+    {
+      id: '01941f29-7c00-7000-8000-000000000811',
+      membershipId: '01941f29-7c00-7000-8000-000000000623',
+      authorDisplayName: 'Bea',
+      body: 'Already durable',
+      sequence: '1',
+      createdAt: '2026-09-18T14:00:00.000Z',
+    },
+  ],
+};
+
+const caughtUp = {
+  id: '01941f29-7c00-7000-8000-000000000813',
+  membershipId: '01941f29-7c00-7000-8000-000000000621',
+  authorDisplayName: 'Ada',
+  body: 'Caught up',
+  sequence: '3',
+  createdAt: '2026-09-18T14:03:00.000Z',
+};
+const durableChat: HouseChatSnapshotResponse = {
+  ...chat,
+  chatSequence: '3',
+  messages: [...chat.messages, caughtUp],
+};
+
+const identity: RealtimeTokenResponse = {
+  token: 't'.repeat(32),
+  expiresAt: new Date(Date.now() + 120_000).toISOString(),
+  clientId: ada.clientId,
+  publicKey: 'public-key',
+  channels: { night: 'n'.repeat(16), games: [] },
+  presence: ada,
+};
+
+function liveSession(initialChat?: HouseChatSnapshotResponse) {
+  const presenceListeners = new Set<(event: MessageEvent<string>) => void>();
+  const windowListeners = new Map<'pagehide' | 'pageshow', () => void>();
+  const close = vi.fn();
+  const source: NightRailLiveSource = {
+    onopen: null,
+    onmessage: null,
+    addEventListener: (_type, listener) => presenceListeners.add(listener),
+    removeEventListener: (_type, listener) => presenceListeners.delete(listener),
+    close,
+  };
+  const requests = {
+    mintToken: vi.fn(async () => identity),
+    changePresence: vi.fn(
+      async (command: NightPresenceCommandBody): Promise<NightPresenceResponse> =>
+        command.kind === 'enter'
+          ? { presence: [ada], presenceCount: 1 }
+          : { presence: [], presenceCount: 0 },
+    ),
+    refetchChat: vi.fn(async () => durableChat),
+    refetchRail: vi.fn(async (): Promise<NightRailSnapshotResponse> => rail),
+  };
+  const connect = vi.fn(() => source);
+  const onLive = vi.fn();
+  let snapshot = rail;
+  let currentChat = initialChat;
+  const stop = startNightRailLive({
+    connect,
+    browserWindow: {
+      addEventListener: (type, listener) => windowListeners.set(type, listener),
+      removeEventListener: (type, listener) => {
+        if (windowListeners.get(type) === listener) windowListeners.delete(type);
+      },
+    },
+    requests,
+    readSnapshot: () => snapshot,
+    updateSnapshot: (update) => {
+      snapshot = update(snapshot);
+    },
+    readChat: () => currentChat,
+    applyChat: (incoming) => {
+      currentChat = incoming;
+    },
+    onLive,
+  });
+  return {
+    stop,
+    connect,
+    close,
+    requests,
+    onLive,
+    get snapshot() {
+      return snapshot;
+    },
+    get chat() {
+      return currentChat;
+    },
+    open() {
+      source.onopen?.(new Event('open'));
+    },
+    message(data: string) {
+      source.onmessage?.(new MessageEvent<string>('message', { data }));
+    },
+    event(topic: string, aggregateId: string, sequence: string, payload: object) {
+      this.message(JSON.stringify({ name: topic, sequence, data: { aggregateId, ...payload } }));
+    },
+    presence(presence: NightPresenceResponse) {
+      const event = new MessageEvent<string>('presence', { data: JSON.stringify(presence) });
+      for (const listener of presenceListeners) listener(event);
+    },
+    pagehide() {
+      windowListeners.get('pagehide')?.();
+    },
+  };
+}
+
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe('Night rail live session', () => {
+  it('[BM-039] does not let a stale rail refresh erase newer presence', () => {
+    const incoming = { ...rail, presence: [], presenceCount: 0 };
+    const latest = { ...rail, presence: [ada], presenceCount: 1 };
+
+    expect(retainNewerPresence(incoming, latest, 0, 1)).toMatchObject({
+      presence: latest.presence,
+      presenceCount: 1,
+    });
+    expect(retainNewerPresence(incoming, latest, 1, 1)).toBe(incoming);
+  });
+
+  it('[BM-039] enters presence once on one stream, then leaves and closes it on stop', async () => {
+    const session = liveSession();
+    await settle();
+
+    expect(session.connect).toHaveBeenCalledOnce();
+    expect(session.requests.mintToken).toHaveBeenCalledOnce();
+    expect(session.requests.changePresence).toHaveBeenCalledOnce();
+    expect(session.requests.changePresence).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'enter' }),
+    );
+    expect(session.snapshot.presence).toEqual([ada]);
+
+    session.presence({ presence: [ada, bea], presenceCount: 2 });
+    expect(session.snapshot.presenceCount).toBe(2);
+    expect(session.snapshot.activeBoards).toEqual(rail.activeBoards);
+    expect(session.close).not.toHaveBeenCalled();
+
+    session.stop();
+    expect(session.close).toHaveBeenCalledOnce();
+    expect(session.requests.changePresence).toHaveBeenCalledTimes(2);
+    expect(session.requests.changePresence).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'leave' }),
+      true,
+    );
+
+    session.presence({ presence: [], presenceCount: 0 });
+    session.pagehide();
+    await settle();
+    expect(session.snapshot.presenceCount).toBe(2);
+    expect(session.requests.changePresence).toHaveBeenCalledTimes(2);
+    expect(session.connect).toHaveBeenCalledOnce();
+  });
+
+  it('[BM-038] turns live on open at once when the Night has no chat', () => {
+    const session = liveSession();
+
+    session.open();
+
+    expect(session.onLive).toHaveBeenCalledOnce();
+    expect(session.requests.refetchChat).not.toHaveBeenCalled();
+    session.stop();
+  });
+
+  it('[BM-040] turns live on open only after the durable chat read lands', async () => {
+    const session = liveSession(chat);
+
+    session.open();
+    expect(session.onLive).not.toHaveBeenCalled();
+    await settle();
+
+    expect(session.requests.refetchChat).toHaveBeenCalledOnce();
+    expect(session.chat).toEqual(durableChat);
+    expect(session.onLive).toHaveBeenCalledOnce();
+    session.stop();
+  });
+
+  it('[BM-040] retries the durable chat read every 30 seconds until stop', async () => {
+    vi.useFakeTimers();
+    try {
+      const session = liveSession(chat);
+      session.requests.refetchChat.mockRejectedValue(new Error('offline'));
+
+      session.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.requests.refetchChat).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(session.requests.refetchChat).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(session.requests.refetchChat).toHaveBeenCalledTimes(2);
+
+      session.stop();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(session.requests.refetchChat).toHaveBeenCalledTimes(2);
+      expect(session.onLive).not.toHaveBeenCalled();
+      expect(session.chat).toEqual(chat);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[BM-038] [BM-040] sends rail events to the rail and chat events to chat', async () => {
+    const session = liveSession(chat);
+    await settle();
+
+    session.event('game.move-accepted', boardId, '2', {
+      ply: 2,
+      san: 'e5',
+      fenAfter: '8/8/8/4p3/4P3/8/8/8 w - - 0 2',
+      sideToMove: 'white',
+    });
+    session.message('not json');
+    session.event(NIGHT_CHAT_POSTED_TOPIC, caughtUp.id, '1', {
+      nightId: chat.nightId,
+      messageId: caughtUp.id,
+      membershipId: caughtUp.membershipId,
+      authorDisplayName: caughtUp.authorDisplayName,
+      body: caughtUp.body,
+      createdAt: caughtUp.createdAt,
+      chatSequence: caughtUp.sequence,
+    });
+    await settle();
+
+    expect(session.snapshot.activeBoards[0]).toMatchObject({
+      sequence: '2',
+      lastSan: 'e5',
+      sideToMove: 'white',
+    });
+    expect(session.snapshot.nightSequence).toBe('1');
+    expect(session.requests.refetchRail).not.toHaveBeenCalled();
+    expect(session.requests.refetchChat).toHaveBeenCalledOnce();
+    expect(session.chat).toEqual(durableChat);
+    session.stop();
+  });
+
+  it('[BM-039] keeps presence that arrived while a rail repair was in flight', async () => {
+    const session = liveSession();
+    await settle();
+    let finishRepair: (snapshot: NightRailSnapshotResponse) => void = () => undefined;
+    session.requests.refetchRail.mockImplementation(
+      () =>
+        new Promise<NightRailSnapshotResponse>((resolve) => {
+          finishRepair = resolve;
+        }),
+    );
+
+    session.event('game.move-accepted', boardId, '9', {
+      ply: 9,
+      san: 'Nf3',
+      fenAfter: '8/8/8/8/8/5N2/8/8 b - - 1 5',
+      sideToMove: 'black',
+    });
+    await settle();
+    expect(session.requests.refetchRail).toHaveBeenCalledOnce();
+
+    session.presence({ presence: [ada, bea], presenceCount: 2 });
+    finishRepair({ ...rail, nightSequence: '2', presence: [], presenceCount: 0 });
+    await settle();
+
+    expect(session.snapshot.nightSequence).toBe('2');
+    expect(session.snapshot.presence).toEqual([ada, bea]);
+    expect(session.snapshot.presenceCount).toBe(2);
+    session.stop();
+  });
+});

@@ -1,6 +1,7 @@
 import {
   DomainError,
   isWithinSeasonScoreCap,
+  seasonScoreAwardRule,
   SEASON_RESULT_RECORDED_TOPIC,
   type AuthorizationContext,
   type CompletedGameScoringSource,
@@ -40,12 +41,6 @@ interface StandingRow extends QueryResultRow {
   readonly points: unknown;
 }
 
-const capPolicy = {
-  games: { cap: 8, countedKinds: ['game_played', 'game_win', 'game_draw'] },
-  nights: { cap: 4, countedKinds: ['night_attendance'] },
-  puzzles: { cap: 2, countedKinds: ['puzzle_published'] },
-} as const;
-
 function stringValue(value: unknown, field: string): string {
   if (typeof value !== 'string') throw new Error(`Invalid Season scoring ${field}`);
   return value;
@@ -66,26 +61,24 @@ function dateValue(value: unknown, field: string): Date {
   return value;
 }
 
-function sourceKind(value: unknown): SeasonScoreSourceKind {
-  if (
+function isSourceKind(value: unknown): value is SeasonScoreSourceKind {
+  return (
     value === 'game_played' ||
     value === 'game_win' ||
     value === 'game_draw' ||
     value === 'night_attendance' ||
     value === 'puzzle_published'
-  ) {
-    return value;
-  }
-  throw new Error('Invalid Season scoring source kind');
+  );
 }
 
 function parseLedger(row: LedgerRow): SeasonScoreLedgerEntry {
+  if (!isSourceKind(row.source_kind)) throw new Error('Invalid Season scoring source kind');
   return {
     id: stringValue(row.id, 'ledger id'),
     houseId: stringValue(row.house_id, 'House id'),
     seasonId: stringValue(row.season_id, 'Season id'),
     membershipId: stringValue(row.membership_id, 'membership id'),
-    sourceKind: sourceKind(row.source_kind),
+    sourceKind: row.source_kind,
     sourceKey: stringValue(row.source_key, 'source key'),
     points: integerValue(row.points, 'points'),
     createdAt: dateValue(row.created_at, 'creation time'),
@@ -93,13 +86,12 @@ function parseLedger(row: LedgerRow): SeasonScoreLedgerEntry {
 }
 
 function validateCandidate(entry: SeasonScoreLedgerCandidate): void {
-  const policy = capPolicy[entry.capKind];
-  const expectedPoints =
-    entry.sourceKind === 'game_win' ? 3 : entry.sourceKind === 'game_draw' ? 2 : 1;
+  const rule = isSourceKind(entry.sourceKind) ? seasonScoreAwardRule(entry.sourceKind) : undefined;
   if (
-    entry.cap !== policy.cap ||
-    !(policy.countedKinds as readonly string[]).includes(entry.sourceKind) ||
-    entry.points !== expectedPoints ||
+    rule === undefined ||
+    entry.capKind !== rule.capKind ||
+    entry.cap !== rule.cap ||
+    entry.points !== rule.points ||
     entry.sourceId.length === 0 ||
     entry.sourceKey.length === 0 ||
     entry.capSourceKey.length === 0
@@ -214,17 +206,17 @@ async function appendGroup(
   );
   if (existing.rowCount !== 0) return { outcome: 'duplicate', entries: [] };
 
-  const policy = capPolicy[first.capKind];
   if (first.capKind === 'games') {
     const ordinal = await gameSourceOrdinal(client, houseId, seasonId, first);
-    if (!isWithinSeasonScoreCap('games', ordinal)) return { outcome: 'capped', entries: [] };
+    if (!isWithinSeasonScoreCap(first.capKind, ordinal)) return { outcome: 'capped', entries: [] };
   } else {
     const count = await client.query<{ count: number }>(
       `select count(*)::int as count from season_score_ledger
-        where season_id=$1 and membership_id=$2 and source_kind=any($3::text[])`,
-      [seasonId, first.membershipId, policy.countedKinds],
+        where season_id=$1 and membership_id=$2 and source_kind=$3`,
+      [seasonId, first.membershipId, first.sourceKind],
     );
-    if ((count.rows[0]?.count ?? 0) >= policy.cap) return { outcome: 'capped', entries: [] };
+    const ordinal = (count.rows[0]?.count ?? 0) + 1;
+    if (!isWithinSeasonScoreCap(first.capKind, ordinal)) return { outcome: 'capped', entries: [] };
   }
 
   const inserted: SeasonScoreLedgerEntry[] = [];
