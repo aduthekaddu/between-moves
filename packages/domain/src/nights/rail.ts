@@ -10,7 +10,7 @@ export const RAIL_RECENT_RESULT_LIMIT = 8;
 
 export const GAME_MOVE_ACCEPTED_TOPIC = 'game.move-accepted';
 export const GAME_COMPLETED_TOPIC = 'game.completed';
-/** [BM-028] [DR-DRAW-02] A draw offer was made or declined; the board itself is unchanged. */
+/** [DR-DRAW-02] A draw offer was made or declined; the board itself is unchanged. */
 export const GAME_DRAW_OFFER_CHANGED_TOPIC = 'game.draw-offer-changed';
 
 /** Every Game aggregate event delivered to a Game's realtime channel, in one place. */
@@ -62,7 +62,7 @@ export interface NightRailResult {
   readonly black: NightRailPlayer;
 }
 
-/** [BM-038] [BM-039] Durable rail data combined with ephemeral signed presence. */
+/** Durable rail data combined with ephemeral signed presence. */
 export interface NightRailSnapshot {
   readonly houseId: string;
   readonly nightId: string;
@@ -249,7 +249,7 @@ function applyNight(
 }
 
 /**
- * [BM-028] A draw offer shares the Game's event sequence but changes nothing on the rail, so
+ * A draw offer shares the Game's event sequence but changes nothing on the rail, so
  * the board only advances its sequence; otherwise the next Move would look like a gap.
  */
 function applyDrawOfferChanged(
@@ -273,7 +273,7 @@ function applyDrawOfferChanged(
   };
 }
 
-/** [BM-038] Apply a sequenced realtime event, or signal a gap that needs a durable re-read. */
+/** Apply a sequenced realtime event, or signal a gap that needs a durable re-read. */
 export function applyRailRealtimeEvent(
   snapshot: NightRailSnapshot,
   event: RailRealtimeEvent,
@@ -289,7 +289,7 @@ export function applyRailRealtimeEvent(
 export type NightRailReadOrder = 'same-or-newer' | 'older' | 'mixed';
 
 /**
- * [BM-038] Order a rail read against the rail on screen by the Night sequence and every Game
+ * Order a rail read against the rail on screen by the Night sequence and every Game
  * sequence both hold. A Game only the read holds is news the screen lacks, so it counts as ahead.
  * A mixed read is ahead on one part and behind on another, so neither side is whole.
  */
@@ -308,7 +308,7 @@ export function compareNightRailReads(
   return ahead ? 'mixed' : 'older';
 }
 
-/** [BM-038] Night aggregate sequence committed with start/end outbox events. */
+/** Night aggregate sequence committed with start/end outbox events. */
 export function nightSequenceForState(state: NightState): bigint {
   if (state === 'ended') return 2n;
   if (state === 'live') return 1n;
@@ -320,7 +320,7 @@ export type RepairRailRealtimeEventResult = {
   readonly outcome: 'applied' | 'ignored' | 'repaired';
 };
 
-/** [BM-038] Apply the next sequence, or replace the snapshot from a durable read on a gap. */
+/** Apply the next sequence, or replace the snapshot from a durable read on a gap. */
 export async function applyRailRealtimeEventOrRepair(
   snapshot: NightRailSnapshot,
   event: RailRealtimeEvent,

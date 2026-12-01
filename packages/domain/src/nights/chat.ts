@@ -14,7 +14,7 @@ export const CHAT_REALTIME_TOPICS = [NIGHT_CHAT_POSTED_TOPIC, NIGHT_CHAT_DELETED
 
 export type ChatRealtimeTopic = (typeof CHAT_REALTIME_TOPICS)[number];
 
-/** [BM-040] [DR-CHAT-02] Enforce the plain-text House-chat storage bound. */
+/** [DR-CHAT-02] Enforce the plain-text House-chat storage bound. */
 export function validateHouseChatBody(body: string): string {
   const length = [...body].length;
   if (length < 1 || length > MAX_HOUSE_CHAT_LENGTH) {
@@ -199,7 +199,7 @@ function applyDeleted(
   };
 }
 
-/** [BM-040] Apply the next chat event, or signal a gap that needs a durable re-read. */
+/** Apply the next chat event, or signal a gap that needs a durable re-read. */
 export function applyChatRealtimeEvent(
   snapshot: HouseChatSnapshot,
   event: ChatRealtimeEvent,
@@ -218,7 +218,7 @@ export type RepairChatRealtimeEventResult = {
   readonly outcome: 'applied' | 'ignored' | 'repaired';
 };
 
-/** [BM-040] Apply the next chat sequence, or replace from a durable read on a gap. */
+/** Apply the next chat sequence, or replace from a durable read on a gap. */
 export async function applyChatRealtimeEventOrRepair(
   snapshot: HouseChatSnapshot,
   event: ChatRealtimeEvent,
@@ -230,7 +230,7 @@ export async function applyChatRealtimeEventOrRepair(
   return { snapshot: await readFresh(), outcome: 'repaired' };
 }
 
-/** [BM-040] Keep a newer durable snapshot when a reconnect read races a live apply. */
+/** Keep a newer durable snapshot when a reconnect read races a live apply. */
 export function retainNewerHouseChat(
   incoming: HouseChatSnapshot,
   current: HouseChatSnapshot,

@@ -3,7 +3,7 @@ import type { CorrespondenceClockPolicy } from './clock-policy';
 
 const MILLISECONDS_PER_HOUR = 60 * 60 * 1_000;
 
-/** [BM-025] [DR-CORR-01] Next correspondence deadline from a Game's snapshotted pace. */
+/** [DR-CORR-01] Next correspondence deadline from a Game's snapshotted pace. */
 export function nextMoveDueAt(now: Date, policy: CorrespondenceClockPolicy): Date {
   if (!Number.isInteger(policy.perMoveHours) || policy.perMoveHours <= 0) {
     throw new DomainError('validation_failed', 'Correspondence pace must be a positive hour count');
