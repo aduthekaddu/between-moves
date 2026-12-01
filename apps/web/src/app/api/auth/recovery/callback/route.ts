@@ -1,11 +1,8 @@
-import { getAuth } from '../../../../../server/auth';
-import {
-  completeAccountRecovery,
-  discardRecoveredSession,
-} from '../../../../../server/identity-recovery';
-import { getLogger } from '../../../../../server/logger';
-import { verifyMagicLinkPurpose } from '../../../../../server/magic-link-purpose';
-import { getConfig } from '../../../../../config';
+import { getAuth } from '@/server/auth';
+import { completeAccountRecovery, discardRecoveredSession } from '@/server/identity-recovery';
+import { getLogger } from '@/server/logger';
+import { verifyMagicLinkPurpose } from '@/server/magic-link-purpose';
+import { getConfig } from '@/config';
 import { createRecoveryCallbackHandler } from './handler';
 
 export const dynamic = 'force-dynamic';

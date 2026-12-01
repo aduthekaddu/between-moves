@@ -1,5 +1,5 @@
-import { acceptGameSeatCommandHandler } from '../../../../../../../server/game-seat-acceptance-handler';
-import { gameSeatAcceptanceHandlerDependencies } from '../../../../../../../server/games';
+import { acceptGameSeatCommandHandler } from '@/server/game-seat-acceptance-handler';
+import { gameSeatAcceptanceHandlerDependencies } from '@/server/games';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

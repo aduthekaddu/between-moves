@@ -1,4 +1,5 @@
 import type { Viewer } from '../identity';
+import { nightAttendanceSourceKey } from '../nights/attendance';
 import type { AuthorizationContext } from '../shared/authorization-context';
 import type { AuthorizeHouseAction } from '../houses/authorization';
 
@@ -10,6 +11,47 @@ export type SeasonScoreSourceKind =
   'game_played' | 'game_win' | 'game_draw' | 'night_attendance' | 'puzzle_published';
 
 export type SeasonScoreCapKind = 'games' | 'nights' | 'puzzles';
+
+export interface PointsRecipe {
+  readonly completedGame: number;
+  readonly win: number;
+  readonly draw: number;
+  readonly nightAttendance: number;
+  readonly publishedPuzzle: number;
+  readonly caps: {
+    readonly games: number;
+    readonly nights: number;
+    readonly puzzles: number;
+  };
+}
+
+export const FIXED_MVP_POINTS_RECIPE: PointsRecipe = {
+  completedGame: 1,
+  win: 2,
+  draw: 1,
+  nightAttendance: 1,
+  publishedPuzzle: 1,
+  caps: { games: 8, nights: 4, puzzles: 2 },
+};
+
+const awardRules = {
+  game_played: { points: FIXED_MVP_POINTS_RECIPE.completedGame, capKind: 'games' },
+  game_win: {
+    points: FIXED_MVP_POINTS_RECIPE.completedGame + FIXED_MVP_POINTS_RECIPE.win,
+    capKind: 'games',
+  },
+  game_draw: {
+    points: FIXED_MVP_POINTS_RECIPE.completedGame + FIXED_MVP_POINTS_RECIPE.draw,
+    capKind: 'games',
+  },
+  night_attendance: { points: FIXED_MVP_POINTS_RECIPE.nightAttendance, capKind: 'nights' },
+  puzzle_published: { points: FIXED_MVP_POINTS_RECIPE.publishedPuzzle, capKind: 'puzzles' },
+} as const satisfies Record<SeasonScoreSourceKind, { points: number; capKind: SeasonScoreCapKind }>;
+
+export function seasonScoreAwardRule(sourceKind: SeasonScoreSourceKind) {
+  const { points, capKind } = awardRules[sourceKind];
+  return { points, capKind, cap: FIXED_MVP_POINTS_RECIPE.caps[capKind] };
+}
 
 export interface SeasonScoreAward {
   readonly membershipId: string;
@@ -113,15 +155,14 @@ function gameAward(
   result: 'played' | 'win' | 'draw',
 ): SeasonScoreAward {
   const sourceKey = `game:${gameId}:${result}`;
+  const sourceKind = `game_${result}` as const;
   return {
     membershipId,
     sourceId: gameId,
-    sourceKind: result === 'win' ? 'game_win' : result === 'draw' ? 'game_draw' : 'game_played',
+    sourceKind,
     sourceKey,
     capSourceKey: sourceKey,
-    points: result === 'win' ? 3 : result === 'draw' ? 2 : 1,
-    capKind: 'games',
-    cap: 8,
+    ...seasonScoreAwardRule(sourceKind),
   };
 }
 
@@ -149,16 +190,14 @@ export function scoreCompletedGame(
 
 /** [BM-034] [DR-SCORE-05/08] Apply the fixed qualified-Night award. */
 export function nightAttendanceScore(nightId: string, membershipId: string): SeasonScoreAward {
-  const sourceKey = `night:${nightId}`;
+  const sourceKey = nightAttendanceSourceKey(nightId);
   return {
     membershipId,
     sourceId: nightId,
     sourceKind: 'night_attendance',
     sourceKey,
     capSourceKey: sourceKey,
-    points: 1,
-    capKind: 'nights',
-    cap: 4,
+    ...seasonScoreAwardRule('night_attendance'),
   };
 }
 
@@ -171,18 +210,13 @@ export function publishedPuzzleScore(puzzleId: string, membershipId: string): Se
     sourceKind: 'puzzle_published',
     sourceKey,
     capSourceKey: sourceKey,
-    points: 1,
-    capKind: 'puzzles',
-    cap: 2,
+    ...seasonScoreAwardRule('puzzle_published'),
   };
 }
 
 /** [BM-034] [DR-SCORE-04..06] Decide cap eligibility from a durable source ordinal. */
 export function isWithinSeasonScoreCap(capKind: SeasonScoreCapKind, ordinal: number): boolean {
-  const caps: Readonly<Record<SeasonScoreCapKind, number>> = {
-    games: 8,
-    nights: 4,
-    puzzles: 2,
-  };
-  return Number.isInteger(ordinal) && ordinal > 0 && ordinal <= caps[capKind];
+  return (
+    Number.isInteger(ordinal) && ordinal > 0 && ordinal <= FIXED_MVP_POINTS_RECIPE.caps[capKind]
+  );
 }

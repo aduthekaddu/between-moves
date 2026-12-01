@@ -1,5 +1,5 @@
-import { gameRealtimeDependencies } from '../../../../../../../modules/games/realtime';
-import { createGameRealtimeTokenHandler } from '../../../../../../../server/game-realtime-handler';
+import { gameRealtimeDependencies } from '@/modules/games/realtime';
+import { createGameRealtimeTokenHandler } from '@/server/game-realtime-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

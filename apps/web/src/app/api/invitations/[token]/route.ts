@@ -1,6 +1,6 @@
-import { inspectHouseInvitation } from '../../../../server/invitations';
-import { getInvitationRateLimit } from '../../../../server/rate-limit';
-import { requireViewer } from '../../../../server/viewer';
+import { inspectHouseInvitation } from '@/server/invitations';
+import { getInvitationRateLimit } from '@/server/rate-limit';
+import { requireViewer } from '@/server/viewer';
 import { createInspectInvitationRequestHandler } from './handler';
 
 export const dynamic = 'force-dynamic';
