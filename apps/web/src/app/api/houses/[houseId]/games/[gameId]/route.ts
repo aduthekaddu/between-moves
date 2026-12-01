@@ -1,7 +1,7 @@
 import type { GamePosition } from '@between-moves/domain';
 import { z } from 'zod';
-import { problemResponse } from '../../../../../../kernel/request';
-import { getGamePosition } from '../../../../../../modules/games/game-position';
+import { problemResponse } from '@/kernel/request';
+import { getGamePosition } from '@/modules/games/game-position';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

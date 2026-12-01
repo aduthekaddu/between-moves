@@ -10,8 +10,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 
 const houseId = '01941f29-7c00-7000-8000-000000000201';
 const seasonId = '01941f29-7c00-7000-8000-000000000703';
-const refusal =
-  'The first Night has already started. Choose a start date of 5 September 2026 or later.';
+const refusal = 'The first Night has already started. Choose a start date of 5 September 2026.';
 let container: HTMLDivElement;
 let root: Root;
 let fetchMock: ReturnType<typeof vi.fn>;

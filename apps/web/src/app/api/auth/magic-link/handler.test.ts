@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSignInRateLimit, InMemoryRateLimiter } from '../../../../kernel/rate-limit';
+import { createSignInRateLimit, InMemoryRateLimiter } from '@/kernel/rate-limit';
 import { createMagicLinkRequestHandler } from './handler';
 
 const url = 'https://app.example.test/api/auth/magic-link';

@@ -1,5 +1,5 @@
-import { nightLifecycleHandlerDependencies } from '../../../../../../../modules/nights/lifecycle';
-import { createRsvpNightHandler } from '../../../../../../../server/night-lifecycle-handler';
+import { nightLifecycleHandlerDependencies } from '@/modules/nights/lifecycle';
+import { createRsvpNightHandler } from '@/server/night-lifecycle-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

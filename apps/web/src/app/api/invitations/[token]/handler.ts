@@ -5,8 +5,8 @@ import {
   type InvitationPreview,
 } from '@between-moves/domain';
 import { z } from 'zod';
-import type { InvitationRateLimit } from '../../../../kernel/invitation-rate-limit';
-import { problemResponse as problem } from '../../../../kernel/request';
+import type { InvitationRateLimit } from '@/kernel/invitation-rate-limit';
+import { problemResponse as problem } from '@/kernel/request';
 
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const invitationProblemInstance = '/api/invitations/[token]';
