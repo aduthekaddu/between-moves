@@ -386,10 +386,13 @@ describe('live move entry', () => {
         : Promise.resolve(json(initial)),
     );
     await proposeMove();
-    expect(alertText()).toContain("Your last change wasn't saved");
+    expect(alertText()).toContain('Your last change could not be confirmed');
+    expect(alertText()).not.toContain("wasn't saved");
+    expect(liveStatus()).toBe('Your Move could not be confirmed. White to move.');
 
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(alertText()).toContain("Your last change wasn't saved");
+    expect(liveStatus()).toBe('Your Move was not saved. White to move.');
     await act(async () => buttonNamed('Try again').click());
     expect(posts().filter(([url]) => String(url).endsWith('/moves'))).toHaveLength(2);
   });
@@ -608,6 +611,22 @@ describe('live move entry', () => {
         timeOutSend: (index: number) => deadlines.get(sends[index]!.signal)!(),
       };
     }
+
+    it('shows one answer in the status line and the banner when a retry fails after a failed check', async () => {
+      await mount();
+      const held = holdRequests();
+      await proposeMove();
+      await act(async () => held.timeOutSend(0));
+      await act(async () => held.reads[0]!(json({}, 503)));
+      const noAnswer = 'Your Move got no answer, and the Game could not be refreshed.';
+      expect(alertText()).toContain(noAnswer);
+
+      await act(async () => buttonNamed('Try again').click());
+      await act(async () => held.sends[1]!.fail());
+      expect(alertText()).toContain(noAnswer);
+      expect(alertText()).not.toContain("wasn't saved");
+      expect(liveStatus()).toBe(noAnswer);
+    });
 
     it('drops the failed read line when an earlier read lands the Move while a poll is out', async () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -1156,10 +1175,12 @@ describe('correspondence move entry', () => {
     );
     await proposeMove();
     await act(async () => vi.advanceTimersByTime(UNDO_WINDOW_MS));
-    expect(alertText()).toContain("Your last change wasn't saved");
+    expect(alertText()).toContain('Your last change could not be confirmed');
+    expect(alertText()).not.toContain("wasn't saved");
 
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(alertText()).toContain('Could not sync the Game.');
+    expect(alertText()).not.toContain("wasn't saved");
 
     fetchMock.mockResolvedValue(json(correspondence));
     await act(async () => window.dispatchEvent(new Event('focus')));

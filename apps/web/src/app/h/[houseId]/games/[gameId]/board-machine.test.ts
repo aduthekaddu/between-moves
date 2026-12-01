@@ -662,6 +662,8 @@ describe('board machine', () => {
         .state;
     const sendsOf = (effects: readonly BoardEffect[]) =>
       effects.filter((effect) => effect.kind === 'sendMove');
+    const readsOf = (effects: readonly BoardEffect[]) =>
+      effects.filter((effect) => effect.kind === 'readGame');
 
     it('tells the player when a read that only shows a draw offer drops Try again', () => {
       const { state } = run(sendingWhilePolling(), [
@@ -684,12 +686,62 @@ describe('board machine', () => {
       expect(state.message).toBe('Move accepted: e4. Black to move.');
     });
 
-    it('says the Move was not saved, not that it is sending, when the send is unreachable', () => {
+    it('says the Move could not be confirmed, not that it is sending, when the send is unreachable', () => {
       const { state } = run(sendingWhilePolling(), [
         { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
       ]);
       expect(state.command.kind).toBe('retryable');
-      expect(state.message).toBe('Your Move was not saved. White to move.');
+      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+    });
+
+    it('says the Move was not saved only once a read that started after the failed send shows it missing', () => {
+      const failed = run(sendingWhilePolling(), [
+        { type: 'moveAnswered', requestId: 2, answer: { kind: 'unreachable' } },
+      ]).state;
+      const early = run(failed, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: live },
+      ]);
+      expect(readsOf(early.effects)).toEqual([{ kind: 'readGame', requestId: 3 }]);
+      expect(early.state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(boardAlert(early.state)?.text).toContain('could not be confirmed');
+
+      const late = run(early.state, [{ type: 'readAnswered', requestId: 3, snapshot: live }]);
+      expect(late.state.command.kind).toBe('retryable');
+      expect(late.state.message).toBe('Your Move was not saved. White to move.');
+      expect(boardAlert(late.state)).toEqual({
+        text: "Something went wrong. Your last change wasn't saved — try again.",
+        retry: true,
+        refresh: false,
+      });
+    });
+
+    it('does not call an unreachable send not saved in the banner either, until a read shows it missing', () => {
+      const { state } = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'unreachable' } },
+      ]);
+      expect(state.message).toBe('Your Move could not be confirmed. White to move.');
+      expect(boardAlert(state)).toEqual({
+        text: 'Something went wrong. Your last change could not be confirmed — try again.',
+        retry: true,
+        refresh: false,
+      });
+    });
+
+    it('gives the status and the banner one answer when a retry fails after a failed check', () => {
+      const { state } = run(initialBoardState(live), [
+        ...playE4,
+        { type: 'moveAnswered', requestId: 1, answer: { kind: 'timedOut' } },
+        { type: 'readAnswered', requestId: 2, snapshot: null },
+        { type: 'retryPressed' },
+        { type: 'moveAnswered', requestId: 3, answer: { kind: 'unreachable' } },
+      ]);
+      expect(state.command.kind).toBe('retryable');
+      expect(boardAlert(state)?.text).toBe(
+        'Your Move got no answer, and the Game could not be refreshed.',
+      );
+      expect(state.message).toBe(boardAlert(state)?.text);
     });
 
     it('resets the status when a read drops the retry of an unreachable send', () => {
