@@ -1,5 +1,5 @@
 import type { ClosedSeasonView, FinalSeasonStanding } from '@between-moves/domain';
-import { seasonDayLabel } from './season-opening';
+import { seasonDatesLabel, seasonDayLabel } from './season-opening';
 
 /** Format the score with a singular unit only for exactly one point. */
 export function pointsLabel(points: number): string {
@@ -41,9 +41,11 @@ export function StandingsBoard({
 export function FinalStandings({
   houseId,
   season,
+  timeZone,
 }: {
   readonly houseId: string;
   readonly season: ClosedSeasonView;
+  readonly timeZone: string;
 }) {
   return (
     <section className="season-final" aria-labelledby="season-final-title">
@@ -54,8 +56,8 @@ export function FinalStandings({
       </p>
       <h2 id="season-final-title">{season.title}</h2>
       <p className="season-final__dates">
-        {seasonDayLabel(season.startsAt)} – {seasonDayLabel(season.endsAt)}
-        {season.closedAt === null ? null : ` · closed ${seasonDayLabel(season.closedAt)}`}
+        {seasonDatesLabel(season.startsAt, timeZone)}
+        {season.closedAt === null ? null : ` · closed ${seasonDayLabel(season.closedAt, timeZone)}`}
       </p>
       {season.standings.length === 0 ? (
         <p>No Member scored this Season.</p>
