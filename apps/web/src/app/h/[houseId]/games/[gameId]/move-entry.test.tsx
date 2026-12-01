@@ -830,7 +830,8 @@ describe('live move entry', () => {
     snapshot = elsewhere;
     await act(async () => declined(json({ ok: true })));
     await act(async () => failMove(new TypeError('Failed to fetch')));
-    expect(container.textContent).toContain("Something went wrong. Your last change wasn't saved");
+    expect(alertText()).toBe("That position moved on. Here's the latest board.");
+    expect(container.textContent).not.toContain('Try again');
     expect(container.querySelector('[data-square="e3"]')?.getAttribute('aria-label')).toBe(
       'e3, white pawn',
     );

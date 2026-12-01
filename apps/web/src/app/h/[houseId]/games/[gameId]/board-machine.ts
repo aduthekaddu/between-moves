@@ -10,6 +10,7 @@ export const UNDO_WINDOW_MS = 5_000;
 const COULD_NOT_SYNC = 'Could not sync the Game. Refresh before moving.';
 const NOT_SAVED = "Something went wrong. Your last change wasn't saved — try again.";
 const MOVED_ON = "That position moved on. Here's the latest board.";
+const GAME_CHANGED = "That Game changed. Here's the latest board.";
 
 export interface SubmitCommand {
   readonly proposal: ChessMoveProposal;
@@ -576,6 +577,43 @@ function knownVersion(state: BoardState): number {
   return liveBoard(state).version;
 }
 
+/** A Move that did not get through can be sent again only while the Game still waits for it. */
+function stillOpen(snapshot: MoveEntryPosition, command: SubmitCommand): boolean {
+  return snapshot.state === 'active' && snapshot.currentPly <= command.expectedPly;
+}
+
+/** What to tell the player when the snapshot no longer takes the unsent Move. */
+function closedNotice(snapshot: MoveEntryPosition, command: SubmitCommand): string {
+  return snapshot.currentPly > command.expectedPly ? MOVED_ON : GAME_CHANGED;
+}
+
+/**
+ * A Move that did not get through: Try again while the Game still waits for it, else the notice
+ * that it does not. Either way the status line stops saying the Move is sending.
+ */
+function notSent(state: BoardState, command: SubmitCommand): BoardState {
+  const open = stillOpen(state.snapshot, command);
+  const next: BoardState = open
+    ? { ...state, command: { kind: 'retryable', command } }
+    : { ...state, notice: closedNotice(state.snapshot, command) };
+  return { ...next, message: settledMessage({ kind: 'unanswered', command }, next) };
+}
+
+/** A notice that a Move was not saved goes when the snapshot turns out to hold it. */
+function noticeAfter(notice: string, settle: Settle, snapshot: MoveEntryPosition): string {
+  return settle.kind === 'unanswered' && settledBy(settle, snapshot).kind === 'accepted'
+    ? ''
+    : notice;
+}
+
+function settledState(state: BoardState, settle: Settle): BoardState {
+  return {
+    ...state,
+    message: settledMessage(settle, state),
+    notice: noticeAfter(state.notice, settle, state.snapshot),
+  };
+}
+
 /**
  * Takes in a newer full snapshot: drops a stale selection, and slides a new arrival. A retry stays
  * until the Game moves on, because only then can the unsaved Move be out of date. When it goes, the
@@ -591,8 +629,12 @@ function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, backgroun
     next = { ...next, command: noCommand };
     if (held !== undefined) {
       next = { ...next, message: settledMessage({ kind: 'accepted', san: held.san }, next) };
-    } else if (snapshot.currentPly > command.expectedPly) {
-      next = { ...next, notice: MOVED_ON };
+    } else {
+      next = { ...next, notice: closedNotice(snapshot, command) };
+      // A check read that is still out writes the status line when it lands.
+      const checking = state.sync.kind !== 'fresh' && state.sync.settle !== null;
+      if (!checking)
+        next = { ...next, message: settledMessage({ kind: 'unanswered', command }, next) };
     }
   }
   const arrived = snapshot.moves.at(-1);
@@ -651,7 +693,7 @@ function readAnswered(
             : { kind: 'fresh', reading: null },
       };
       if (settle === null) return [repaired, effects];
-      return [{ ...repaired, message: settledMessage(settle, repaired) }, effects];
+      return [settledState(repaired, settle), effects];
     }
     return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
@@ -661,7 +703,14 @@ function readAnswered(
   if (snapshot === null || (ahead !== null && snapshot.version < ahead.version)) {
     const failed: BoardState = { ...state, sync: { kind: 'failed', settle, ahead: aheadOf(sync) } };
     if (settle === null) return [failed, []];
-    return [{ ...failed, message: notRefreshed(settle, state.snapshot).message }, []];
+    return [
+      {
+        ...failed,
+        message: notRefreshed(settle, state.snapshot).message,
+        notice: noticeAfter(failed.notice, settle, state.snapshot),
+      },
+      [],
+    ];
   }
 
   // An earlier read can already have brought a newer snapshot than this one.
@@ -675,7 +724,7 @@ function readAnswered(
     const [reading, read] = readAfterAnswer(landed, null, settle);
     return [reading, [...effects, ...read]];
   }
-  const settled = settle === null ? landed : { ...landed, message: settledMessage(settle, landed) };
+  const settled = settle === null ? landed : settledState(landed, settle);
   if (again === 'background') {
     const [reading, read] = startRead(settled, true);
     return [reading, [...effects, ...read]];
@@ -737,7 +786,7 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         ...answered,
         ownSlidePly: null,
         selection: noSelection,
-        notice: position === null ? "That Game changed. Here's the latest board." : MOVED_ON,
+        notice: position === null ? GAME_CHANGED : MOVED_ON,
       };
       if (position === null || position.version <= knownVersion(state)) {
         return readAfterAnswer(conflicted, ahead, null);
@@ -772,15 +821,12 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
         const accepted: Settle = { kind: 'accepted', san: held.san };
         return [{ ...answered, message: settledMessage(accepted, answered) }, []];
       }
-      return [{ ...answered, command: { kind: 'retryable', command: command.command } }, []];
+      return [notSent(answered, command.command), []];
     }
     case 'timedOut': {
       const held = heldMove(state.snapshot, command.command) !== undefined;
       const [checking, effects] = readAfterAnswer(
-        {
-          ...answered,
-          command: held ? noCommand : { kind: 'retryable', command: command.command },
-        },
+        held ? answered : notSent(answered, command.command),
         ahead,
         { kind: 'unanswered', command: command.command },
       );
