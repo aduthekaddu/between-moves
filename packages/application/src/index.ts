@@ -56,7 +56,10 @@ export {
   startNight,
 } from './nights';
 export {
+  createAnalysisRequestConsumer,
   createClosingBookConsumer,
+  dispatchAnalysisJob,
+  type AnalysisSubmission,
   publishHousePuzzle,
   readClosingBook,
   readCurrentGameReaction,
@@ -73,6 +76,7 @@ export {
   createNudgeDispatcher,
   createNudgeEmailConsumer,
   createOutboxDispatcher,
+  createOutboxRouter,
   createRealtimePublishConsumer,
   REALTIME_PUBLISH_TOPIC_SET,
   type DispatchSummary,

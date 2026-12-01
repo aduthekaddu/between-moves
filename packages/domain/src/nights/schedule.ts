@@ -78,38 +78,125 @@ export function houseLocalDateTimeToInstant(localDateTime: string, timeZone: str
   );
 }
 
-function addCalendarDays(
-  input: Pick<CalendarParts, 'year' | 'month' | 'day'>,
-  days: number,
-): Pick<CalendarParts, 'year' | 'month' | 'day'> {
+type CalendarDate = Pick<CalendarParts, 'year' | 'month' | 'day'>;
+
+const DAY_MS = 86_400_000;
+
+function addCalendarDays(input: CalendarDate, days: number): CalendarDate {
   const date = new Date(Date.UTC(input.year, input.month - 1, input.day + days));
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }
 
-/** [BM-020] [DR-SEASON-03] Expand a four-week House-local recurrence into UTC intervals. */
-export function materializeNightSchedule(input: {
-  readonly ids: readonly [string, string, string, string];
+function calendarDateText({ year, month, day }: CalendarDate): string {
+  const pad = (value: number, width: number) => String(value).padStart(width, '0');
+  return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
+}
+
+/** [BM-019] The `YYYY-MM-DD` date the House's own clock shows at `instant`. */
+export function houseLocalDate(instant: Date, timeZone: string): string {
+  return calendarDateText(zonedParts(instant, timeZone));
+}
+
+/**
+ * [BM-019] The first instant of a House-local `YYYY-MM-DD` date: its local midnight, or the end
+ * of the clock change when one skips midnight.
+ */
+export function houseDayStart(date: string, timeZone: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const midnightMs =
+    match === null
+      ? Number.NaN
+      : Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(midnightMs) || new Date(midnightMs).toISOString().slice(0, 10) !== date) {
+    throw new DomainError('validation_failed', 'Season start date is invalid');
+  }
+  // At most one clock change falls near a midnight, so the offsets two days either side are the
+  // only ones the day can start under. The earliest candidate still on `date` is its start.
+  const starts = [
+    offsetAt(midnightMs - 2 * DAY_MS, timeZone),
+    offsetAt(midnightMs + 2 * DAY_MS, timeZone),
+  ]
+    .map((offset) => midnightMs - offset)
+    .filter((instantMs) => houseLocalDate(new Date(instantMs), timeZone) === date);
+  if (starts.length === 0) {
+    throw new DomainError(
+      'validation_failed',
+      'Season start date does not exist in the House time zone',
+    );
+  }
+  return new Date(Math.min(...starts));
+}
+
+function firstNightDate(input: {
   readonly seasonStartsAt: Date;
-  readonly seasonEndsAt: Date;
   readonly recurrence: NightRecurrence;
   readonly timeZone: string;
-}): readonly MaterializedNight[] {
+}): { readonly date: CalendarDate; readonly start: Date } {
   const localStart = zonedParts(input.seasonStartsAt, input.timeZone);
   const localStartDay = new Date(
     Date.UTC(localStart.year, localStart.month - 1, localStart.day),
   ).getUTCDay();
-  let firstDate = addCalendarDays(localStart, (input.recurrence.weekday - localStartDay + 7) % 7);
   const [hour, minute] = input.recurrence.localTime.split(':').map(Number) as [number, number];
-  let firstStart = wallClockInstant({ ...firstDate, hour, minute }, input.timeZone);
-  if (firstStart < input.seasonStartsAt) {
-    firstDate = addCalendarDays(firstDate, 7);
-    firstStart = wallClockInstant({ ...firstDate, hour, minute }, input.timeZone);
+  let date = addCalendarDays(localStart, (input.recurrence.weekday - localStartDay + 7) % 7);
+  let start = wallClockInstant({ ...date, hour, minute }, input.timeZone);
+  if (start < input.seasonStartsAt) {
+    date = addCalendarDays(date, 7);
+    start = wallClockInstant({ ...date, hour, minute }, input.timeZone);
   }
+  return { date, start };
+}
 
+/** The earliest House-local start date, from the day of `publishedAt`, whose first Night is ahead. */
+function earliestOpeningDate(input: {
+  readonly publishedAt: Date;
+  readonly recurrence: NightRecurrence;
+  readonly timeZone: string;
+}): CalendarDate {
+  const today = zonedParts(input.publishedAt, input.timeZone);
+  const fromToday = firstNightDate({
+    ...input,
+    seasonStartsAt: houseDayStart(calendarDateText(today), input.timeZone),
+  });
+  return fromToday.start >= input.publishedAt ? today : addCalendarDays(today, 1);
+}
+
+function longDate({ year, month, day }: CalendarDate): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(Date.UTC(year, month - 1, day));
+}
+
+/**
+ * [BM-020] [DR-SEASON-03] Expand a four-week House-local recurrence into UTC intervals.
+ * [BM-019] A Season published at `publishedAt` must not have a first Night that already started.
+ */
+export function materializeNightSchedule(input: {
+  readonly ids: readonly [string, string, string, string];
+  readonly seasonStartsAt: Date;
+  readonly seasonEndsAt: Date;
+  readonly publishedAt: Date;
+  readonly recurrence: NightRecurrence;
+  readonly timeZone: string;
+}): readonly MaterializedNight[] {
+  const first = firstNightDate(input);
+  if (first.start < input.publishedAt) {
+    throw new DomainError(
+      'validation_failed',
+      `The first Night has already started. Choose a start date of ${longDate(earliestOpeningDate(input))} or later.`,
+    );
+  }
+  const [hour, minute] = input.recurrence.localTime.split(':').map(Number) as [number, number];
   const schedule = input.ids.map((nightId, index) => {
-    const date = addCalendarDays(firstDate, index * 7);
     const scheduledStart =
-      index === 0 ? firstStart : wallClockInstant({ ...date, hour, minute }, input.timeZone);
+      index === 0
+        ? first.start
+        : wallClockInstant(
+            { ...addCalendarDays(first.date, index * 7), hour, minute },
+            input.timeZone,
+          );
     return {
       nightId,
       scheduledStart,

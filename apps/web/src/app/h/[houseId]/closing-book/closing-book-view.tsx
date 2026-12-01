@@ -10,6 +10,7 @@ import type {
 } from '@between-moves/domain';
 import Link from 'next/link';
 import { PositionBoard } from '../../../_components/position-board';
+import { seasonDays } from '../season/season-opening';
 
 const names = new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' });
 
@@ -101,6 +102,7 @@ function pawns(centipawns: number): string {
 /** The booklet cover: House, Season title and dates, the leader, and Season totals. */
 function Cover({ shelf, book }: { shelf: HouseClosingBook; book: PublishedClosingBook }) {
   const { season, totals, participation } = book.contents;
+  const days = seasonDays(new Date(season.startsAt), shelf.timeZone);
   const leaders = participation.filter(
     (participant) => participant.rank === 1 && participant.points > 0,
   );
@@ -110,8 +112,8 @@ function Cover({ shelf, book }: { shelf: HouseClosingBook; book: PublishedClosin
         <p className="season-eyebrow">Closing Book · {shelf.houseName}</p>
         <h1 id="closing-book-title">{season.title}</h1>
         <p className="closing-book-cover__dates">
-          {dateLabel(season.startsAt, shelf.timeZone)} –{' '}
-          {dateLabel(season.endsAt, shelf.timeZone, true)}
+          {/* House calendar dates parse as UTC midnight. */}
+          {dateLabel(days.start, 'UTC')} – {dateLabel(days.end, 'UTC', true)}
         </p>
         {leaders.length === 0 ? null : (
           <p className="closing-book-cover__leader">
