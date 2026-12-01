@@ -1,4 +1,4 @@
-import { invitationReturnPath } from '../../../../kernel/invitation-return-path';
+import { invitationReturnPath } from '@/kernel/invitation-return-path';
 
 export interface MagicLinkCallbackHandlerDependencies {
   readonly isExpectedPurpose: (token: string, proof: string | null) => boolean;

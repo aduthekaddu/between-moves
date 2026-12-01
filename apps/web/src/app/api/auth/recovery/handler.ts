@@ -1,6 +1,6 @@
 import type { RateLimitResult } from '@between-moves/domain';
 import { z } from 'zod';
-import { readJsonBody } from '../../../../kernel/request';
+import { readJsonBody } from '@/kernel/request';
 
 const MAXIMUM_BODY_BYTES = 4_096;
 const bodySchema = z.object({ email: z.email() }).strict();

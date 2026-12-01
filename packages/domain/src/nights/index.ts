@@ -7,8 +7,11 @@ import type { HouseNightView } from './night';
 
 export {
   DEFAULT_NIGHT_DURATION_MS,
+  houseDayStart,
+  houseLocalDate,
   houseLocalDateTimeToInstant,
   materializeNightSchedule,
+  nightFitsSeason,
   type MaterializedNight,
 } from './schedule';
 export {

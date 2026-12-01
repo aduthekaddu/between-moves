@@ -73,6 +73,43 @@ describe('CreateHouseForm', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  describe('with a browser whose ICU names Asia/Kolkata as Asia/Calcutta', () => {
+    beforeEach(() => {
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(
+        () => ({ resolvedOptions: () => ({ timeZone: 'Asia/Calcutta' }) }) as Intl.DateTimeFormat,
+      );
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('[BM-013] sends the current IANA name when the time zone field is blank', async () => {
+      fetchMock.mockResolvedValueOnce(Response.json({ houseId: 'house-id' }, { status: 201 }));
+      await type('#new-house-name', 'The Thursday Table');
+      await submit();
+
+      const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+      expect(JSON.parse(init.body)).toEqual({
+        name: 'The Thursday Table',
+        timeZone: 'Asia/Kolkata',
+      });
+    });
+
+    it('[BM-013] sends a time zone the Owner typed exactly as typed', async () => {
+      fetchMock.mockResolvedValueOnce(Response.json({ houseId: 'house-id' }, { status: 201 }));
+      await type('#new-house-name', 'The Thursday Table');
+      await type('#new-house-time-zone', 'Asia/Calcutta');
+      await submit();
+
+      const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+      expect(JSON.parse(init.body)).toEqual({
+        name: 'The Thursday Table',
+        timeZone: 'Asia/Calcutta',
+      });
+    });
+  });
+
   it('[BM-013] reports a created House when the successful response cannot be parsed', async () => {
     fetchMock.mockResolvedValueOnce(new Response('truncated JSON', { status: 201 }));
     await submit();

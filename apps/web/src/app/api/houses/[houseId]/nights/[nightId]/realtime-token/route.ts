@@ -1,5 +1,5 @@
-import { nightRealtimeTokenHandlerDependencies } from '../../../../../../../modules/nights/realtimeToken';
-import { createMintRealtimeTokenHandler } from '../../../../../../../server/night-realtime-token-handler';
+import { nightRealtimeTokenHandlerDependencies } from '@/modules/nights/realtimeToken';
+import { createMintRealtimeTokenHandler } from '@/server/night-realtime-token-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

@@ -43,7 +43,6 @@ function dependencies(outcome: SeasonScoreAppendResult['outcome'] = 'recorded') 
       blackMembershipId,
       result: 'white_win' as const,
     })),
-    findSeasonAt: vi.fn(async () => seasonId),
     append: vi.fn(async (input: Parameters<SeasonScoringRepository['append']>[0]) => ({
       outcome,
       entries:
@@ -122,7 +121,11 @@ describe('BM-034 Season scoring consumer', () => {
       ),
     );
     await consumer.consume(
-      event('puzzle.published', { puzzleId, contributorMembershipId: whiteMembershipId }, houseId),
+      event(
+        'puzzle.published',
+        { puzzleId, contributorMembershipId: whiteMembershipId, seasonId },
+        houseId,
+      ),
     );
 
     expect(deps.scoring.append).toHaveBeenNthCalledWith(
@@ -132,7 +135,6 @@ describe('BM-034 Season scoring consumer', () => {
         entries: [expect.objectContaining({ sourceKey: `night:${nightId}`, cap: 4 })],
       }),
     );
-    expect(deps.scoring.findSeasonAt).toHaveBeenCalledWith(houseId, occurredAt);
     expect(deps.scoring.append).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({

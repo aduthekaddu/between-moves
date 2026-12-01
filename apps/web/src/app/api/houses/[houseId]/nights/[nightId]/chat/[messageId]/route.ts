@@ -1,5 +1,5 @@
-import { houseChatHandlerDependencies } from '../../../../../../../../modules/nights/chat';
-import { createDeleteHouseChatHandler } from '../../../../../../../../server/house-chat-handler';
+import { houseChatHandlerDependencies } from '@/modules/nights/chat';
+import { createDeleteHouseChatHandler } from '@/server/house-chat-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

@@ -1,5 +1,5 @@
-import { gameReactionHandlerDependencies } from '../../../../../../../modules/stories/reactions';
-import { createGameReactionHandler } from '../../../../../../../server/game-reaction-handler';
+import { gameReactionHandlerDependencies } from '@/modules/stories/reactions';
+import { createGameReactionHandler } from '@/server/game-reaction-handler';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

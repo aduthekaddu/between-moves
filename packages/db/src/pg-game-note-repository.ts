@@ -60,7 +60,7 @@ export class PgGameNoteRepository implements GameNoteRepository {
          returning membership_id, body, created_at, edited_at
        )
        select saved.membership_id::text,
-              case when author.status = 'active' then person.display_name else 'Former member' end
+              coalesce(author.display_name_snapshot, person.display_name)
                 as author_display_name,
               saved.body, saved.created_at, saved.edited_at
          from saved
@@ -86,7 +86,7 @@ export class PgGameNoteRepository implements GameNoteRepository {
        )
        select scope.current_membership_id::text,
               note.membership_id::text,
-              case when author.status = 'active' then person.display_name else 'Former member' end
+              coalesce(author.display_name_snapshot, person.display_name)
                 as author_display_name,
               note.body, note.created_at, note.edited_at
          from scope

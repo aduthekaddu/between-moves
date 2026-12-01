@@ -87,7 +87,8 @@ function settledMessage(settle: Settle, newest: MoveEntryPosition): string {
  * Whether the snapshot can be trusted. `reading` is the one current read of the Game; an answer to
  * an earlier read still applies when it is newer than the snapshot. `ahead` is a board from a Move
  * answer that the snapshot does not have yet; only a read that lands at its version or later
- * clears it, so a fresh board never has one.
+ * clears it, so a fresh board never has one. `again` is a refresh asked while this read was out: the
+ * read left before whatever prompted the refresh, so one more read follows its answer.
  */
 export type Sync =
   | { readonly kind: 'fresh'; readonly reading: number | null }
@@ -97,6 +98,7 @@ export type Sync =
       readonly background: boolean;
       readonly settle: Settle | null;
       readonly ahead: KnownBoard | null;
+      readonly again: boolean;
     }
   | { readonly kind: 'failed'; readonly ahead: KnownBoard | null };
 
@@ -140,7 +142,7 @@ export type BoardEvent =
   | { readonly type: 'undoWindowEnded'; readonly clientCommandId: string }
   | { readonly type: 'pageHidden' }
   | { readonly type: 'retryPressed' }
-  /** Refresh board, or a draw or resign command settled. */
+  /** Refresh board, or a draw or resign command settled. Follows a read already out. */
   | { readonly type: 'refreshRequested' }
   /** Focus, a poll, or a realtime event. */
   | { readonly type: 'reconcileWanted'; readonly background: boolean }
@@ -301,8 +303,32 @@ function startRead(state: BoardState, background: boolean): Step {
           background,
           settle: null,
           ahead: aheadOf(state.sync),
+          again: false,
         };
   return [{ ...state, nextRequestId: requestId + 1, sync }, [{ kind: 'readGame', requestId }]];
+}
+
+/** A refresh reads the Game, or joins the read already out and asks for one more after it. */
+function refresh(state: BoardState): Step {
+  const { sync } = state;
+  if (sync.kind === 'failed' || sync.reading === null) return startRead(state, false);
+  return [
+    {
+      ...state,
+      sync:
+        sync.kind === 'stale'
+          ? { ...sync, background: false, again: true }
+          : {
+              kind: 'stale',
+              reading: sync.reading,
+              background: false,
+              settle: null,
+              ahead: null,
+              again: true,
+            },
+    },
+    [],
+  ];
 }
 
 /** After a Move answer the board reads the Game again at once; a read already out becomes earlier. */
@@ -313,7 +339,14 @@ function readAfterAnswer(state: BoardState, ahead: KnownBoard | null, settle: Se
     {
       ...state,
       nextRequestId: requestId + 1,
-      sync: { kind: 'stale', reading: requestId, background: false, settle, ahead: kept },
+      sync: {
+        kind: 'stale',
+        reading: requestId,
+        background: false,
+        settle,
+        ahead: kept,
+        again: false,
+      },
     },
     [{ kind: 'readGame', requestId }],
   ];
@@ -473,6 +506,13 @@ function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, backgroun
   ];
 }
 
+/** The banner a failed read raised goes once a read lands; a Move's own notice stays. */
+function withoutSyncAlert(alert: string): string {
+  return alert === SAVED_NOT_REFRESHED || alert === TAKEN_NOT_REFRESHED || alert === COULD_NOT_SYNC
+    ? ''
+    : alert;
+}
+
 function readAnswered(
   state: BoardState,
   requestId: number,
@@ -485,16 +525,19 @@ function readAnswered(
     const [applied, effects] = applySnapshot(state, snapshot, true);
     if (applied.sync.kind === 'fresh') return [applied, effects];
     const { ahead } = applied.sync;
-    return [
-      {
-        ...applied,
-        sync: {
-          ...applied.sync,
-          ahead: ahead !== null && ahead.version > snapshot.version ? ahead : null,
+    const kept = ahead !== null && ahead.version > snapshot.version ? ahead : null;
+    // A failed read left the board waiting for a snapshot; one as new as everything known repairs it.
+    if (applied.sync.kind === 'failed' && kept === null) {
+      return [
+        {
+          ...applied,
+          sync: { kind: 'fresh', reading: null },
+          alert: withoutSyncAlert(applied.alert),
         },
-      },
-      effects,
-    ];
+        effects,
+      ];
+    }
+    return [{ ...applied, sync: { ...applied.sync, ahead: kept } }, effects];
   }
   const background = sync.kind === 'fresh' || sync.background;
   const settle = sync.kind === 'stale' ? sync.settle : null;
@@ -518,13 +561,12 @@ function readAnswered(
   const landed: BoardState = {
     ...applied,
     sync: { kind: 'fresh', reading: null },
-    alert:
-      applied.alert === SAVED_NOT_REFRESHED ||
-      applied.alert === TAKEN_NOT_REFRESHED ||
-      applied.alert === COULD_NOT_SYNC
-        ? ''
-        : applied.alert,
+    alert: withoutSyncAlert(applied.alert),
   };
+  if (sync.kind === 'stale' && sync.again) {
+    const [reading, read] = readAfterAnswer(landed, null, settle);
+    return [reading, [...effects, ...read]];
+  }
   if (settle === null) return [landed, effects];
   return [{ ...landed, message: settledMessage(settle, newest) }, effects];
 }
@@ -680,7 +722,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
       if (state.command.kind !== 'retryable' || !env.online) return [state, []];
       return send({ ...state, selection: noSelection }, state.command.command, false, env);
     case 'refreshRequested':
-      return startRead(state, false);
+      return refresh(state);
     case 'reconcileWanted':
       if (!env.visible || !env.online || pendingCommand(state) !== null) return [state, []];
       return startRead(state, event.background);

@@ -113,14 +113,13 @@ function createBoardStore(houseId: string, gameId: string, initial: MoveEntryPos
     setSound(play: (san: string) => void) {
       playSound = play;
     },
-    /** Reads the Game, or joins the read already out, and settles when that read does. */
+    /** Reads the Game, after any read already out, and settles when the reading stops. */
     refresh(): Promise<void> {
       dispatch({ type: 'refreshRequested' });
-      const id = reading();
-      if (id === null) return Promise.resolve();
+      if (reading() === null) return Promise.resolve();
       return new Promise((resolve) => {
         const settled = () => {
-          if (reading() === id) return;
+          if (reading() !== null) return;
           listeners.delete(settled);
           resolve();
         };

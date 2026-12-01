@@ -14,6 +14,8 @@ export interface NightRow extends QueryResultRow {
   readonly viewer_is_host?: unknown;
   readonly viewer_rsvp?: unknown;
   readonly actor_membership_id?: unknown;
+  readonly season_starts_at?: unknown;
+  readonly season_ends_at?: unknown;
 }
 
 export function nightString(value: unknown, field: string): string {

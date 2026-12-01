@@ -1,7 +1,12 @@
 'use client';
 
+import { currentTimeZoneName } from '@between-moves/domain/time-zones';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+
+function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
 
 export function CreateHouseForm() {
   const router = useRouter();
@@ -22,7 +27,7 @@ export function CreateHouseForm() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          timeZone: timeZone.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          timeZone: timeZone.trim() || currentTimeZoneName(browserTimeZone()),
           ...(description.trim() ? { description: description.trim() } : {}),
         }),
       });

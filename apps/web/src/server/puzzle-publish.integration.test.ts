@@ -150,6 +150,71 @@ describe('BM-046 confirm, publish, and score', () => {
     ).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('scores a puzzle in the Season it was published in after the next Season opened', async () => {
+    const context = fakeAuthorizationContext({ houseId, viewerId: userId });
+    await puzzles.publish(context, {
+      candidateId: id(4611),
+      puzzleId: id(4621),
+      eventId: id(4631),
+      prompt: 'What is the move?',
+      now,
+    });
+    await database.query(`update seasons set state='closed',closed_at=$2 where id=$1`, [
+      id(4601),
+      now,
+    ]);
+    await database.query(
+      `insert into seasons (id,house_id,title,state,created_at,updated_at)
+      values ($1,$2,'Next season','draft',$3,$3)`,
+      [id(4641), houseId, now],
+    );
+    await database.query(
+      `insert into season_charters
+      (id,season_id,version,correspondence_pace_hours,night_recurrence,points_recipe,published_at,created_at)
+      select $1,$2,1,correspondence_pace_hours,night_recurrence,points_recipe,$3,$3
+        from season_charters where season_id=$4`,
+      [id(4642), id(4641), now, id(4601)],
+    );
+    await database.query(
+      `update seasons set state='active',starts_at=$2,ends_at=$3,published_charter_version=1 where id=$1`,
+      [id(4641), new Date(now.getTime() - 3_600_000), new Date(now.getTime() + 28 * 86_400_000)],
+    );
+    const outbox = await database.query<{ payload: Record<string, unknown> }>(
+      `select payload from outbox_events where id=$1`,
+      [id(4631)],
+    );
+    const consumer = createSeasonScoringConsumer({
+      scoring: new PgSeasonScoringRepository(database),
+      ids: {
+        generate: (() => {
+          let next = 4800;
+          return () => id(next++);
+        })(),
+      },
+      clock: { now: () => new Date(now.getTime() + 7_200_000) },
+      events: { record: () => undefined },
+    });
+
+    await consumer.consume({
+      id: id(4631),
+      topic: 'puzzle.published',
+      aggregateId: id(4621),
+      sequence: 1n,
+      houseId,
+      payload: outbox.rows[0]!.payload,
+      availableAt: now,
+      occurredAt: now,
+      attempts: 1,
+    });
+
+    const ledger = await database.query<{ season_id: string }>(
+      `select season_id::text from season_score_ledger
+        where house_id=$1 and source_kind='puzzle_published'`,
+      [houseId],
+    );
+    expect(ledger.rows).toEqual([{ season_id: id(4601) }]);
+  });
+
   it('denies cross-House reads and publication', async () => {
     const outsider = fakeAuthorizationContext({ houseId: otherHouseId, viewerId: userId });
     expect(await puzzles.read(outsider)).toEqual({ candidates: [], published: [] });

@@ -1,10 +1,7 @@
 import type { SeasonStandings } from '@between-moves/domain';
 import { z } from 'zod';
-import { problemResponse } from '../../../../../../../kernel/request';
-import {
-  getSeasonStandings,
-  type SeasonStandingsReader,
-} from '../../../../../../../modules/seasons/standings';
+import { problemResponse } from '@/kernel/request';
+import { getSeasonStandings, type SeasonStandingsReader } from '@/modules/seasons/standings';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
