@@ -1081,7 +1081,7 @@ describe('correspondence move entry', () => {
     await act(async () => buttonNamed('Undo').click());
     expect(square('e2')?.getAttribute('aria-label')).toBe('e2, white pawn');
     expect(square('e4')?.getAttribute('aria-label')).toBe('e4, empty');
-    expect(container.textContent).toContain('Your move.');
+    expect(liveStatus()).toBe('e4 taken back. White to move.');
 
     await act(async () => vi.advanceTimersByTime(UNDO_WINDOW_MS * 2));
     expect(posts()).toHaveLength(0);

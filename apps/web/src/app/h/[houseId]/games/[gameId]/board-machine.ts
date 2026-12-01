@@ -57,15 +57,18 @@ export type Unsent =
 /**
  * What the status line says. `text` is a fixed line. `turn` is a lead sentence, maybe empty, and
  * then whose turn it is on the board the player sees, which `statusLine` reads when the line is
- * drawn, so a later read cannot leave the turn behind.
+ * drawn, so a later read cannot leave the turn behind. `selection` says what the player picked,
+ * which `statusLine` reads from `selection`, so the line ends when the selection does.
  */
 export type Status =
   | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'turn'; readonly lead: string };
+  | { readonly kind: 'turn'; readonly lead: string }
+  | { readonly kind: 'selection' };
 
 const say = (text: string): Status => ({ kind: 'text', text });
 const leading = (lead: string): Status => ({ kind: 'turn', lead });
 const turnOnly: Status = leading('');
+const selecting: Status = { kind: 'selection' };
 
 /**
  * What to tell the player once the read after a Move answer settles. `taken` is a 2xx the client
@@ -314,11 +317,18 @@ export function statusLine(state: BoardState): string {
     return `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
   }
   if (status.kind === 'text') return status.text;
+  const { selection } = state;
+  if (status.kind === 'selection' && selection.kind !== 'none') {
+    if (selection.kind === 'promotion') return 'Choose the piece your pawn becomes.';
+    const count = legalMoves(liveBoard(state).fen).get(selection.from)?.size ?? 0;
+    return `${selection.from} selected. ${count === 1 ? '1 legal move' : `${count} legal moves`}.`;
+  }
+  const lead = status.kind === 'turn' ? status.lead : '';
   const turn =
     state.snapshot.state === 'completed'
       ? 'Game complete.'
       : `${turnLabel(liveBoard(state).sideToMove)}.`;
-  return status.lead === '' ? turn : `${status.lead} ${turn}`;
+  return lead === '' ? turn : `${lead} ${turn}`;
 }
 
 function aheadOf(sync: Sync): KnownBoard | null {
@@ -407,13 +417,8 @@ export function movableSquares(
   );
 }
 
-function pick(state: BoardState, square: ChessSquare, legal: LegalMoves): BoardState {
-  const count = legal.get(square)?.size ?? 0;
-  return {
-    ...state,
-    selection: { kind: 'piece', from: square },
-    status: say(`${square} selected. ${count === 1 ? '1 legal move' : `${count} legal moves`}.`),
-  };
+function pick(state: BoardState, square: ChessSquare): BoardState {
+  return { ...state, selection: { kind: 'piece', from: square }, status: selecting };
 }
 
 /** Reads the Game. Only for a board with no read out. */
@@ -557,7 +562,7 @@ function play(
       {
         ...state,
         selection: { kind: 'promotion', from, to },
-        status: say('Choose the piece your pawn becomes.'),
+        status: selecting,
       },
       [],
     ];
@@ -596,13 +601,15 @@ function tapSquare(
     const played = play(cleared, selection.from, square, 'tap', commandId, env, legal);
     if (played !== null) return played;
   }
-  if (movableSquares(cleared, env, legal).has(square)) return [pick(cleared, square, legal), []];
+  if (movableSquares(cleared, env, legal).has(square)) return [pick(cleared, square), []];
   const own = parseFenPieces(liveBoard(state).fen)[square]?.color === state.snapshot.viewerColor;
   return [
     {
       ...cleared,
       selection: noSelection,
-      status: say(own ? `The piece on ${square} has no legal move.` : 'Choose one of your pieces.'),
+      status: own
+        ? leading(`The piece on ${square} has no legal move.`)
+        : say('Choose one of your pieces.'),
     },
     [],
   ];
@@ -960,7 +967,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
       const cleared = touched(state);
       const { selection } = cleared;
       if (selection.kind === 'piece' && selection.from === event.square) return [cleared, []];
-      return [pick(cleared, event.square, legalMoves(liveBoard(state).fen)), []];
+      return [pick(cleared, event.square), []];
     }
     case 'pieceDropped': {
       if (!takesGesture(state, env)) return [state, []];
@@ -970,7 +977,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
         const played = play(cleared, event.from, event.to, 'drag', event.commandId, env, legal);
         if (played !== null) return played;
       }
-      return [pick(cleared, event.from, legal), []];
+      return [pick(cleared, event.from), []];
     }
     case 'promotionChosen': {
       const { selection } = state;
@@ -981,7 +988,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
     case 'promotionCancelled': {
       const { selection } = state;
       if (selection.kind !== 'promotion') return [state, []];
-      return [pick(state, selection.from, legalMoves(liveBoard(state).fen)), []];
+      return [pick(state, selection.from), []];
     }
     case 'undoPressed': {
       if (state.command.kind !== 'staged') return [state, []];
@@ -991,7 +998,7 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
           command: noCommand,
           ownSlidePly: null,
           slide: null,
-          status: say(`${state.command.san} taken back. Your move.`),
+          status: leading(`${state.command.san} taken back.`),
         },
         [],
       ];
