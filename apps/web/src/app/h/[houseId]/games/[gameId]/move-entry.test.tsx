@@ -69,6 +69,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
   onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
   onmessage: ((event: MessageEvent<string>) => void) | null = null;
   close = vi.fn();
 
@@ -696,6 +697,82 @@ describe('live move entry', () => {
       );
       expect(buttonNamed('Refresh board')).toBeDefined();
       expect(liveStatus()).toBe('Move accepted: e4. Refresh the Game before moving again.');
+    });
+  });
+
+  describe('the poll and the live stream (#52)', () => {
+    const token = {
+      token: 'poll-token',
+      channel: 'opaque-game-channel',
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    };
+    const POLL_MS = 3000;
+    const BACKUP_MS = 15_000;
+
+    function readsOfTheGame() {
+      return fetchMock.mock.calls.filter(
+        ([url, options]) =>
+          String(url).endsWith('/games/game') && (options as RequestInit)?.method === undefined,
+      ).length;
+    }
+
+    /** Advances in one second steps, so each read answers before the next timer fires. */
+    async function advance(ms: number) {
+      for (let elapsed = 0; elapsed < ms; elapsed += 1000) {
+        await act(async () => vi.advanceTimersByTime(1000));
+      }
+    }
+
+    async function mountWithStream() {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      vi.stubGlobal('EventSource', FakeEventSource);
+      fetchMock.mockImplementation((url: string) =>
+        Promise.resolve(json(url.endsWith('/realtime-token') ? token : initial)),
+      );
+      await mount();
+      return FakeEventSource.instances[0]!;
+    }
+
+    it('polls every 3 s until the stream opens, and not while it is open', async () => {
+      const source = await mountWithStream();
+      const afterMount = readsOfTheGame();
+      await advance(POLL_MS);
+      expect(readsOfTheGame()).toBe(afterMount + 1);
+
+      await act(async () => source.onopen?.());
+      const afterOpen = readsOfTheGame();
+      await advance(BACKUP_MS - 1000);
+      expect(readsOfTheGame()).toBe(afterOpen);
+    });
+
+    it('polls again when the stream fails, and stops when it reopens', async () => {
+      const source = await mountWithStream();
+      await act(async () => source.onopen?.());
+      await act(async () => source.onerror?.());
+      const afterError = readsOfTheGame();
+      await advance(POLL_MS);
+      expect(readsOfTheGame()).toBe(afterError + 1);
+
+      await act(async () => source.onopen?.());
+      const afterReopen = readsOfTheGame();
+      await advance(BACKUP_MS - 1000);
+      expect(readsOfTheGame()).toBe(afterReopen);
+    });
+
+    it('keeps one read every 15 s while the stream is open, for events it missed', async () => {
+      const source = await mountWithStream();
+      await act(async () => source.onopen?.());
+      const afterOpen = readsOfTheGame();
+      await advance(BACKUP_MS);
+      expect(readsOfTheGame()).toBe(afterOpen + 1);
+    });
+
+    it('still reads on focus while the stream is open', async () => {
+      const source = await mountWithStream();
+      await act(async () => source.onopen?.());
+      const afterOpen = readsOfTheGame();
+      await act(async () => window.dispatchEvent(new Event('focus')));
+      expect(readsOfTheGame()).toBe(afterOpen + 1);
     });
   });
 

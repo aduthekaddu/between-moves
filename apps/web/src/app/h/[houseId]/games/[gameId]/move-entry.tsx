@@ -35,6 +35,15 @@ export { UNDO_WINDOW_MS };
 /** An open correspondence board re-reads the canonical Game this often while visible. */
 const CORRESPONDENCE_REFRESH_MS = 60_000;
 
+/** A live board whose stream is down polls this often, so a Move still arrives at once. */
+const LIVE_POLL_MS = 3_000;
+
+/**
+ * A live board whose stream is open reads this often for an event it missed, such as one that came
+ * while a read was out (#137).
+ */
+const LIVE_BACKUP_POLL_MS = 15_000;
+
 const noSquares: ReadonlySet<ChessSquare> = new Set();
 
 /** One position as the board draws it, so its pieces and marks always agree. */
@@ -83,7 +92,7 @@ export function MoveEntry({
   const now = useMinuteClock();
   const [state, store] = useBoardStore(houseId, gameId, initial, sound.play);
   const { dispatch } = store;
-  const { snapshot: position, selection, live } = state;
+  const { snapshot: position, selection, live, stream } = state;
   const liveViewport = useSyncExternalStore(
     subscribeToLiveViewport,
     () => window.matchMedia(LIVE_VIEWPORT).matches,
@@ -132,16 +141,20 @@ export function MoveEntry({
     refocus(); // Replace the SSR snapshot after hydration, including any delivery delay.
     window.addEventListener('focus', refocus);
     document.addEventListener('visibilitychange', refocus);
-    const timer =
-      position.state === 'active'
-        ? window.setInterval(() => dispatch({ type: 'reconcileWanted', background: true }), 3000)
-        : undefined;
     return () => {
       window.removeEventListener('focus', refocus);
       document.removeEventListener('visibilitychange', refocus);
-      window.clearInterval(timer);
     };
-  }, [dispatch, live, position.state]);
+  }, [dispatch, live]);
+
+  useEffect(() => {
+    if (!live || position.state !== 'active') return;
+    const timer = window.setInterval(
+      () => dispatch({ type: 'reconcileWanted', background: true }),
+      stream === 'open' ? LIVE_BACKUP_POLL_MS : LIVE_POLL_MS,
+    );
+    return () => window.clearInterval(timer);
+  }, [dispatch, live, position.state, stream]);
 
   useEffect(() => {
     if (live || position.state !== 'active') return;
@@ -165,6 +178,7 @@ export function MoveEntry({
     let renewal: ReturnType<typeof setTimeout> | undefined;
     const subscribe = async () => {
       source?.close();
+      dispatch({ type: 'streamClosed' });
       try {
         const response = await fetch(
           `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}/realtime-token`,
@@ -189,7 +203,9 @@ export function MoveEntry({
         source = new EventSource(
           `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}/live?token=${encodeURIComponent(issued.token)}`,
         );
-        source.onopen = () => dispatch({ type: 'reconcileWanted', background: true });
+        source.onopen = () => dispatch({ type: 'streamOpened' });
+        // The browser reconnects by itself; the poll covers the gap until it opens again.
+        source.onerror = () => dispatch({ type: 'streamClosed' });
         source.onmessage = (event) => {
           try {
             const envelope: unknown = JSON.parse(event.data);

@@ -126,6 +126,12 @@ export type Sync =
 
 export interface BoardState {
   readonly live: boolean;
+  /**
+   * Whether the realtime stream is open. An open stream says when the Game changes, so the page
+   * polls slowly; otherwise it polls fast. The model leaves it out: a poll is already free to fire
+   * at any time there.
+   */
+  readonly stream: 'open' | 'closed';
   readonly startedActive: boolean;
   /** The newest full Game snapshot. */
   readonly snapshot: MoveEntryPosition;
@@ -169,6 +175,10 @@ export type BoardEvent =
   | { readonly type: 'refreshRequested' }
   /** Focus, a poll, or a realtime event. */
   | { readonly type: 'reconcileWanted'; readonly background: boolean }
+  /** The stream opened, or opened again. It reads once for what happened while it was down. */
+  | { readonly type: 'streamOpened' }
+  /** The stream failed, or the page is about to replace it. */
+  | { readonly type: 'streamClosed' }
   /** `snapshot` is null when the read failed or its body was not a Game this board can use. */
   | {
       readonly type: 'readAnswered';
@@ -200,6 +210,7 @@ const noSquares: ReadonlySet<ChessSquare> = new Set();
 export function initialBoardState(initial: MoveEntryPosition): BoardState {
   return {
     live: initial.mode === 'live',
+    stream: 'closed',
     startedActive: initial.state === 'active',
     snapshot: initial,
     sync: { kind: 'fresh', reading: null },
@@ -807,6 +818,14 @@ export function transition(state: BoardState, event: BoardEvent, env: Environmen
     case 'reconcileWanted':
       if (!env.visible || !env.online || pendingCommand(state) !== null) return [state, []];
       return startRead(state, event.background);
+    case 'streamOpened':
+      return transition(
+        { ...state, stream: 'open' },
+        { type: 'reconcileWanted', background: true },
+        env,
+      );
+    case 'streamClosed':
+      return [state.stream === 'closed' ? state : { ...state, stream: 'closed' }, []];
     case 'readAnswered':
       return readAnswered(state, event.requestId, event.snapshot);
     case 'moveAnswered':
