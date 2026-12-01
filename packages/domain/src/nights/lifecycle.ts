@@ -22,7 +22,7 @@ export interface NightLifecycleInput {
   readonly at: Date;
 }
 
-/** [BM-036] Ending a Night also settles the attendance intervals still open at that instant. */
+/** Ending a Night also settles the attendance intervals still open at that instant. */
 export interface NightEndInput extends NightLifecycleInput {
   readonly settlementIds: IdGenerator;
 }
@@ -59,7 +59,6 @@ export interface NightRsvpInput {
   readonly respondedAt: Date;
 }
 
-/** [BM-035] [DR-NIGHT-03] Start and end transitions for one Between Moves Night. */
 export function transitionNightLifecycle(
   current: NightState,
   event: NightLifecycleEvent,

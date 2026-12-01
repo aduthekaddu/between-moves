@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
-import { getConfig } from '../../../../config';
-import { getHouseRoster, getPendingInvitations } from '../../../../modules/houses/roster';
-import { getHouseHome } from '../../../../server/house-home';
+import { getConfig } from '@/config';
+import { getHouseRoster, getPendingInvitations } from '@/modules/houses/roster';
+import { getHouseHome } from '@/server/house-home';
 import { MembersView } from './members-view';
 
 export const dynamic = 'force-dynamic';

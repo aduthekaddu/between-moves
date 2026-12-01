@@ -149,7 +149,7 @@ export type InvitationCreationPolicy =
   | (InvitationCreationPolicyBase & { readonly kind: 'shared'; readonly intendedEmail: null })
   | (InvitationCreationPolicyBase & { readonly kind: 'single'; readonly intendedEmail: string });
 
-/** [BM-014] [DR-INVITE-04] Derive server-owned shared Invitation limits. */
+/** [DR-INVITE-04] Derive server-owned shared Invitation limits. */
 export function invitationCreationPolicy(
   command: CreateInvitationCommand,
   context: InvitationCreationPolicyContext,

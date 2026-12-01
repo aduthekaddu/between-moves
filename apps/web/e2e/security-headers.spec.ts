@@ -37,9 +37,11 @@ test('[BM-051:AC-1] landing page hydrates without CSP violations', async ({ page
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Between Moves', exact: true })).toBeVisible();
-  // The hero stage sets one of these once its scene has loaded or fallen back to the still.
+  // The hero stage sets one of these once its scene has loaded or fallen back to the still. Headless
+  // Chromium draws the first frame in software WebGL on the CPU: about 3.7 s on 8 free cores and
+  // about 6 s on 2 cores. The default 5 s expect timeout is therefore not enough on a slow runner.
   await expect(
     page.locator('.lp-stage[data-ready="true"], .lp-stage[data-fallback="true"]'),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 20_000 });
   expect(violations).toEqual([]);
 });

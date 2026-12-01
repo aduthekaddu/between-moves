@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { PaperSound } from '../../../../_components/paper-sound';
+import { PaperSound } from '@/app/_components/paper-sound';
 
 const PREFERENCE_KEY = 'bm-board-sound';
 const listeners = new Set<() => void>();
