@@ -4,11 +4,11 @@ Private chess house for a small group. The workspace is `apps/web`, `apps/worker
 
 ## Read this when
 
-Read `ARCHITECTURE.md` when you change a package boundary, a season, a night, a game, or an open seat.
+Read `ARCHITECTURE.md` and `architecture/lifecycles.md` when you change a package boundary, an async flow, a season, a night, a game, or an open seat.
 
 Read `CONTRIBUTING.md` when you run tests, format the repo, or change SQL.
 
-Read `ops/deploy.md` when you deploy the web app or the worker.
+Read `ops/deploy.md` when you deploy the web app or the worker, and `ops/pilot-runbook.md` for staging pilot operations.
 
 ## Rules that are easy to miss
 

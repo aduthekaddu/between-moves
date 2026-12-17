@@ -1,46 +1,171 @@
 # Deploy Between Moves
 
-The web app on Vercel serves pages and API routes. The outbox, nudge, and analysis jobs live in `apps/worker` and run on Trigger.dev. Do this after the web app has a database and the environment from `apps/web/.env.example`.
+This guide is the single reference for configuring, deploying, migrating, and rolling back Between Moves (`apps/web` on Vercel and `apps/worker` on Trigger.dev against a TLS PostgreSQL database).
 
-Pilot launch is a separate decision. Record it in [pilot-go-no-go.md](pilot-go-no-go.md). Local checks do not sign that sheet.
+Pilot launch sign-off is tracked separately in [pilot-go-no-go.md](pilot-go-no-go.md) and rehearsed with [pilot-runbook.md](pilot-runbook.md). Local checks never satisfy staging or production launch gates.
 
-## Deploy the Trigger.dev jobs
+## Local vs staging vs production
 
-Create a Trigger.dev project and copy the `proj_...` reference from Project Settings. The project URL slug is not that reference.
+| Concern           | Local (`APP_ENV=local`)                                                | Staging (`APP_ENV=staging`)                                              | Production (`APP_ENV=production`)                                            |
+| ----------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| PostgreSQL        | Disposable TLS container via `pnpm db:test:up` (or own TLS PostgreSQL) | Dedicated staging Neon database (`sslmode=require`)                      | Dedicated production Neon database (`sslmode=require`), least-privilege role |
+| Rate limits       | In-memory (`InMemoryRateLimiter`)                                      | Dedicated Upstash Redis (`UpstashRateLimiter`)                           | Dedicated Upstash Redis (`UpstashRateLimiter`)                               |
+| Night presence    | In-memory (`EphemeralNightPresenceStore`)                              | Dedicated Upstash Redis (`UpstashNightPresenceStore`)                    | Dedicated Upstash Redis (`UpstashNightPresenceStore`)                        |
+| Auth cookies      | Non-`Secure` allowed on `http://localhost:3000`                        | `Secure`, `HttpOnly`, `SameSite=Lax`                                     | `Secure`, `HttpOnly`, `SameSite=Lax`                                         |
+| Worker schedules  | Optional (`pnpm trigger:dev` in `apps/worker`)                         | Trigger.dev Staging (`pnpm trigger:deploy --env staging`)                | Trigger.dev Production (`pnpm trigger:deploy`)                               |
+| Migrations `down` | Allowed (`pnpm db:migrate:down`)                                       | Allowed on isolated copies (`pnpm pilot:restore-drill`)                  | Blocked by `packages/db/src/migrate-cli.ts` (forward-only)                   |
+| What it proves    | Startup validation, migrations, unit/integration/E2E suites, local UI  | Hosted secrets, Upstash, Resend delivery, alerts, restore RTO, soak gate | Live service health (`/healthz`, worker schedules, webhook ingestion)        |
 
-Set `TRIGGER_PROJECT_ID` to that reference in the shell you use for deployment. Copy the keys in `apps/worker/.env.example` into the matching Trigger.dev environment. For the live Vercel site, use the Production environment with the same Neon database, `BETTER_AUTH_SECRET`, and `REALTIME_SERVER_KEY` as Vercel. Set `APP_ORIGIN` to the deployed web origin. `RESEND_FROM_EMAIL` must use a domain verified in Resend.
+## Environment variables
 
-Set `ANALYSIS_ENABLED` to the string `false` until an analysis engine is deployed. `runAnalysisWorker` in `apps/worker/src/composition.ts` returns `disabled` only when that variable is exactly `false`. An unset variable does not disable it. When you turn analysis on, set `ANALYSIS_WORKER_URL` and `ANALYSIS_WORKER_SECRET` as well. Sign-in links wait in PostgreSQL until the outbox dispatcher is running against that same database.
+### Web app (`apps/web`, Vercel)
 
-From `apps/worker`, log in and deploy with the CLI version that matches the SDK, 4.5.6.
+`apps/web/src/instrumentation.ts` runs `startApplication` -> `loadConfig` (`apps/web/src/config/index.ts`) at boot and exits with code `1` if any required key is missing or invalid. Copy from `apps/web/.env.example`.
+
+| Variable                   | Required | Validation / notes                                                                                                           |
+| -------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`             | Yes      | `postgres://` or `postgresql://` URL with `sslmode=require`. Use the least-privilege runtime role, not a superuser.          |
+| `BETTER_AUTH_SECRET`       | Yes      | Trimmed string, at least 32 characters. Must match `apps/worker` (used to seal/unseal magic-link and invite payloads).       |
+| `APP_ORIGIN`               | Yes      | Valid URL (for example `https://your-site.example`). Enforced on `Origin` checks, auth cookies, and callbacks.               |
+| `RESEND_API_KEY`           | Yes      | Non-empty string (validated at web boot even though `apps/worker` performs outbound sends).                                  |
+| `RESEND_WEBHOOK_SECRET`    | Yes      | Non-empty `whsec_...` signing secret from the Resend webhook configuration.                                                  |
+| `REALTIME_APP_ID`          | Yes      | Non-empty string.                                                                                                            |
+| `REALTIME_SERVER_KEY`      | Yes      | Non-empty string. Must match `apps/worker` and must differ from `REALTIME_PUBLIC_KEY`.                                       |
+| `REALTIME_PUBLIC_KEY`      | Yes      | Non-empty string. Must differ from `REALTIME_SERVER_KEY`.                                                                    |
+| `ANALYSIS_WORKER_URL`      | Yes      | Valid URL (validated at web boot even while analysis is disabled in the worker).                                             |
+| `ANALYSIS_WORKER_SECRET`   | Yes      | Non-empty string. Must match `apps/worker` and any deployed analysis engine.                                                 |
+| `UPSTASH_REDIS_REST_URL`   | Yes      | Valid URL. Used for rate limiting and Night presence outside `APP_ENV=local`.                                                |
+| `UPSTASH_REDIS_REST_TOKEN` | Yes      | Non-empty string. Used with `UPSTASH_REDIS_REST_URL` outside `APP_ENV=local`.                                                |
+| `APP_ENV`                  | No       | `local`, `preview`, `staging`, or `production`. If unset, falls back to `VERCEL_ENV` (`preview`/`production`), else `local`. |
+| `BUILD_ID`                 | No       | Non-empty build identifier reported by `/healthz`. Falls back to `VERCEL_GIT_COMMIT_SHA`, else `local`.                      |
+
+Note: `apps/web/.env.example` also lists `ANALYSIS_ENABLED` and `ANALYSIS_ENGINE_VERSION` with a worker-only comment. `apps/web/src/config/index.ts` does not read those two variables.
+
+### Worker (`apps/worker`, Trigger.dev)
+
+Set `TRIGGER_PROJECT_ID` in the shell that runs `trigger:dev` or `trigger:deploy`. Copy the remaining keys from `apps/worker/.env.example` into the matching Trigger.dev environment (Staging or Production).
+
+| Variable                  | Required                           | Validation / notes                                                                                                                                    |
+| ------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TRIGGER_PROJECT_ID`      | Deploy shell only                  | Must start with `proj_` (`apps/worker/trigger.config.ts`). Copy from Trigger.dev Project Settings, not the URL slug.                                  |
+| `DATABASE_URL`            | Yes                                | Same PostgreSQL database as `apps/web`, with `sslmode=require`.                                                                                       |
+| `BETTER_AUTH_SECRET`      | Yes (outbox)                       | Same value as Vercel; unseals magic-link and invitation outbox payloads.                                                                              |
+| `RESEND_API_KEY`          | Yes (outbox)                       | Resend API key for outbound magic links, invitations, and nudges.                                                                                     |
+| `RESEND_FROM_EMAIL`       | Yes (outbox)                       | Sender address on a domain verified in Resend.                                                                                                        |
+| `APP_ORIGIN`              | Recommended; required for analysis | Deployed web origin (same as Vercel). Needed for realtime publish, nudge deep links, and analysis callback URLs.                                      |
+| `REALTIME_SERVER_KEY`     | Recommended                        | Same value as Vercel. If either `APP_ORIGIN` or `REALTIME_SERVER_KEY` is unset, realtime publish is skipped.                                          |
+| `ANALYSIS_ENABLED`        | Set `false` until engine exists    | `runAnalysisWorker` in `apps/worker/src/composition.ts` returns `disabled` only when this is the exact string `false`. Unset leaves analysis enabled. |
+| `ANALYSIS_WORKER_URL`     | When analysis is enabled           | Engine endpoint URL that accepts signed job `POST` requests.                                                                                          |
+| `ANALYSIS_WORKER_SECRET`  | When analysis is enabled           | Shared HMAC secret; must match `apps/web` and the engine.                                                                                             |
+| `ANALYSIS_ENGINE_VERSION` | No                                 | Defaults to `v1` in `apps/worker/src/composition.ts` when unset.                                                                                      |
+
+## Deployment and migration order
+
+Follow this order for initial bring-up and for any release that includes new SQL migrations.
+
+### 1. Provision database and roles
+
+- Provision a TLS-enabled PostgreSQL database (Neon in hosted environments; CI tests against PostgreSQL 16.10).
+- Maintain two roles: a schema-owner role for running migrations (`pnpm db:migrate`), and a least-privilege runtime role for `apps/web` and `apps/worker` (`CONNECT`, `USAGE` on `public`, `SELECT/INSERT/UPDATE/DELETE` on tables, and no `CREATE` on `public` — the same grant shape `scripts/test-database.sh` creates for `between_moves_app`).
+
+### 2. Apply SQL migrations first
+
+Run migrations before deploying application or worker code that expects the new schema. `pnpm db:migrate` acquires PostgreSQL advisory lock `724004`, checks `between_moves_migrations`, and applies each pending numbered directory in `packages/db/migrations/` inside its own transaction (`packages/db/src/migrations.ts`).
 
 ```bash
+DATABASE_URL="<schema-owner-postgres-url-with-sslmode=require>" pnpm db:migrate
+```
+
+Verify the JSON log output `{"event":"db.migration-up","changed":[...]}` lists the expected migrations.
+
+### 3. Deploy the web app (`apps/web`) to Vercel
+
+`vercel.json` configures the Vercel build:
+
+- `installCommand`: `pnpm install --frozen-lockfile`
+- `buildCommand`: `pnpm --filter @between-moves/web build`
+- `outputDirectory`: `.next`
+
+After deployment, verify readiness against the deployed origin:
+
+```bash
+curl -fsS https://<your-web-origin>/healthz
+```
+
+Confirm HTTP `200`, `"status":"ok"`, the expected `build.environment` and `build.id`, and `"database":{"status":"reachable"}`.
+
+### 4. Deploy the Trigger.dev worker (`apps/worker`)
+
+Sign-in magic links, invitations, nudges, season scoring, and Closing Books wait in PostgreSQL `outbox_events` until the worker runs against that same database.
+
+From `apps/worker`, authenticate and deploy with CLI version `4.5.6` (matching `@trigger.dev/sdk` in `apps/worker/package.json`):
+
+```bash
+cd apps/worker
 pnpm dlx trigger.dev@4.5.6 login
-pnpm trigger:deploy
+TRIGGER_PROJECT_ID="proj_<id>" pnpm trigger:deploy
 ```
 
-The config already discovers `src/trigger`. After deployment, the Production dashboard should show these schedules.
-
-- `outbox-dispatcher-schedule` runs each minute.
-- `nudge-dispatcher-schedule` runs every fifteen minutes.
-- `analysis-worker-schedule` runs each minute. While `ANALYSIS_ENABLED` is `false`, the run returns `disabled` before it leases a job.
-
-`outbox-dispatcher` is also there for event-triggered runs. `pnpm trigger:dev` talks to the Development environment only while that process stays running. A Staging environment needs its own database and secrets.
+For Staging (which must use its own database, Redis, and secrets):
 
 ```bash
-pnpm trigger:deploy --env staging
+cd apps/worker
+TRIGGER_PROJECT_ID="proj_<id>" pnpm trigger:deploy --env staging
 ```
 
-## Register the Resend webhook
+`apps/worker/trigger.config.ts` discovers tasks under `apps/worker/src/trigger`. Confirm these tasks appear in the Trigger.dev dashboard:
 
-In Resend, register `https://between-moves-web.vercel.app/api/webhooks/resend` and select the delivery events you want recorded. Record at least `email.sent`, `email.delivered`, `email.bounced`, and `email.failed`. Copy the webhook signing secret, the `whsec_...` value, into `RESEND_WEBHOOK_SECRET` on the Vercel web app. That secret is separate from the Resend API key the worker uses to send mail.
+- `outbox-dispatcher-schedule` — runs every minute (`* * * * *`), looping 12 times at 5-second intervals (`concurrencyLimit: 1`).
+- `outbox-dispatcher` — event-triggered task sharing the same concurrency-1 queue.
+- `nudge-dispatcher-schedule` — runs every 15 minutes (`*/15 * * * *`, `concurrencyLimit: 1`, `maxAttempts: 3`).
+- `analysis-worker-schedule` — runs every minute (`* * * * *`), looping 12 times at 5-second intervals. While `ANALYSIS_ENABLED=false`, each call returns `disabled` before leasing a job.
+
+`pnpm trigger:dev` attaches to Trigger.dev's Development environment only while the local process stays running.
+
+### 5. Register the Resend webhook
+
+In Resend, register `https://<your-web-origin>/api/webhooks/resend` (for example `https://between-moves-web.vercel.app/api/webhooks/resend` as illustrated in `apps/worker/.env.example`) and subscribe to at least:
+
+- `email.sent`
+- `email.delivered`
+- `email.bounced`
+- `email.failed`
+
+Copy the webhook signing secret (`whsec_...`) into `RESEND_WEBHOOK_SECRET` on Vercel and redeploy or reload the web environment if needed. That secret is separate from `RESEND_API_KEY`.
+
+## Rollback
+
+### Application and worker rollback
+
+- **Web app:** promote the previous healthy deployment in Vercel and re-check `GET /healthz`.
+- **Worker:** redeploy the previous commit from `apps/worker` with `pnpm trigger:deploy` (or `--env staging`).
+- Keep schema migrations additive and backward-compatible with the prior release whenever possible so app rollbacks do not require reverting the database.
+
+### Database rollback
+
+- **Production is forward-only.** `packages/db/src/migrate-cli.ts` explicitly throws `Production migrations are forward-only` if `pnpm db:migrate:down` runs with `APP_ENV=production`. Never run `db:migrate:down` against production. To undo a production schema problem, ship a reviewed forward corrective migration (`up.sql`), or restore from a verified backup if data recovery is required.
+- **Local and staging only:** `pnpm db:migrate:down` reverses only the single most recently applied migration recorded in `between_moves_migrations` (provided `APP_ENV` is not `production`):
+
+  ```bash
+  APP_ENV=staging DATABASE_URL="<staging-admin-url>" pnpm db:migrate:down
+  ```
+
+Rehearse backup restore and down/up of the latest migration on an isolated staging copy via `pnpm pilot:restore-drill` (see [pilot-runbook.md](pilot-runbook.md)).
 
 ## Analysis engine contract
 
-`dispatchAnalysisJob` in `packages/application/src/stories/analysis.ts` leases one job and hands it to the worker submitter. `createAnalysisJobSubmitter` in `apps/worker/src/modules/stories/analysis.ts` sends the job as JSON in a POST to `ANALYSIS_WORKER_URL`. The body has `jobId`, `gameId`, `engineVersion`, `leaseToken`, and `callbackUrl`. The header `x-analysis-signature` is a SHA-256 HMAC of that exact body, hex encoded, using `ANALYSIS_WORKER_SECRET`. `signAnalysisCallback` in `packages/adapters/src/analysis-signature.ts` builds it. The engine answers with HTTP 202.
+When `ANALYSIS_ENABLED` is not `false`, `createAnalysisRequestConsumer` creates `analysis_jobs` rows from `game.analysis-requested` events, and `dispatchAnalysisJob` in `packages/application/src/stories/analysis.ts` leases one job at a time:
 
-The engine later `POST`s a signed result to `/api/internal/analysis/callback`. The web handler checks the same header. A completed body has `status` `completed` and `result.swings`. Each swing has integer `ply`, `centipawnsBefore`, and `centipawnsAfter`, and a non-empty `bestLine` of UCI moves from the position before that ply. The stored puzzle position is that earlier position, taken from the game's moves. A failed body has `status` `failed`.
+1. **Worker -> Engine (`POST` to `ANALYSIS_WORKER_URL`):** `createAnalysisJobSubmitter` in `apps/worker/src/modules/stories/analysis.ts` posts JSON containing `jobId`, `gameId`, `engineVersion`, `leaseToken`, and `callbackUrl` (`<APP_ORIGIN>/api/internal/analysis/callback`). Header `x-analysis-signature` is the hex-encoded SHA-256 HMAC of the exact request body using `ANALYSIS_WORKER_SECRET` (`signAnalysisCallback` in `packages/adapters/src/analysis-signature.ts`). The engine must answer with HTTP `202`.
+2. **Engine -> Web (`POST /api/internal/analysis/callback`):** `handleAnalysisCallback` in `apps/web/src/server/analysis-callback-handler.ts` enforces a 64 KiB body cap, checks `x-analysis-signature`, and validates the payload:
+   - Completed body: `{ jobId, leaseToken, status: "completed", result: { swings: [...] } }`, where each swing has positive integer `ply`, integer `centipawnsBefore` and `centipawnsAfter` (`-100000`..`100000`), and non-empty `bestLine` of 1..32 UCI moves from the position before `ply`.
+   - Failed body: `{ jobId, leaseToken, status: "failed" }`.
+   - Returns HTTP `204` on processed/duplicate callbacks and HTTP `409` on a stale lease.
+3. **Candidates and retries:** `generatePuzzleCandidates` in `apps/web/src/modules/stories/candidates.ts` stores a `puzzle_candidates` row whenever `|centipawnsAfter - centipawnsBefore| >= PUZZLE_SWING_THRESHOLD_CP` (`200`). The stored puzzle position is the board state before that ply, taken from the game's recorded moves. Retries cap at `3` (`maxAttempts`), after which `fail` in `packages/db/src/pg-analysis-job-repository.ts` marks the job `failed`. Engine failures never alter completed games.
 
-`generatePuzzleCandidates` in `apps/web/src/modules/stories/candidates.ts` keeps a swing when the absolute centipawn change is at least `PUZZLE_SWING_THRESHOLD_CP`, which is 200. The application passes `3` as `maxAttempts` when it claims, expires, and fails a job. `fail` in `packages/db/src/pg-analysis-job-repository.ts` sets the job to `failed` once `attempts` is at least that number. A failed engine call does not change the completed game.
+When `ANALYSIS_ENABLED=false`, `createAnalysisRequestConsumer` acknowledges `game.analysis-requested` outbox events without creating `analysis_jobs` rows, and `runAnalysisWorker` exits immediately with `disabled`.
 
-`ANALYSIS_ENGINE_VERSION` defaults to `v1` in `apps/worker/src/composition.ts` when the variable is unset. The analysis request consumer acknowledges the outbox event without writing a job when analysis is disabled.
+## Operational caveats and unresolved owner decisions
+
+- **Process-local realtime fanout:** `RealtimeNightFanout` (`apps/web/src/server/realtime-fanout.ts`) holds SSE subscribers in memory per Next.js instance. Under multi-instance Vercel execution, a worker publish to `/api/internal/realtime/publish` may land on a different instance than an open SSE stream; clients currently recover via periodic polling (3-second live board poll). Decide whether hosted multi-instance fanout (for example via a managed pub/sub broker) is needed before scaling beyond small pilot groups.
+- **Unresolved production policies:** this repository does not define the production backup/PITR retention policy, whether production migrations run from CI or an operator workstation, or approved RTO/RPO targets. Record those decisions before production launch.

@@ -1,61 +1,135 @@
-# Pilot operations
+# Pilot operations runbook
 
-Use this when you are checking the pilot on staging. The operations document that this runbook used to cite is not in the repo. Set the approved recovery-time target and the alert receiver before the staging exercise. This repository does not define either value.
+Use this runbook to operate and verify a Between Moves staging pilot. Deployment and environment setup live in [deploy.md](deploy.md). Pilot launch sign-off lives in [pilot-go-no-go.md](pilot-go-no-go.md).
 
-The web metrics in the process are local stubs. Compare the signal list below with staging logs before you treat the dashboard as complete.
+## Local proof vs staging requirements
 
-## Build the six dashboard views
+Local commands verify script logic, SQL syntax, and disposable Docker restore mechanics, but **never** satisfy the staging pilot gates:
 
-Use one central JSON log stream from every web and worker instance, and a read-only PostgreSQL connection. Filter logs by `event` and `ts`. Keep `house_id`, `actor_id`, and `command_id` out of dashboard labels and alert payloads.
+- **Local proof (development evidence only):** `pnpm test:pilot-ops`, `pnpm pilot:alerts --test-fire=...` against `http://127.0.0.1`, `APP_ENV=local pnpm pilot:restore-drill` against a local Docker container, and local Playwright runs (`pnpm test:e2e`).
+- **Staging proof (required for launch sign-off):** central JSONL logs aggregated from every deployed staging web and worker instance, a read-only TLS staging PostgreSQL role, live HTTPS alert receiver acknowledgements for all four signals, an `APP_ENV=staging` restore drill against a non-localhost staging host within the owner-approved RTO, and staging Playwright/soak artifacts.
 
-| View           | Source and fields                                                                                                    | What you check                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Move           | `game.move-accepted`, `game.move-write-failed`, `game.move-rejected`, and `duration_ms`                              | Accepted rate, p95 latency, and unexpected write failures              |
-| Delivery       | `delivery.outbox-dispatch-complete` data fields `outbox_age_seconds`, `outbox_retry_total`, and `email_failure_rate` | A stalled queue and retries                                            |
-| Realtime       | `realtime.token-issued`, and the worker snapshot fields `realtime_publish_*`                                         | Token and publish failures                                             |
-| Security       | `house.authorization-denied` with `data.cross_house`, and `rate-limit.store-unavailable`                             | Any cross-house denial in a clean soak, and fail-closed store behavior |
-| Infrastructure | `/healthz`, `db.connection-failed`, and `pg_stat_activity` against `max_connections`                                 | Readiness and connection saturation                                    |
-| Product        | `pnpm pilot:metrics`, plus `bm.closing_book.viewed` in the central logs                                              | 28-day participation and return visits to a closing book               |
+Note: web process metrics are currently local in-process stubs (`packages/observability`). Compare the signal inventory below against live staging JSONL logs before treating any dashboard as complete.
 
-Generate the private six-view HTML dashboard with `PILOT_DASHBOARD_PATH` and `pnpm pilot:dashboard`. Refresh it on the staging scheduler and serve it only to operators. The page has aggregate numbers and no member or house identifiers. A missing worker snapshot shows `n/a`. Worker snapshots are one invocation each, not a running total. Aggregate events over time. Do not add repeated snapshot values together as if they were Prometheus counters.
+## Prerequisites and unresolved owner inputs
 
-## Poll alerts and fire each route
+All operator scripts require PostgreSQL client tools (`psql`, and for restore drills `pg_dump`, `pg_restore`, `createdb`) matching the PostgreSQL server major version (`16` in CI).
 
-Give the runner a read-only `PGUSER`, `PGHOST`, `PGDATABASE`, and `PGSSLMODE=require`. Also give it `PILOT_LOG_FILE`, a central JSONL stream, and an HTTPS `ALERT_WEBHOOK_URL`. Schedule `pnpm pilot:alerts` once a minute. The command fails when either source is unavailable, so monitor the runner itself.
+Before running a staging exercise, the pilot owner must supply these values (not defined in this repository, because the previously cited external operations document is not tracked here):
 
-The receiver should collapse repeated `signal` values and route the four named signals to the pilot on-call channel. The thresholds are an oldest pending outbox event of at least 300 seconds, any unexpected move write failure in five minutes, any cross-house denial in five minutes, and database connection use of at least 80 percent.
+1. **Approved `RTO_TARGET_SECONDS`** for backup restore drills.
+2. **Alert webhook receiver (`ALERT_WEBHOOK_URL`)** and on-call routing destination.
+3. **Central JSONL log aggregation pipeline** (`PILOT_LOG_FILE`) collecting structured logs from every web and worker instance.
+4. **Approved staging backup process** producing custom-format dumps (`pg_dump -Fc`).
 
-Fire each route on its own and save the receiver acknowledgement and the destination.
+## 1. Build the six-view pilot dashboard
+
+Collect one central JSONL log stream (`PILOT_LOG_FILE`) from every web and worker instance, and configure a read-only TLS PostgreSQL connection (`PGHOST`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=require`, plus `PGPORT`/`PGPASSWORD` as required by `psql`). Keep `house_id`, `actor_id`, and `command_id` out of dashboard labels and alert payloads.
+
+| View           | Automated source in `scripts/pilot-dashboard.mjs`                                                                          | Additional manual / external check                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Move           | `game.move-accepted` (count & p95 `duration_ms`), `game.move-write-failed` (`outcome: "error"`)                            | Check `game.move-rejected` in central logs for client/rule rejection spikes |
+| Delivery       | Live DB `outbox_age_seconds`; latest `delivery.outbox-dispatch-complete` fields `outbox_retry_total`, `email_failure_rate` | Inspect failed outbox rows if retries climb                                 |
+| Realtime       | `realtime.token-issued` (28-day count); latest worker snapshot `realtime_publish_delay_ms` (p95)                           | Check realtime publish failures in worker logs                              |
+| Security       | `house.authorization-denied` (`data.cross_house: true`), `rate-limit.store-unavailable`                                    | Expect zero cross-house denials in a clean soak                             |
+| Infrastructure | Live DB `pg_stat_activity` vs `max_connections` (`db_saturation`); `db.connection-failed`                                  | Monitor `GET /healthz` externally for HTTP 200 readiness                    |
+| Product        | Five 28-day SQL rows from `ops/product-metrics.sql`                                                                        | Query `bm.closing_book.viewed` in central logs separately (excluding Owner) |
+
+Generate the private aggregate HTML dashboard:
 
 ```bash
-pnpm pilot:alerts --test-fire=stale_outbox
-pnpm pilot:alerts --test-fire=failed_move_writes
-pnpm pilot:alerts --test-fire=cross_house_authz
-pnpm pilot:alerts --test-fire=db_saturation
+PILOT_LOG_FILE="/path/to/central.jsonl" \
+PILOT_DASHBOARD_PATH="/path/to/private/pilot-dashboard.html" \
+PGHOST="<staging-host>" PGUSER="<readonly-user>" PGDATABASE="<db>" PGSSLMODE=require \
+pnpm pilot:dashboard
 ```
 
-A test fire sets `test_fire` to true. The local tests show that the payload is built and that a route response is handled. Only the staging receiver shows that delivery happened.
+Refresh on the staging scheduler and serve the output file only to operators (`scripts/pilot-dashboard.mjs` writes it atomically with mode `0600` and includes no member or house IDs). Missing worker snapshots render as `n/a`. Each worker snapshot represents a single dispatch invocation, not a cumulative counter — never sum repeated worker snapshots across invocations.
 
-## Rehearse restore and the latest migration
+## 2. Poll alerts and test-fire each route
 
-Create a custom-format backup with `pg_dump -Fc` from the approved backup process. Set `APP_ENV=staging`, an explicit staging `PGHOST`, `PGUSER`, and `PGSSLMODE=require`. Set `BACKUP_FILE`, a fresh `RESTORE_DB_NAME` of the form `bm_restore_<unique_suffix>`, `RESTORE_RECORD_PATH`, and the approved `RTO_TARGET_SECONDS`. The role must be able to create the isolated database and run migrations on it.
+`scripts/pilot-alerts.mjs` polls four signals and posts JSON (`event: "pilot.alert"`) to `ALERT_WEBHOOK_URL`:
 
-The script refuses a target database that already exists. With `APP_ENV=staging` it also refuses a localhost host. Only `APP_ENV=staging` and `APP_ENV=local` are accepted. Any other value, including `production`, is refused. Do not point it at the application database.
+| Signal               | Source (window)                                                                 | Threshold       |
+| -------------------- | ------------------------------------------------------------------------------- | --------------- |
+| `stale_outbox`       | Live DB oldest unsent, unfailed `outbox_events` row                             | `>= 300` s      |
+| `failed_move_writes` | `PILOT_LOG_FILE` `game.move-write-failed` (`outcome: "error"`, trailing 5 min)  | `> 0`           |
+| `cross_house_authz`  | `PILOT_LOG_FILE` `house.authorization-denied` (`data.cross_house: true`, 5 min) | `> 0`           |
+| `db_saturation`      | Live DB `pg_stat_activity` / `max_connections`                                  | `>= 0.80` (80%) |
+
+Schedule polling once per minute on staging with `ALERT_WEBHOOK_URL` (HTTPS required for non-localhost hosts), `PILOT_LOG_FILE`, and read-only `PGHOST`, `PGUSER`, `PGDATABASE`, and `PGSSLMODE=require`:
+
+```bash
+pnpm pilot:alerts
+```
+
+The command exits non-zero if either PostgreSQL or the log file is unavailable, so monitor the alert runner itself. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
+
+### Test-fire each route
+
+`--test-fire=<signal>` requires only `ALERT_WEBHOOK_URL` (it does not read PostgreSQL or `PILOT_LOG_FILE`) and sends `"test_fire": true`. `http://127.0.0.1` and `http://localhost` are accepted only for local testing; staging must use HTTPS.
+
+```bash
+ALERT_WEBHOOK_URL="https://<staging-receiver>" pnpm pilot:alerts --test-fire=stale_outbox
+ALERT_WEBHOOK_URL="https://<staging-receiver>" pnpm pilot:alerts --test-fire=failed_move_writes
+ALERT_WEBHOOK_URL="https://<staging-receiver>" pnpm pilot:alerts --test-fire=cross_house_authz
+ALERT_WEBHOOK_URL="https://<staging-receiver>" pnpm pilot:alerts --test-fire=db_saturation
+```
+
+Save the receiver acknowledgement and destination for each signal in [pilot-go-no-go.md](pilot-go-no-go.md).
+
+## 3. Rehearse backup restore and latest migration
+
+`scripts/restore-drill.mjs` restores a custom-format backup (`pg_dump -Fc`) into a brand-new database, reverses and reapplies the single latest migration (`packages/db/src/migrate-cli.ts` `down` then `up`), checks move sequence continuity, recomputes `season_final_standings` against `season_score_ledger`, checks zero cross-house foreign references, replays every stored UCI move through the pinned `chess.js` library against stored SAN/FEN snapshots, and writes a JSON evidence record (even on failure).
+
+### Staging rehearsal (required for launch gate)
+
+Required environment variables:
+
+- `APP_ENV=staging` (`production` and any value other than `staging` or `local` are rejected)
+- `PGHOST` (explicit staging host; `localhost` and `127.0.0.1` are rejected when `APP_ENV=staging`), `PGUSER` (must be able to create the isolated database and run migrations), `PGSSLMODE=require` (plus `PGPORT`/`PGPASSWORD` as needed)
+- `BACKUP_FILE` (path to custom-format `pg_dump -Fc` backup from the approved backup process)
+- `RESTORE_DB_NAME` (must match `bm_restore_[a-z0-9_]{1,40}` and must not already exist)
+- `RESTORE_RECORD_PATH` (output JSON path; must not already exist)
+- `RTO_TARGET_SECONDS` (positive integer, set to the owner-approved target)
 
 ```bash
 pnpm pilot:restore-drill
 ```
 
-The drill restores into the new database, reverses and reapplies the latest migration, replays each stored UCI move through the pinned chess rules library, compares each stored FEN and the game head, recomputes frozen standings points and ranks, and checks cross-house references. It writes a JSON result with the measured recovery time even when it fails. Keep the isolated database for inspection, then delete it under the staging change procedure.
+Never point `RESTORE_DB_NAME` at the live application database. Keep the restored database long enough for inspection, then drop it under your staging change procedure.
 
-For a disposable Docker rehearsal, use `APP_ENV=local` with `PGHOST=127.0.0.1` and a custom-format backup from that container. The script records `environment` as `local`. That run is development evidence and cannot satisfy the staging launch gate. Use PostgreSQL client tools that match the container major version. The local recovery-time number is a trial threshold until the pilot owner supplies the approved target.
+### Local Docker rehearsal (development evidence only)
 
-## Read the product query
+To rehearse locally against a disposable container, create a custom-format backup from that container and run with `APP_ENV=local`, `PGHOST=127.0.0.1` (or `localhost` — non-local hosts are rejected when `APP_ENV=local`), `PGSSLMODE=require`, and matching `psql`/`pg_restore`/`createdb` client versions. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
 
-Run `pnpm pilot:metrics` with a read-only `PG*` connection. Save the five aggregate rows and the sample sizes. Rates must sit between zero and one. A zero sample is not yet evidence of engagement. The median is in hours.
+## 4. Read the 28-day product metrics
 
-Count repeat closing-book readers from the central `bm.closing_book.viewed` log, by actor and season, and leave the owner out. Views are not stored in the database, so the SQL cannot produce that count.
+Run the aggregate query (`ops/product-metrics.sql`) with a read-only TLS `PG*` environment (`PGHOST`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=require`; the SQL file header also supports `psql -X -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -f ops/product-metrics.sql`):
 
-## Decide the staging soak
+```bash
+pnpm pilot:metrics
+```
 
-Run the full end-to-end loop, the 360 px and 768 px accessibility matrix, the screenshot comparison, and the performance budget against a production build. Review the alert receiver, the restore record, the product outputs, and the [go or no-go record](pilot-go-no-go.md). Launch waits for a person to approve it after every security and isolation row is checked.
+It returns five aggregate rows (no House or Member IDs) over the trailing 28 days:
+
+| Metric                                 | Unit / expected range          | Meaning                                                              |
+| -------------------------------------- | ------------------------------ | -------------------------------------------------------------------- |
+| `houses_with_a_move_28d`               | Count (`0..sample_size`)       | Active Houses with at least one move (`sample_size` = active Houses) |
+| `active_member_rate_28d`               | Rate (`0..1`)                  | Active Members with a move, Night join, or chat message              |
+| `night_attendance_rate_28d`            | Rate (`0..1`)                  | Active Members who attended an ended Night                           |
+| `correspondence_move_median_hours_28d` | Hours (`>= 0`)                 | Median interval between consecutive correspondence moves             |
+| `published_puzzles_28d`                | Count (`value == sample_size`) | House Puzzles published in the trailing 28 days                      |
+
+Save all five values and their sample sizes. A zero sample size is not evidence of engagement.
+
+Because Closing Book views are not stored in PostgreSQL, compute repeat Closing Book readers separately from the central JSONL log stream by grouping `bm.closing_book.viewed` events by `data.actor_membership_id` and `data.season_id`, excluding `data.actor_role = "owner"`.
+
+## 5. Run the staging soak and decide go or no-go
+
+Against a production build on staging:
+
+1. Run the full core-loop end-to-end suite and the 360 px / 768 px accessibility, keyboard, overflow, navigation budget (< 5 s), and visual baseline suite (`apps/web/e2e/pilot-accessibility.spec.ts`).
+2. Confirm zero `house.authorization-denied` (`data.cross_house: true`) events over the clean soak window.
+3. Review the six dashboard views, all four alert receiver acknowledgements, the staging restore-drill JSON record, and the product metrics.
+4. Record every artifact link, owner, and timestamp in [pilot-go-no-go.md](pilot-go-no-go.md). Launch stays **NO-GO** until a human decision maker signs off after every gate is green.

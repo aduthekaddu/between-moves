@@ -1,8 +1,10 @@
 # Pilot go or no-go record
 
-Status: NO-GO until every row has staging evidence and a person approves launch.
+**Status: NO-GO** until every gate below has staging evidence and a human decision maker approves launch.
 
-Record the date, environment, owner, and artifact link for each check. A local test result is not a staging sign-off.
+Record the date, environment, owner, and artifact link for each gate. Local development checks never count as staging sign-off. Step-by-step staging verification procedures live in [pilot-runbook.md](pilot-runbook.md).
+
+## Staging launch gates
 
 | Gate                                                                                                          | Status | Evidence required                        |
 | ------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------- |
@@ -23,6 +25,15 @@ Record the date, environment, owner, and artifact link for each check. A local t
 | Product metrics sane on seeded data and reviewed on staging                                                   | [ ]    | Aggregate SQL outputs and sample sizes   |
 | Pilot launch approved                                                                                         | [ ]    | Decision maker and timestamp             |
 
-Local preparation on 2026-09-28 passed the seeded SQL test, the alert test-fire unit coverage, and the 360 px and 768 px Playwright matrix in the development workspace. A Docker restore rehearsal also passed, with one replayed move and zero integrity mismatches, in 5 seconds against a trial 900-second target. The record is [evidence/local-docker-restore-2026-09-28.json](evidence/local-docker-restore-2026-09-28.json). That file is development evidence only. The missing operations document leaves the approved recovery-time target and the alert recipient for the pilot owner to supply.
+## Unresolved owner inputs
 
-Day-to-day checks are in the [pilot runbook](pilot-runbook.md).
+The operations document previously referenced by this runbook is not in this repository. Before staging sign-off, the pilot owner must supply:
+
+- Approved `RTO_TARGET_SECONDS` for the restore gate
+- Staging `ALERT_WEBHOOK_URL` receiver and on-call channel
+- Staging central JSONL log stream and approved backup procedure
+- Named launch approver
+
+## Historical local preparation record (development evidence only)
+
+Local preparation on 2026-09-28 passed the seeded SQL test, the alert test-fire unit coverage, and the 360 px and 768 px Playwright matrix in the development workspace. A local Docker restore rehearsal also passed, with one replayed move and zero integrity mismatches, in 5 seconds against a trial 900-second target. The preserved record is [evidence/local-docker-restore-2026-09-28.json](evidence/local-docker-restore-2026-09-28.json). That record is development evidence only and does not check any staging gate above.
