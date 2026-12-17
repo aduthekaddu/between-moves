@@ -1,10 +1,41 @@
 # Architecture
 
-Between Moves is a pnpm workspace. `apps/web` serves the house in the browser. `apps/worker` runs the scheduled jobs. The packages under `packages/` hold the rules, the use cases, the database, and the outside services.
+Between Moves is a pnpm workspace with two runtime apps (`apps/web` and `apps/worker`) and six internal packages under `packages/`. PostgreSQL is the single source of truth for application state, sessions, and durable background work.
 
-## How the packages depend on each other
+## System map
 
-An arrow means the package depends on the one it points at. The edges are the `@between-moves/*` entries in each `package.json`.
+Members use the Next.js web app (`apps/web`, deployed on Vercel). Scheduled jobs run in Trigger.dev (`apps/worker`). Both processes share one TLS PostgreSQL database (Neon in hosted environments) and coordinate asynchronous work through the `outbox_events` table. In non-local environments (`APP_ENV` other than `local`), `apps/web` also uses Upstash Redis for shared rate limiting and ephemeral Night presence.
+
+```mermaid
+flowchart LR
+  browser["Browser"]
+  web["apps/web (Next.js / Vercel)"]
+  db[("PostgreSQL (Neon, TLS)")]
+  redis[("Upstash Redis (non-local)")]
+  worker["apps/worker (Trigger.dev)"]
+  resend["Resend (email)"]
+  engine["Analysis engine (optional)"]
+
+  browser -- "HTTPS + SSE" --> web
+  web -- "SQL (pg)" --> db
+  web -- "Rate limits & presence" --> redis
+  worker -- "Outbox, nudges, leases" --> db
+  worker -- "Signed publish" --> web
+  worker -- "Email API" --> resend
+  resend -- "Signed webhook" --> web
+  worker -- "Signed job POST" --> engine
+  engine -- "Signed callback" --> web
+```
+
+The rendered stack diagram for the four core hosted services (Vercel, Neon, Trigger.dev, and Resend) is in [architecture/stack.png](architecture/stack.png) (dark variant: [architecture/stack-dark.png](architecture/stack-dark.png); source: [architecture/stack.html](architecture/stack.html)). Those static images omit Upstash Redis and the optional external analysis engine shown above.
+
+## Package boundaries
+
+The workspace splits business rules, use-case orchestration, wire contracts, PostgreSQL repositories, external adapters, and structured observability into separate packages.
+
+### Declared workspace dependencies
+
+Each arrow below is an `@between-moves/*` dependency in a package's `package.json`. `pnpm test:docs` checks this diagram against every `package.json` in the workspace.
 
 <!-- doc-claims: package-diagram -->
 
@@ -36,179 +67,86 @@ flowchart TD
   db --> domain
 ```
 
-`packages/contracts` and `packages/domain` and `packages/observability` depend on no workspace package. `apps/web` is the only workspace package that declares a dependency on `contracts`.
+`packages/contracts`, `packages/domain`, and `packages/observability` depend on no workspace package. `apps/web` is the only workspace package that declares a dependency on `contracts`.
 
-`eslint.config.mjs` allows a wider set of imports than those edges. It lets `domain` import `contracts` as a type. Web configuration is the module `apps/web/src/config/index.ts`.
+### ESLint import allow-list
 
-The root boundary lint covers `apps/worker` and every package under `packages/`. It rejects workspace imports from `packages/contracts` and `packages/observability`. Web lint is `apps/web/eslint.config.mjs`, which adds the Next.js rules and `react/no-danger`.
+`eslint.config.mjs` enforces the architectural allow-list across `apps/worker` and every package under `packages/` (plus `no-cross-package-relative-imports`). Where the allow-list is wider than `package.json`, add the workspace dependency before importing it.
 
-## Where it runs
+- `domain` may import `@between-moves/contracts` only with `import type`.
+- `application` may import `domain` and `contracts`. Its `package.json` depends on `domain` only.
+- `db` and `adapters` may import `domain`, `contracts`, and `observability`.
+- `contracts` imports no workspace package.
+- `observability` imports no workspace package.
+- `apps/worker` may import `application`, `domain`, `db`, `adapters`, `contracts`, and `observability`.
 
-A member uses the Next.js app on Vercel. That app and the Trigger.dev worker share one Neon database. The worker sends mail through Resend, and Resend posts delivery events back to the web app.
+`apps/web/eslint.config.mjs` layers Next.js rules, `react/no-danger`, strict `Fen` parsing (`parseFen` / `requireFen`), `board-machine.ts` state isolation in `move-entry.tsx`, and `loading="lazy"` enforcement on `not-found.tsx` images.
 
-![Between Moves runtime](architecture/stack.png)
+| Package / app            | Role                                                                                                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`               | Next.js App Router pages, HTTP route handlers, composition roots (`src/modules`, `src/server`), config (`src/config/index.ts`), and CSP `src/proxy.ts`.                       |
+| `apps/worker`            | Trigger.dev composition root (`src/composition.ts`) and scheduled tasks (`src/trigger/`). Holds no domain policy.                                                             |
+| `packages/domain`        | Pure entities, state transitions, validation rules, port interfaces, and deterministic composers (no database or network I/O).                                                |
+| `packages/application`   | Use cases and outbox consumers that authorize actions, coordinate ports, and observe transitions.                                                                             |
+| `packages/db`            | Hand-written SQL migrations (`migrations/`), `pg` repositories, row parsers, delivery gates, and test-database harness.                                                       |
+| `packages/adapters`      | External/runtime adapters: `chess.js` rules (`chess-js-rules-adapter.ts`), Resend client/webhook, AES-GCM delivery codecs, HMAC signing, Upstash Redis, UUIDv7, system clock. |
+| `packages/contracts`     | Shared Zod wire schemas and constants (Zod is its only runtime dependency).                                                                                                   |
+| `packages/observability` | Structured JSON logger and per-domain metric stubs and event recorders.                                                                                                       |
 
-The dark picture is [architecture/stack-dark.png](architecture/stack-dark.png). The page behind both pictures is [architecture/stack.html](architecture/stack.html).
+## Data ownership and persistence invariants
 
-## Where a command runs
+Reviewed SQL files in `packages/db/migrations/` (currently `0000_database_foundation` through `0028_account_issuer_optional`) are the only schema definition. No ORM exists (`tooling/migrations-only-schema.test.mjs`). Repositories query with `pg` and validate every returned row at the boundary.
 
-A page or route under `apps/web/src/app` calls a module in `apps/web/src/modules` or a handler in `apps/web/src/server`. That code is the composition root. It calls a use case from `packages/application`, a repository from `packages/db`, and an adapter from `packages/adapters`. Application code calls domain functions and does not import `db` or `adapters`.
+| Domain area       | Tables                                                                                                        | Owner / key invariants                                                                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foundation        | `between_moves_migrations`, `house_reference_records`                                                         | Migration runner (`packages/db/src/migrations.ts`) with PostgreSQL advisory lock `724004`; `is_uuid_v7` SQL check.                                                                                                        |
+| Identity & auth   | `users`, `sessions`, `accounts`, `verification`                                                               | Better Auth (`apps/web/src/server/auth-options.ts`) + `PgAccountDataRightsRepository`. Deleted accounts are irreversible tombstones (`users_deletion_irreversible` trigger).                                              |
+| Houses & invites  | `houses`, `memberships`, `membership_audit`, `invitations`                                                    | `PgHouseCreationRepository`, `PgMembershipAdminRepository`, `PgInvitationRepository`. Pending invitation emails hold a row lock during send ([ADR-0003](architecture/decisions/0003-invitation-row-lock-during-send.md)). |
+| Seasons & scoring | `seasons`, `season_charters`, `season_score_ledger`, `season_final_standings`                                 | `PgSeasonRepository`, `PgSeasonScoringRepository`. Unique index `seasons_one_active_or_closing_per_house`; `season_final_standings_immutable` trigger freezes final tables.                                               |
+| Nights & chat     | `house_nights`, `night_audit`, `night_rsvps`, `night_attendance`, `night_attendance_events`, `house_messages` | `PgNightRepository`, `PgNightLifecycleRepository`, `PgNightAttendanceRepository`, `PgHouseChatRepository`. Ephemeral Night presence lives in Upstash Redis (or in-memory in `local`), never in PostgreSQL.                |
+| Games             | `games`, `open_seats`, `moves`, `game_lifecycle_commands`, `game_reactions`, `game_notes`                     | `PgGameSeatRepository`, `PgSubmitMoveRepository`, `PgGameCompletionRepository`. Moves carry `client_command_id` and `accepted_version` for idempotent submission and optimistic sync.                                     |
+| Stories & puzzles | `analysis_jobs`, `puzzle_candidates`, `house_puzzles`, `closing_books`                                        | `PgAnalysisJobRepository`, `PgPuzzleCandidateRepository`, `PgHousePuzzleRepository`, `PgClosingBookRepository`. `closing_books_publication_only` trigger makes published books immutable.                                 |
+| Durable delivery  | `outbox_events`, `nudge_deliveries`, `email_delivery_events`                                                  | `PgOutboxRepository`, `PgNudgeRepository`, `EmailDeliveryEventRepository`. State writes and outbox inserts share one `PoolClient` transaction.                                                                            |
 
-The worker composition root is `apps/worker/src/composition.ts`. Trigger.dev schedules live in `apps/worker/src/trigger`. They dispatch the outbox, nudges, and analysis jobs.
+### House isolation
 
-Chess rules go through `packages/adapters/src/chess-js-rules-adapter.ts`. The domain talks to that adapter through the port in `packages/domain/src/games/rules-adapter.ts`.
+Every House-scoped write passes through `createAuthorizeHouseAction` and locks/scopes rows by `house_id`. Non-members receive neutral `404` responses so private Houses do not disclose their existence. `tooling/house-write-isolation-coverage.test.mjs` requires every House write route and application export to be accounted for in `tooling/house-write-paths.mjs`.
 
-## Season
+## Synchronous and asynchronous paths
 
-One season moves through the states below. `SeasonState` in `packages/domain/src/seasons/index.ts` is `draft`, `active`, `closing`, or `closed`. `transitionSeasonState` allows only the four steps in the chart. A house has at most one `active` or `closing` season. The unique index `seasons_one_active_or_closing_per_house` is in `packages/db/migrations/0007_seasons/up.sql`, and `packages/db/src/pg-season-repository.ts` maps that constraint error.
+### Synchronous HTTP path (`apps/web`)
 
-`beginClosing` freezes standings and enqueues `season.closing` in one transaction. `finalize` marks the season `closed` in a later transaction. Closing book generation does not have to finish before that second transaction. The comment on `TRANSITIONS` in `packages/domain/src/seasons/index.ts` says so.
+1. `apps/web/src/proxy.ts` attaches a per-request CSP nonce, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Strict-Transport-Security`.
+2. Next.js pages and route handlers under `apps/web/src/app/` delegate to composition modules in `apps/web/src/modules/` or `apps/web/src/server/`.
+3. Command handlers verify `Origin` against `APP_ORIGIN`, validate route params and JSON bodies with Zod, apply rate limits (`UpstashRateLimiter` in hosted environments, `InMemoryRateLimiter` when `APP_ENV=local`), and resolve the Better Auth session (`requireViewer`).
+4. Application use cases in `packages/application` authorize the House action, apply pure domain logic in `packages/domain`, and call `packages/db` repositories.
+5. When a command emits an asynchronous event, the repository writes both the state change and the `outbox_events` row (`enqueueOutboxEvent`) inside the same PostgreSQL transaction.
 
-The chart hides the step that leaves a closed season closed. A following season is a new row, so `transitionSeasonState` has no arrow back to draft. The table stores only `draft`, `active`, `closing`, and `closed`. No season yet means the house has no season row. `transitionSeasonState` throws when the current state is `closed`. A direct SQL update can still move a closed row to `active` if it also clears `closed_at` and the house has no other active or closing season. The check constraint allows that pair of values.
+### Asynchronous worker path (`apps/worker`)
 
-```mermaid
----
-title: "Season"
----
-stateDiagram-v2
-  s0: No season yet
-  s1: Draft
-  s2: Active
-  s3: Closing
-  s4: Closed
-  [*] --> s0
-  s0 --> s1: an owner or steward drafts a season
-  s1 --> s2: an owner or steward publishes the charter
-  s2 --> s3: an owner or steward starts the close
-  s3 --> s4: the close finishes
-```
+`apps/worker/src/composition.ts` wires three Trigger.dev schedules declared under `apps/worker/src/trigger/` (each with `concurrencyLimit: 1`):
 
-The published Charter stores the fixed recipe from `packages/domain/src/seasons/scoring.ts`. That recipe supplies award generation and repository validation. Migration `0017_season_scoring` enforces the corresponding ledger source kinds and amounts. `game_played` earns 1 point for completion, `game_win` adds 2 for a total of 3, and `game_draw` adds 1 for a total of 2. `night_attendance` and `puzzle_published` each earn 1. The repository enforces the per-member caps of 8 Games by completion order, 4 Nights by recorded attendance, and 2 Puzzles by recorded publication.
+- **`outbox-dispatcher-schedule`** (`* * * * *`, looping 12 times at 5-second intervals; plus event-triggered `outbox-dispatcher`): calls `runOutboxDispatcher`. `createOutboxDispatcher` (`packages/application/src/delivery/dispatcher.ts`) leases batches of up to 50 events for 30 seconds via `PgOutboxRepository.claimBatch` (`FOR UPDATE SKIP LOCKED`), up to 20 batches per run, retrying up to `OUTBOX_MAX_ATTEMPTS` (`8`) with exponential backoff (`1s` to `300s`). `createOutboxRouter` dispatches topics:
+  - `identity.magic-link-email.requested`, `house.invitation-email.requested`, and `nudge.due` -> email consumers -> Resend (magic links and invitations are unsealed with AES-256-GCM using `BETTER_AUTH_SECRET`).
+  - `season.closing` -> `createClosingBookConsumer`. At the end of every dispatch run, `repairClosingBooks` also replays up to 10 already-acknowledged `season.closing` events that lack a published book.
+  - `game.analysis-requested` -> `createAnalysisRequestConsumer` (creates an `analysis_jobs` row when `ANALYSIS_ENABLED !== 'false'`; otherwise acknowledges without writing a job).
+  - `game.completed` -> `createLiveGameAttendanceConsumer`, `createSeasonScoringConsumer`, and (when `APP_ORIGIN` and `REALTIME_SERVER_KEY` are set) `createRealtimePublishConsumer`.
+  - `night.attendance-qualified` and `puzzle.published` -> `createSeasonScoringConsumer`.
+  - Realtime topics (`REALTIME_PUBLISH_TOPIC_SET`: game, night lifecycle, and chat topics) -> `createRealtimePublishConsumer` -> signed `POST` to `/api/internal/realtime/publish`.
+- **`nudge-dispatcher-schedule`** (`*/15 * * * *`, max 3 Trigger.dev retries): calls `runNudgeDispatcher`, which queries `dueNudgesAt` (`packages/db/src/due-nudges.ts`) and inserts natural-keyed rows into `nudge_deliveries` plus `nudge.due` outbox events.
+- **`analysis-worker-schedule`** (`* * * * *`, 12 iterations at 5-second intervals): returns `'disabled'` immediately when `ANALYSIS_ENABLED === 'false'`; otherwise leases one job in `dispatchAnalysisJob` and posts a signed request to `ANALYSIS_WORKER_URL`.
 
-## Night
+### Internal callbacks, webhooks, and realtime fanout
 
-`NightState` in `packages/domain/src/nights/night.ts` is `scheduled`, `live`, `ended`, or `cancelled`. Start and end go through `transitionNightLifecycle` in `packages/domain/src/nights/lifecycle.ts`. Cancel and reschedule go through `PgNightRepository.change` in `packages/db/src/pg-night-repository.ts`.
+- **Realtime fanout (`/api/internal/realtime/publish`):** `handleRealtimePublish` (`apps/web/src/server/realtime-publish-handler.ts`) verifies `x-realtime-signature` with `REALTIME_SERVER_KEY` and publishes into `RealtimeNightFanout` (`apps/web/src/server/realtime-fanout.ts`), which feeds SSE endpoints (`/api/houses/[houseId]/nights/[nightId]/rail/live` and `/api/houses/[houseId]/games/[gameId]/live`). Note that `RealtimeNightFanout` is **process-local** to each Next.js instance; browser clients reconcile via periodic polling (3-second live board poll) so missed cross-instance pushes recover automatically.
+- **Analysis callback (`/api/internal/analysis/callback`):** `handleAnalysisCallback` (`apps/web/src/server/analysis-callback-handler.ts`) verifies `x-analysis-signature`, enforces a 64 KiB body limit and lease token, updates `analysis_jobs`, and writes `puzzle_candidates` for swings of at least `200` centipawns (`PUZZLE_SWING_THRESHOLD_CP`). See [ops/deploy.md](ops/deploy.md) for the wire contract.
+- **Resend webhook (`/api/webhooks/resend`):** verifies `RESEND_WEBHOOK_SECRET` and appends idempotent provider delivery records to `email_delivery_events`.
 
-Every night starts and ends inside its season's window, the stored `starts_at` and `ends_at`. `nightFitsSeason` in `packages/domain/src/nights/schedule.ts` is that rule. `materializeNightSchedule` refuses a season whose four nights do not fit and names the nearest start date that works. `PgNightRepository.change` refuses a reschedule that does not fit.
+### Nudge delivery gate
 
-An owner, a steward, or the assigned host can press Start Night and End Night. `canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` is that rule, and `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts` matches it. Cancel Night is only for an owner or a steward, and only while the night is scheduled. The lifecycle queries also require the night's season to be `active` or `closing`.
+A Nudge email is sent only through `PgNudgeDeliveryGate` (`packages/db/src/pg-nudge-delivery-gate.ts`). `dueNudgesAt` in `packages/db/src/due-nudges.ts` is the sole definition of whether a correspondence turn is still due (`advance` before `move_due_at`, `overdue` from `move_due_at` onward). `NudgeEmailSender` accepts only a branded `VerifiedNudgeDelivery` issued by the gate. The gate holds no row lock across the Resend HTTP call, so a reply or game end during that network gap can still let one email through for the turn that just closed. A Nudge that is no longer due settles with no email (`skipped`).
 
-Pressing Start Night on a live night, End Night on an ended night, or confirming cancellation on a cancelled night leaves the state as it is. The chart hides those repeats. Reschedule also stays on Scheduled, so the chart hides it.
-
-```mermaid
----
-title: "Night"
----
-stateDiagram-v2
-  s0: Scheduled
-  s1: Cancelled
-  s2: Live
-  s3: Ended
-  [*] --> s0
-  s0 --> s1: you confirm cancellation
-  s0 --> s2: you press Start Night
-  s2 --> s3: you press End Night
-```
-
-## Game
-
-The `games.state` check in `packages/db/migrations/0010_games_schema/up.sql` allows `waiting`, `active`, `completed`, and `cancelled`.
-
-Accepting a correspondence seat before it expires sets the game to `active`. Accepting a live seat does the same only while that night is still `live`. Calling the seat off sets a `waiting` game to `cancelled`. Resign, an agreed draw, a flag on the clock, or a move the rules treat as over sets an `active` game to `completed`. Those writes are in `packages/db/src/pg-game-seat-acceptance-repository.ts`, `packages/db/src/pg-game-seat-cancellation-repository.ts`, `packages/db/src/pg-game-completion-repository.ts`, and `packages/db/src/pg-submit-move-repository.ts`. A new command on the wrong state is refused. Repeating a cancel on an already cancelled game leaves it cancelled. Repeating a completion or a move returns the earlier result.
-
-The chart hides those repeats. A late accept does not follow either arrow out of Waiting for a seat. It expires the open seat and leaves the game `waiting`.
-
-```mermaid
----
-title: "Game"
----
-stateDiagram-v2
-  s0: Waiting for a seat
-  s1: In play
-  s2: Cancelled
-  s3: Finished
-  [*] --> s0
-  s0 --> s1: the other player takes the seat
-  s0 --> s2: the seat is called off
-  s1 --> s3: the game ends
-```
-
-## Game board
-
-The board's client state lives in one reducer, `transition` in `apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts`. `board-store.ts` holds that state outside React and runs what the reducer asks for: a read of the Game, a Move submission, the five-second Undo timer, and a sound. `move-entry.tsx` renders the state and turns page events into reducer events. Its lint rules forbid `useState`, `useRef` and `useReducer`.
-
-The state keeps one full Game snapshot. The board's pieces, check mark, last Move, label and turn dot all come from one position: the reviewed one, else a staged or sending Move on the newest board, else the newest board. One read of the Game is current at a time. Each answer carries the id of its request, and the reducer alone decides whether it applies: an answer to an earlier read still counts when it is newer than the snapshot. A refresh asked while a read is out waits for it and then reads once more, because that read left before the change that prompted the refresh. A version is not a ply: a draw offer or a resignation moves the version without a Move.
-
-`architecture/models/board/BoardState.tla` models the reducer with the server and an unordered network. "The board model" in [CONTRIBUTING.md](CONTRIBUTING.md) says how it is checked against the reducer.
-
-The chart shows correspondence play with no network failure. It does not draw steps that stay in one state, such as a background poll.
-
-```mermaid
----
-title: "Game board, correspondence"
----
-stateDiagram-v2
-  state "Move not played" as s0 {
-    s1: Board up to date
-    s2: Board waits for a read
-  }
-  state "Move staged, Undo shows" as s3 {
-    s4: Board up to date
-    s5: Board waits for a read
-    [*] --> s4
-  }
-  state "Move sending" as s6 {
-    s7: Board up to date
-    s8: Board waits for a read
-  }
-  [*] --> s1
-  s1 --> s2: you press Refresh board, or a draw or resign settles
-  s1 --> s3: you play a Move
-  s4 --> s1: you press Undo
-  s4 --> s5: you press Refresh board, or a draw or resign settles
-  s4 --> s7: you leave the page or five seconds pass
-  s2 --> s1: a read of the Game lands
-  s5 --> s2: you press Undo
-  s5 --> s8: you leave the page or five seconds pass
-  s7 --> s8: you press Refresh board, or a draw or resign settles
-  s5 --> s4: a read of the Game lands
-  s7 --> s1: the server answers the Move
-  s8 --> s7: a read of the Game lands
-  s6 --> s2: the server answers the Move
-```
-
-## Open seat
-
-The `open_seats.state` check in the same migration allows `open`, `accepted`, `expired`, and `cancelled`. The seat chart is separate from the game chart because those names are not the game names.
-
-The person who opened the seat, or the member a direct challenge names, can call it off while the seat is still `open`. Anyone else is denied. The creator cannot accept their own seat. A late accept sets the seat to `expired`, commits that update, and then reports the seat as not found. The game row stays `waiting`. A later cancel throws not found, because `packages/db/src/pg-game-seat-cancellation-repository.ts` refuses an expired seat. The house list in `packages/db/src/pg-open-seat-read-repository.ts` loads only seats that are still `open` and unexpired.
-
-The chart hides the step that leaves a taken, expired, or called-off seat where it is.
-
-```mermaid
----
-title: "Open seat"
----
-stateDiagram-v2
-  s0: Open
-  s1: Taken
-  s2: Called off
-  s3: Expired
-  [*] --> s0
-  s0 --> s1: a member accepts in time
-  s0 --> s2: the seat is called off
-  s0 --> s3: a member accepts after it expires
-```
-
-## Nudge
-
-A Nudge is an email that tells a player it is their move in a correspondence game. The `advance` stage goes out before `move_due_at`, and the `overdue` stage from `move_due_at` on. `createNudgeDispatcher` in `packages/application/src/delivery/nudges.ts` queues one `nudge.due` outbox event per game, ply, recipient and stage. The primary key of `nudge_deliveries` holds that key. The outbox delivers the event later, maybe after a retry.
-
-One rule says whether a Nudge is still due: `dueNudgesAt` in `packages/db/src/due-nudges.ts`. `findDue`, `lockCurrentNudge` and `PgNudgeDeliveryGate.pass` all select from it. The Nudge sender accepts only a `VerifiedNudgeDelivery`, and only the gate issues one. The gate reads current state with the clock read for that attempt. It holds no lock while Resend runs, so a reply or a game end in that gap can still let one email out for the turn that just closed. A Nudge that is no longer due is skipped: its event settles with no email, and the metric counts `skipped`.
-
-The TLA+ model `architecture/models/nudge-outbox/NudgeOutbox.tla` checks that rule across retries, lease loss, crashes and Resend timeouts. Run it with `pnpm formal:check`. [`.claude/skills/verify-nudge-outbox/SKILL.md`](.claude/skills/verify-nudge-outbox/SKILL.md) gives its bounds, how to read a failure, and how to update it.
-
-The chart follows one Nudge through a one-worker, one-turn run of the model. It hides the steps that stay in one state, such as a claim, a tick, or a lease that runs out.
+`architecture/models/nudge-outbox/NudgeOutbox.tla` verifies this rule across retries, lease loss, crashes, and timeouts (`pnpm formal:check`; see [`.claude/skills/verify-nudge-outbox/SKILL.md`](.claude/skills/verify-nudge-outbox/SKILL.md)). The chart below shows a one-worker, one-turn projection of the model (hiding self-loops such as claims, ticks, and lease expiry):
 
 ```mermaid
 ---
@@ -234,12 +172,76 @@ stateDiagram-v2
   s3 --> s7: the retry window or the attempts run out
 ```
 
-## Account
+## End-to-end flow: closing a Season and binding its Closing Book
 
-A signed-in person uses `/account`. Export is `GET /api/account/export`. Delete is `POST /api/account/delete` with the confirmation text `ACCOUNT_DELETION_CONFIRMATION` in `packages/contracts/src/account-data-rights.ts`, which is `delete my account`.
+Closing a Season exercises the full synchronous command path, transactional outbox, worker composition, repeatable-read snapshotting, immutability triggers, and authenticated read-back.
 
-An owner of an active house gets HTTP 409 until they transfer the house. The integration test is `apps/web/src/server/account-data-rights.integration.test.ts`. The deleted person is shown as Former member. Games, moves, and messages stay.
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Owner as Owner / Steward (Browser)
+  participant Web as apps/web (Next.js)
+  participant App as packages/application
+  participant DB as PostgreSQL
+  participant Worker as apps/worker (Trigger.dev)
 
-## What to read in the code
+  Owner->>Web: Click "Close and finalize standings"<br/>POST /api/houses/{h}/seasons/{s}/close
+  Web->>Web: resolveSeasonBoundary (Origin, UUID, Better Auth)
+  Web->>App: closeSeason() -> authorize close_season
+  App->>DB: Tx 1 beginClosing(): lock House & Season,<br/>snapshot season_final_standings,<br/>set state='closing', insert outbox season.closing
+  App->>DB: Tx 2 finalize(): lock House & Season,<br/>set state='closed' & closed_at
+  App-->>Web: SeasonCloseResult (frozen standings)
+  Web-->>Owner: 200 JSON (private, no-store) + router.refresh()
 
-Season scoring and the closing book live under `packages/domain/src/seasons` and `packages/application/src/seasons`. Nights live under `packages/domain/src/nights`. The analysis callback contract is in [ops/deploy.md](ops/deploy.md).
+  Note over Owner,Web: Opening /h/{h}/closing-book now shows "Being bound."
+
+  Worker->>DB: PgOutboxRepository.claimBatch() (SKIP LOCKED)
+  Worker->>App: createClosingBookConsumer.consume(season.closing)
+  App->>DB: readSource() in REPEATABLE READ READ ONLY<br/>(standings, games, swings, puzzles, nights, attendance <= closingAt)
+  App->>App: composeClosingBook() (pure domain)
+  App->>DB: saveGenerated() -> closing_books (state='generated')
+  App->>DB: publish() -> closing_books (state='published')
+  Worker->>DB: markSent(event.id)
+
+  Owner->>Web: GET /h/{h}/closing-book
+  Web->>App: readClosingBook() -> authorize view_house_content
+  App->>DB: PgClosingBookRepository.readLatest()
+  DB-->>Web: Published book + withFormerMembers() masking
+  Web->>Web: Log bm.closing_book.viewed
+  Web-->>Owner: Rendered ClosingBookView booklet
+```
+
+Step by step in the code:
+
+1. **UI confirmation (`apps/web/src/app/h/[houseId]/season/close-season-panel.tsx`):** On `/h/[houseId]/season`, `CloseSeasonPanel` shows an inline confirmation for an `active` Season (or a direct **Finish closing** retry button for a stranded `closing` Season) and sends `POST /api/houses/{houseId}/seasons/{seasonId}/close`.
+2. **HTTP boundary and composition (`apps/web/src/app/api/houses/[houseId]/seasons/[seasonId]/close/route.ts` and `apps/web/src/modules/seasons/close.ts`):** `createCloseSeasonHandler` calls `resolveSeasonBoundary` (`apps/web/src/server/season-command-boundary.ts`) to verify `Origin === APP_ORIGIN`, UUID params, and a valid Better Auth session (`requireViewer`), then wires `PgSeasonRepository` and `closeSeason`.
+3. **Authorization and two-transaction close (`packages/application/src/seasons/season-lifecycle.ts` and `packages/db/src/pg-season-repository.ts`):** `closeSeason` checks `close_season` (Owner or Steward only) and runs two separate transactions:
+   - **`beginClosing`:** locks the active House and Season (`FOR UPDATE`), then calls `snapshotAndEnqueueClosing` in `packages/db/src/pg-season-closing.ts`. It totals `season_score_ledger` rows created at or before `closingAt` (including active Members with zero points), ranks ties via `rankFinalStandings`, inserts into `season_final_standings` (guarded by `season_final_standings_immutable` in `packages/db/migrations/0024_season_closing/up.sql`), moves `seasons.state` to `closing` while incrementing `outbox_sequence`, and inserts `season.closing` into `outbox_events` on the **same `PoolClient`**. Replays on a `closing` or `closed` Season return the frozen snapshot without re-enqueuing.
+   - **`finalize`:** moves `seasons.state` from `closing` to `closed` and sets `closed_at` without waiting for Closing Book generation. If `finalize` fails after `beginClosing` committed, retrying the close endpoint resumes cleanly from `closing`.
+4. **Immediate browser response:** The handler logs `season.closed`, responds with HTTP `200` and `Cache-Control: private, no-store`, and `CloseSeasonPanel` calls `router.refresh()`. Until the worker publishes the book, `/h/[houseId]/closing-book` renders `"Being bound."` (`ClosingBookView`).
+5. **Worker generation and publication (`apps/worker/src/trigger/outbox-dispatcher.ts`, `apps/worker/src/composition.ts`, `packages/application/src/stories/closing-book.ts`, `packages/db/src/pg-closing-book-repository.ts`):** `outbox-dispatcher-schedule` leases `season.closing` and routes it to `createClosingBookConsumer`:
+   - `PgClosingBookRepository.readSource` runs inside a single `REPEATABLE READ READ ONLY` transaction to snapshot frozen standings, completed games, analyzed swings (`puzzle_candidates` joined with `moves`), published `house_puzzles`, started `house_nights`, and `night_attendance`, all cut off at `closingAt`.
+   - `composeClosingBook` (`packages/domain/src/stories/closing-book.ts`) deterministically builds totals, per-member participation, up to 5 non-zero Season awards, top 3 memorable swings (`CLOSING_BOOK_SWING_LIMIT`, max one per game), scoresheet, and puzzles.
+   - `saveGenerated` inserts one row per Season (`state = 'generated'`, `ON CONFLICT DO NOTHING`), then `publish` flips `state` to `'published'` and sets `published_at` (the only update allowed by `closing_books_publication_only` in `packages/db/migrations/0025_closing_books/up.sql`).
+   - `createOutboxDispatcher` sets `outbox_events.sent_at`. `repairClosingBooks` runs after each dispatch loop as a safety net for acknowledged `season.closing` events with no published book.
+6. **Read-back in the browser (`apps/web/src/app/h/[houseId]/closing-book/page.tsx`, `apps/web/src/modules/stories/closingBook.ts`, `apps/web/src/app/h/[houseId]/closing-book/closing-book-view.tsx`):** `ClosingBookPage` validates `houseId` and calls `readHouseClosingBook` -> `readClosingBook` -> `PgClosingBookRepository.readLatest`. Non-members receive `notFound()` (neutral `404`). For active Members, `withFormerMembers` masks any deleted account as `Former member` at read time without mutating the immutable JSONB payload, `bm.closing_book.viewed` is logged (recording `actor_role` so pilot renewal queries can exclude the Owner), and `ClosingBookView` renders the cover, awards, participation roll, swings, games, puzzles, colophon, and next-Season prompt.
+
+## Where to make common changes
+
+| Goal                                      | Primary files to change                                                                                                                                                              | Required verification / guard                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Add a House write command                 | `packages/domain`, `packages/application`, `packages/db`, `apps/web/src/modules` or `server`, `apps/web/src/app/api/houses/...`, `tooling/house-write-paths.mjs`                     | `pnpm test:isolation-coverage` (in `pnpm test`) and `pnpm check`.                                                                      |
+| Change database schema                    | New `packages/db/migrations/NNNN_name/up.sql` and `down.sql`, plus `packages/db/src/` queries & row parsers                                                                          | Hand-written SQL only (`pnpm test:migrations-only`); test `up` -> `down` -> `up`.                                                      |
+| Add an outbox topic and worker consumer   | Topic constant in `packages/domain`, `enqueueOutboxEvent` on same DB client, consumer in `packages/application`, route in `apps/worker/src/composition.ts`                           | Integration test + worker dispatch test; update `ARCHITECTURE.md` if async topology changes.                                           |
+| Change Season, Night, Game, or Seat rules | `packages/domain/src/{seasons,nights,games}`, `packages/application`, `packages/db`                                                                                                  | Read [architecture/lifecycles.md](architecture/lifecycles.md) first; update diagrams if states move.                                   |
+| Change the Game board client state        | `apps/web/src/app/h/[houseId]/games/[gameId]/board-machine.ts`, `board-store.ts`, `move-entry.tsx`, `architecture/models/board/BoardState.tla`                                       | Follow [`.claude/skills/verify-board-state/SKILL.md`](.claude/skills/verify-board-state/SKILL.md) and `pnpm formal:board-conformance`. |
+| Change Nudge scheduling or delivery       | `packages/db/src/due-nudges.ts`, `pg-nudge-delivery-gate.ts`, `packages/application/src/delivery/nudges.ts`                                                                          | Follow [`.claude/skills/verify-nudge-outbox/SKILL.md`](.claude/skills/verify-nudge-outbox/SKILL.md) and `pnpm formal:check`.           |
+| Add a web page or modify CSS              | `apps/web/src/app/...`                                                                                                                                                               | `pnpm lint:css` (`globals.css` base rules & 1rem field floor) and `pnpm test:e2e` (touch & preload).                                   |
+| Add or change an environment variable     | `apps/web/src/config/index.ts`, `apps/web/.env.example`, `apps/worker/src/composition.ts`, `apps/worker/.env.example`, `apps/web/e2e/environment.ts`, [ops/deploy.md](ops/deploy.md) | `pnpm check` and update [ops/deploy.md](ops/deploy.md) in the same commit.                                                             |
+
+## Deeper architecture docs
+
+- [architecture/lifecycles.md](architecture/lifecycles.md) — Season, Night, Game, Open seat, Game board client reducer, and Account data-rights state machines.
+- [architecture/models/README.md](architecture/models/README.md) — TLA+ formal models (`board/` and `nudge-outbox/`) and how TLC verifies them.
+- [architecture/decisions/README.md](architecture/decisions/README.md) — Architectural decision records (`0001` through `0003`).
+- [ops/deploy.md](ops/deploy.md) — Runtime environment variables, deployment order, rollback rules, and the external analysis engine contract.
