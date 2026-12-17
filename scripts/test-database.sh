@@ -11,7 +11,11 @@ set -euo pipefail
 
 container="${TEST_DATABASE_CONTAINER:-between-moves-test-db}"
 port="${TEST_DATABASE_PORT:-55432}"
-image='postgres:16.10-bookworm'
+image='postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74'
+# GitHub-hosted runners can hit Docker Hub's failed-login limit. Pull the same image from ECR there.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  image="public.ecr.aws/docker/library/$image"
+fi
 database='between_moves_test'
 runtime_role='between_moves_app'
 settings_dir="$(cd "$(dirname "$0")/.." && pwd)/.test-database"
