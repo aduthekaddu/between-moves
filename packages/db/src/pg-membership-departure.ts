@@ -7,7 +7,7 @@ import {
   type MembershipRemovalInput,
   type MembershipRemovalResult,
 } from '@between-moves/domain';
-import type { Pool, QueryResultRow } from 'pg';
+import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import {
   asMembershipAdminTransactionError,
   parseMembershipRole,
@@ -27,6 +27,30 @@ interface LeaveRow extends QueryResultRow {
   readonly membership_id: unknown;
   readonly role: unknown;
   readonly status: unknown;
+}
+
+export async function cancelDepartingMemberSeats(
+  client: PoolClient,
+  membershipIds: readonly string[],
+): Promise<void> {
+  await client.query(
+    `with waiting as (
+       select s.id
+         from memberships m
+         join open_seats s on s.house_id = m.house_id
+          and m.id in (s.creator_membership_id, s.intended_membership_id)
+         join games g on g.id = s.game_id and g.house_id = s.house_id
+        where m.id = any($1::uuid[]) and s.state = 'open' and g.state = 'waiting'
+        order by s.id
+        for update of s, g
+     ), cancelled as (
+       update open_seats set state = 'cancelled'
+        where id in (select id from waiting)
+        returning game_id
+     )
+     update games set state = 'cancelled' where id in (select game_id from cancelled)`,
+    [membershipIds],
+  );
 }
 
 /** Remove one unprotected active Member and append its audit. */
@@ -89,6 +113,7 @@ export async function removeMembershipInPostgres(
         where id = $1`,
       [input.targetMembershipId, input.removedAt],
     );
+    await cancelDepartingMemberSeats(client, [input.targetMembershipId]);
     await client.query(
       `insert into membership_audit
         (id, house_id, actor_membership_id, action, target_membership_id, metadata, created_at)
@@ -152,6 +177,7 @@ export async function leaveMembershipInPostgres(
         where id = $1`,
       [membershipId, input.leftAt],
     );
+    await cancelDepartingMemberSeats(client, [membershipId]);
     await client.query(
       `insert into membership_audit
         (id, house_id, actor_membership_id, action, target_membership_id, metadata, created_at)

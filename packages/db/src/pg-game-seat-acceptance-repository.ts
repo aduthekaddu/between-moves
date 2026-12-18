@@ -55,19 +55,33 @@ async function lockedAcceptanceRow(
   gameId: string,
 ): Promise<AcceptanceRow> {
   const result = await client.query<AcceptanceRow>(
-    `select actor.id::text as actor_membership_id, g.state as game_state,
+    `with participants as (
+       select m.id, m.user_id
+         from houses h
+         join memberships m on m.house_id = h.id and m.status = 'active'
+        where h.id = $1 and h.status = 'active'
+          and (m.user_id = $3 or m.id in (
+            select creator_membership_id from open_seats where house_id = $1 and game_id = $2
+          ))
+        order by m.id
+        for share of h, m
+     )
+     select actor.id::text as actor_membership_id, g.state as game_state,
             g.white_membership_id::text, g.black_membership_id::text, g.clock_policy,
             g.mode, g.night_id::text,
             s.state as seat_state, s.creator_membership_id::text,
             s.intended_membership_id::text, s.expires_at
-       from games g
-       join open_seats s on s.game_id = g.id and s.house_id = g.house_id
-       join memberships actor
-         on actor.house_id = g.house_id and actor.user_id = $3 and actor.status = 'active'
-      where g.house_id = $1 and g.id = $2
+       from open_seats s
+       join games g on g.id = s.game_id and g.house_id = s.house_id
+       join seasons season
+         on season.id = g.season_id and season.house_id = g.house_id and season.state = 'active'
+       join participants actor on actor.user_id = $3
+       join participants creator on creator.id = s.creator_membership_id
+      where s.house_id = $1 and s.game_id = $2
       order by s.created_at desc
       limit 1
-      for update of g, s, actor`,
+      for update of s, g
+      for share of season`,
     [context.houseId, gameId, context.viewerId],
   );
   const row = result.rows[0];

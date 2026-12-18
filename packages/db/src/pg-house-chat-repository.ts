@@ -87,15 +87,17 @@ async function lockLiveNight(
             person.display_name,
             n.chat_sequence::text,
             n.state as night_state
-       from house_nights n
-       join houses h on h.id = n.house_id and h.status = 'active'
+       from houses h
        join memberships actor
-         on actor.house_id = n.house_id
+         on actor.house_id = h.id
         and actor.user_id = $3
         and actor.status = 'active'
        join users person on person.id = actor.user_id
-      where n.id = $1 and n.house_id = $2 and n.state = 'live'
-      for update of n`,
+       join house_nights n on n.house_id = h.id
+       join seasons s on s.id = n.season_id and s.house_id = n.house_id and s.state = 'active'
+      where n.id = $1 and h.id = $2 and h.status = 'active' and n.state = 'live'
+      for update of n
+      for share of h, actor, s`,
     [nightId, context.houseId, context.viewerId],
   );
   const row = result.rows[0];
