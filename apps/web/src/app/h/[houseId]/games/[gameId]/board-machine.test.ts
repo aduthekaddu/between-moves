@@ -527,6 +527,23 @@ describe('board machine', () => {
       expect(statusLine(state)).toBe('Move accepted: e4. Black to move.');
     });
 
+    it('keeps a draw offer when a delayed poll reports the same ply before the offer', () => {
+      const beforeOffer = { ...afterE4, mode: 'live' as const, pendingDrawOffer: null };
+      const offer = { offeringMembershipId: 'ada', ply: 1 };
+      const { state } = run(failedRead(1), [
+        { type: 'reconcileWanted', background: true },
+        {
+          type: 'readAnswered',
+          requestId: 1,
+          snapshot: { ...beforeOffer, version: 2, pendingDrawOffer: offer },
+        },
+        { type: 'readAnswered', requestId: 4, snapshot: beforeOffer },
+      ]);
+
+      expect(state.snapshot.pendingDrawOffer).toEqual(offer);
+      expect(state.sync).toEqual({ kind: 'fresh', reading: null });
+    });
+
     it('stays failed while the Move answer knows a board the snapshot does not have', () => {
       const failed = failedRead(2);
       const { state } = run(failed, [

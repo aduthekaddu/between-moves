@@ -228,7 +228,7 @@ describe('PostgreSQL Game completion repository', () => {
     });
     await database.query(
       `update games
-          set current_ply=1, side_to_move='black', version=1,
+          set current_ply=1, side_to_move='black', version=version+1,
               draw_offer_membership_id=null, draw_offer_ply=null
         where id=$1`,
       [gameId],
@@ -299,6 +299,10 @@ describe('PostgreSQL Game completion repository', () => {
 
   it('[BM-028] [DR-DRAW-02] declines an offer, announces it, and allows one offer per Move', async () => {
     await repository.draw(context(world, 'black'), { ...input(30), action: 'offer' });
+    await expect(
+      database.query('select version, current_ply from games where id=$1', [gameId]),
+    ).resolves.toMatchObject({ rows: [{ version: 1, current_ply: 0 }] });
+    await repository.draw(context(world, 'black'), { ...input(34), action: 'offer' });
     const decline = input(31);
 
     await expect(
@@ -309,13 +313,19 @@ describe('PostgreSQL Game completion repository', () => {
     ).resolves.toMatchObject({ state: 'active', pendingDrawOffer: null, replayed: true });
     await expect(
       database.query(
-        `select draw_offer_membership_id, draw_offer_ply, outbox_sequence::text, version
+        `select draw_offer_membership_id, draw_offer_ply, outbox_sequence::text, version, current_ply
            from games where id=$1`,
         [gameId],
       ),
     ).resolves.toMatchObject({
       rows: [
-        { draw_offer_membership_id: null, draw_offer_ply: null, outbox_sequence: '2', version: 0 },
+        {
+          draw_offer_membership_id: null,
+          draw_offer_ply: null,
+          outbox_sequence: '2',
+          version: 2,
+          current_ply: 0,
+        },
       ],
     });
     await expect(events(database)).resolves.toMatchObject({
@@ -339,7 +349,7 @@ describe('PostgreSQL Game completion repository', () => {
 
     // after White and then Black move, it is White's turn again and Black may offer anew
     await database.query(
-      `update games set current_ply=2, side_to_move='white', version=2 where id=$1`,
+      `update games set current_ply=2, side_to_move='white', version=version+2 where id=$1`,
       [gameId],
     );
     await expect(

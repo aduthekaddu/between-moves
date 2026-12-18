@@ -176,7 +176,7 @@ async function offerDraw(
       );
     }
     await client.query(
-      `update games set draw_offer_membership_id=$3, draw_offer_ply=$4
+      `update games set draw_offer_membership_id=$3, draw_offer_ply=$4, version=version+1
         where id=$1 and house_id=$2`,
       [input.gameId, context.houseId, actor, ply],
     );
@@ -223,7 +223,7 @@ async function declineDraw(
     throw new AuthorizationDeniedError('Only the opponent may decline a draw offer');
   }
   await client.query(
-    `update games set draw_offer_membership_id=null, draw_offer_ply=null
+    `update games set draw_offer_membership_id=null, draw_offer_ply=null, version=version+1
       where id=$1 and house_id=$2`,
     [input.gameId, context.houseId],
   );
