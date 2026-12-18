@@ -260,7 +260,7 @@ export function initialBoardState(initial: MoveEntryPosition): BoardState {
     reviewPly: null,
     slide: null,
     ownSlidePly: null,
-    status: say(''),
+    status: turnOnly,
     notice: '',
     offlineBannerDismissed: false,
   };
@@ -313,11 +313,12 @@ export function turnLabel(side: SideToMove): string {
 /** The status line, from the state it describes, so it lasts exactly as long as that state does. */
 export function statusLine(state: BoardState): string {
   const { command, status, sync } = state;
-  if (command.kind === 'sending') {
-    return `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
-  }
-  // The banner reports a failed read for as long as it lasts, and so does the line.
   const unsynced = unsyncedRead(sync);
+  if (command.kind === 'sending') {
+    const sending = `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
+    // Report a failed poll, but let a retry replace the earlier send's failure.
+    return unsynced?.settle === null ? `${sending} ${COULD_NOT_SYNC}` : sending;
+  }
   if (unsynced) {
     return unsynced.settle === null
       ? COULD_NOT_SYNC
@@ -949,15 +950,17 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
 /** Every board event goes through here, and only here decides whether a late answer applies. */
 export function transition(state: BoardState, event: BoardEvent, env: Environment): Step {
   const [next, effects] = step(state, event, env);
-  return [dropEndedHint(next), effects];
+  return [dropEndedHint(state, next), effects];
 }
 
-/** A hint is about the player's own turn, so it ends when the Game ends or the turn passes. */
-function dropEndedHint(state: BoardState): BoardState {
+function dropEndedHint(previous: BoardState, state: BoardState): BoardState {
   if (state.status.kind !== 'hint') return state;
-  const mine =
-    state.snapshot.state === 'active' && liveBoard(state).sideToMove === state.snapshot.viewerColor;
-  return mine ? state : { ...state, status: turnOnly };
+  const board = liveBoard(state);
+  const sameTurn =
+    state.snapshot.state === 'active' &&
+    board.sideToMove === state.snapshot.viewerColor &&
+    board.ply === liveBoard(previous).ply;
+  return sameTurn ? state : { ...state, status: turnOnly };
 }
 
 function step(state: BoardState, event: BoardEvent, env: Environment): Step {
