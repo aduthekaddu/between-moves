@@ -215,6 +215,43 @@ describe('BM-046 confirm, publish, and score', () => {
     expect(ledger.rows).toEqual([{ season_id: id(4601) }]);
   });
 
+  it.each(['before the start', 'after the end'])(
+    'keeps review and publication open %s while the Season is active',
+    async (window) => {
+      const context = fakeAuthorizationContext({ houseId, viewerId: userId });
+      const startsAt = new Date(
+        now.getTime() + (window === 'before the start' ? 1 : -29) * 86_400_000,
+      );
+      await database.query(`update seasons set starts_at=$2, ends_at=$3 where id=$1`, [
+        id(4601),
+        startsAt,
+        new Date(startsAt.getTime() + 28 * 86_400_000),
+      ]);
+      const publish = (index: number) =>
+        puzzles.publish(context, {
+          candidateId: id(4610 + index),
+          puzzleId: id(4620 + index),
+          eventId: id(4630 + index),
+          prompt: 'What is the move?',
+          now,
+        });
+
+      expect((await puzzles.read(context)).candidates).toHaveLength(3);
+      await expect(publish(1)).resolves.toMatchObject({ id: id(4621) });
+      for (const state of ['closing', 'closed']) {
+        await database.query(`update seasons set state=$2, closed_at=$3 where id=$1`, [
+          id(4601),
+          state,
+          state === 'closed' ? now : null,
+        ]);
+        const board = await puzzles.read(context);
+        expect(board.candidates).toHaveLength(0);
+        expect(board.published).toHaveLength(1);
+        await expect(publish(2)).rejects.toMatchObject({ code: 'not_found' });
+      }
+    },
+  );
+
   it('denies cross-House reads and publication', async () => {
     const outsider = fakeAuthorizationContext({ houseId: otherHouseId, viewerId: userId });
     expect(await puzzles.read(outsider)).toEqual({ candidates: [], published: [] });
