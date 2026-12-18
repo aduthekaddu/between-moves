@@ -1,5 +1,10 @@
 import { Pool } from 'pg';
-import { checkDatabaseHealth, type DatabaseHealth, type HealthPool } from './health';
+import {
+  checkDatabaseHealth,
+  logConnectionFailure,
+  type DatabaseHealth,
+  type HealthPool,
+} from './health';
 
 const DEFAULT_MAX_CONNECTIONS = 10;
 const TLS_DATABASE_URL_ERROR = 'DATABASE_URL must be a PostgreSQL URL with sslmode=require';
@@ -55,8 +60,12 @@ export function createDatabase(connectionString: string, options: DatabaseOption
     max: maxConnections,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5_000,
     idleTimeoutMillis: options.idleTimeoutMillis ?? 30_000,
+    statement_timeout: 30_000,
+    query_timeout: 35_000,
+    idle_in_transaction_session_timeout: 60_000,
     allowExitOnIdle: true,
   });
+  pool.on('error', (error) => logConnectionFailure(error, 0));
 
   return {
     pool,
