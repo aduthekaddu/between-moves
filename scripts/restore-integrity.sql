@@ -6,14 +6,17 @@ select json_build_object(
   ) bad),
   'standings_mismatches', (select count(*) from season_final_standings f
     where f.points <> coalesce((select sum(l.points) from season_score_ledger l
-      where l.season_id=f.season_id and l.membership_id=f.membership_id), 0)
+      where l.season_id=f.season_id and l.membership_id=f.membership_id
+        and l.created_at <= f.finalized_at), 0)
       or f.rank <> (select 1 + count(*) from
         season_final_standings higher where higher.season_id=f.season_id
         and higher.points > f.points)),
   'missing_scored_standings', (select count(*) from (
     select distinct l.season_id, l.membership_id
       from season_score_ledger l join seasons s on s.id=l.season_id
-      where s.state='closed'
+      where s.state='closed' and l.created_at <= coalesce(
+        (select min(f.finalized_at) from season_final_standings f where f.season_id=s.id),
+        s.closed_at)
     except select f.season_id, f.membership_id from season_final_standings f
   ) missing),
   'cross_house_rows', (

@@ -111,7 +111,7 @@ export class PgHousePuzzleRepository {
            join memberships actor on actor.house_id=c.house_id and actor.user_id=$3 and actor.status='active'
            join users person on person.id=actor.user_id
           where c.id=$1 and c.house_id=$2 and c.state='pending'
-          for update of c`,
+          for update of c for share of s`,
         [input.candidateId, context.houseId, context.viewerId, input.now],
       );
       const row = selected.rows[0];

@@ -59,7 +59,7 @@ async function lockAuthorizedNight(
        join houses h on h.id = n.house_id and h.status = 'active'
        join seasons s
          on s.id = n.season_id and s.house_id = n.house_id
-        and s.state in ('active', 'closing')
+        and s.state = 'active'
        join memberships m
          on m.house_id = n.house_id
         and m.user_id = $3
@@ -67,7 +67,7 @@ async function lockAuthorizedNight(
         and ${rolePredicate}
        ${nightRsvpJoin}
       where n.id = $1 and n.house_id = $2
-      for update of n`,
+      for update of n for share of s`,
     [nightId, context.houseId, context.viewerId],
   );
   const row = result.rows[0];

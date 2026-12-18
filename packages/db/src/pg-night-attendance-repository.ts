@@ -424,13 +424,14 @@ export class PgNightAttendanceRepository
         `select ${attendanceColumns}
            from night_attendance a
            join house_nights n on n.id = a.night_id and n.house_id = a.house_id
+           join seasons s on s.id = n.season_id and s.house_id = n.house_id and s.state = 'active'
            join memberships m
              on m.id = a.membership_id
             and m.house_id = a.house_id
             and m.user_id = $3
             and m.status = 'active'
           where a.night_id = $1 and a.house_id = $2
-          for update of a`,
+          for update of a for share of s`,
         [input.nightId, context.houseId, context.viewerId],
       );
       const row = locked.rows[0];
@@ -508,7 +509,7 @@ export class PgNightAttendanceRepository
                on m.id = a.membership_id and m.house_id = a.house_id and m.status = 'active'
             where a.night_id = $1 and a.house_id = $2 and a.membership_id = $3
               and n.state in ('live', 'ended')
-            for update of a`,
+            for update of a for share of s`,
           [input.nightId, input.houseId, input.membershipId],
         );
       let locked = await lockEligible();
@@ -530,6 +531,7 @@ export class PgNightAttendanceRepository
              join memberships m
                on m.id = $4 and m.house_id = n.house_id and m.status = 'active'
             where n.id = $2 and n.house_id = $3 and n.state in ('live', 'ended')
+            for share of s
            on conflict (night_id, membership_id) do nothing`,
           [input.attendanceId, input.nightId, input.houseId, input.membershipId, input.qualifiedAt],
         );
