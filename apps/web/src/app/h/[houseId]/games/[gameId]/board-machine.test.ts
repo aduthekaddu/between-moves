@@ -691,6 +691,15 @@ describe('board machine', () => {
     const readsOf = (effects: readonly BoardEffect[]) =>
       effects.filter((effect) => effect.kind === 'readGame');
 
+    it('announces a failed poll while a Move is still sending', () => {
+      const { state } = run(sendingWhilePolling(), [
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+      ]);
+      expect(boardAlert(state)?.text).toContain('Could not sync');
+      expect(statusLine(state)).toContain('Sending e2 to e4.');
+      expect(statusLine(state)).toContain('Could not sync');
+    });
+
     it('tells the player when a read that only shows a draw offer drops Try again', () => {
       const { state } = run(sendingWhilePolling(), [
         { type: 'moveAnswered', requestId: 2, answer: { kind: 'timedOut' } },
@@ -1207,6 +1216,27 @@ describe('board machine', () => {
         { type: 'reconcileWanted', background: true },
         { type: 'readAnswered', requestId: 1, snapshot },
       ]).state;
+
+    it('announces an end on a read even when no earlier Move or gesture set a status', () => {
+      const { state } = run(initialBoardState({ ...start, mode: 'live' }), [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: { ...resigned, mode: 'live' } },
+      ]);
+      expect(statusLine(state)).toBe('Game complete.');
+    });
+
+    it('drops a hint when a read skips the other turn', () => {
+      const { state } = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: afterE5 },
+      ]);
+      expect(statusLine(state)).toBe('White to move.');
+    });
 
     it('stops telling the player to choose a piece when a read ends the Game', () => {
       const tapped = run(initialBoardState(start), [
