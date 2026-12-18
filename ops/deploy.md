@@ -80,11 +80,11 @@ Verify the JSON log output `{"event":"db.migration-up","changed":[...]}` lists t
 
 ### 3. Deploy the web app (`apps/web`) to Vercel
 
-`vercel.json` configures the Vercel build:
+Keep the Vercel **Root Directory** at the repository root. The root `vercel.json` runs the build in the web workspace and reads its output there.
 
 - `installCommand`: `pnpm install --frozen-lockfile`
 - `buildCommand`: `pnpm --filter @between-moves/web build`
-- `outputDirectory`: `.next`
+- `outputDirectory`: `apps/web/.next`
 
 After deployment, verify readiness against the deployed origin:
 
