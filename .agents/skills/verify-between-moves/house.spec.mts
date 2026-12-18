@@ -135,7 +135,21 @@ test('An invitee wins a game and reads it in the Closing Book', async ({
     await expect(member.getByTestId('turn-status')).toHaveText('Game complete');
     await capture('03-checkmate');
 
-    // The book worker acknowledges unrelated events. Score the game before the owner freezes the table.
+    await owner.goto(home + '/season');
+    await owner.getByRole('button', { name: 'Close Season' }).click();
+    const confirm = owner.getByRole('button', { name: 'Close and finalize standings' });
+    await confirm.click();
+    await expect(owner.getByRole('alert')).toContainText('Scores are still pending');
+    await expect(confirm).toBeEnabled();
+    const pending = await db.pool.query(
+      `select s.state, (select count(*)::int from season_final_standings where season_id=s.id) as frozen
+         from seasons s join games g on g.season_id=s.id
+         join outbox_events e on e.aggregate_id=g.id and e.topic='game.completed'
+        where s.house_id=$1 and e.sent_at is null`,
+      [first.houseId],
+    );
+    expect(pending.rows).toEqual([{ state: 'active', frozen: 0 }]);
+
     const clock = { now: () => new Date() };
     const scoring = createSeasonScoringConsumer({
       scoring: new PgSeasonScoringRepository(db.pool),
@@ -161,11 +175,9 @@ test('An invitee wins a game and reads it in the Closing Book', async ({
     await expect(table.getByRole('listitem').filter({ hasText: 'Ada' })).toContainText('1 point');
     await expect(member.getByText('Season active', { exact: true })).toBeVisible();
     await expect(member.getByRole('button', { name: 'Close Season' })).toHaveCount(0);
-    await owner.goto(home + '/season');
-    await owner.getByRole('button', { name: 'Close Season' }).click();
     await expect(owner.getByRole('group', { name: 'Confirm Season close' })).toBeVisible();
     await owner.screenshot({ path: info.outputPath('owner-confirmation.png'), fullPage: true });
-    await owner.getByRole('button', { name: 'Close and finalize standings' }).click();
+    await confirm.click();
     await expect(owner.getByText('Season closed · Final standings')).toBeVisible();
     await member.reload();
     await expect(member.getByText('Season closed · Final standings')).toBeVisible();

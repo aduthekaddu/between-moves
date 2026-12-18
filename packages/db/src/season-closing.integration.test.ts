@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
+import { PgNightLifecycleRepository } from './pg-night-lifecycle-repository';
 import { PgSeasonRepository } from './pg-season-repository';
 import { PgSeasonScoringRepository } from './pg-season-scoring-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
@@ -135,6 +136,44 @@ describe('BM-047 PostgreSQL Season closing', () => {
   afterAll(async () => {
     await migrateDown(database, { migrationsDirectory, all: true });
     await database.end();
+  });
+
+  it.each(['night.attendance-qualified', 'puzzle.published'])(
+    'keeps the Season open until a pending %s is settled',
+    async (topic) => {
+      await database.query(
+        `insert into outbox_events (id, topic, aggregate_id, sequence, house_id, payload, available_at, created_at)
+         values ($1,$2,$3,1,$4,$5,$6,$7)`,
+        [id(nextId++), topic, id(nextId++), world.first.houseId, { seasonId }, closedAt, closingAt],
+      );
+      await expect(close(owner)).rejects.toMatchObject({ code: 'conflict' });
+      await expect(seasonRow(seasonId)).resolves.toMatchObject({ state: 'active' });
+      await expect(closingEvents()).resolves.toEqual([]);
+      await database.query('update outbox_events set failed_at=$1 where topic=$2', [
+        closedAt,
+        topic,
+      ]);
+      await expect(close(owner)).rejects.toMatchObject({ code: 'conflict' });
+      await database.query('update outbox_events set failed_at=null, sent_at=$1 where topic=$2', [
+        closedAt,
+        topic,
+      ]);
+      await expect(close(owner)).resolves.toMatchObject({ state: 'closed' });
+    },
+  );
+
+  it('rejects a Night start after the Season freezes', async () => {
+    const nights = await database.query('select id from house_nights where season_id=$1', [
+      seasonId,
+    ]);
+    await repository.beginClosing(owner, { seasonId, closingEventId, closingAt });
+    await expect(
+      new PgNightLifecycleRepository(database).start(owner, {
+        nightId: nights.rows[0].id,
+        eventId: id(nextId++),
+        at: closedAt,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('[BM-047] moves an active Season through closing to closed with finalized standings', async () => {

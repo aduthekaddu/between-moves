@@ -3,6 +3,7 @@ import {
   createAuthorizeHouseAction,
   createClosingBookConsumer,
   createOutboxDispatcher,
+  createLiveGameAttendanceConsumer,
   createSeasonScoringConsumer,
   draftSeason,
   draftSeasonCharter,
@@ -19,6 +20,9 @@ import {
   PgClosingBookRepository,
   PgHouseAuthorizationMembershipRepository,
   PgNightRepository,
+  PgNightAttendanceRepository,
+  PgGameCompletionRepository,
+  PgNightLifecycleRepository,
   PgOutboxRepository,
   PgSeasonRepository,
   PgSeasonScoringRepository,
@@ -26,11 +30,14 @@ import {
 import { twoHousesWithMembers, type TwoHousesWithMembers } from '@between-moves/db/testing';
 import {
   GAME_COMPLETED_SCORING_TOPIC,
+  NIGHT_ATTENDANCE_QUALIFIED_TOPIC,
   SEASON_CLOSING_TOPIC,
   type AuthenticatedViewer,
   type SeasonTransitionObservation,
 } from '@between-moves/domain';
 import { createDeliveryMetricStubs, createStructuredLogger } from '@between-moves/observability';
+import { fakeAuthorizationContext } from '@between-moves/domain/testing';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -55,6 +62,11 @@ const winter = {
   paceHours: 48,
   weekday: 2,
 };
+
+const integritySql = readFileSync(
+  new URL('../../../../scripts/restore-integrity.sql', import.meta.url),
+  'utf8',
+);
 
 /** An authenticated viewer for a fixture Member. */
 function viewer(member: { readonly userId: string; readonly displayName: string }) {
@@ -223,6 +235,123 @@ describe('BM-049 Season renewal and the non-owner Closing Book view', () => {
     await database.end();
   });
 
+  it('waits for queued game scores and live attendance before binding the book', async () => {
+    const { houseId, member, nonOwner } = world.first;
+    const owner = viewer(member);
+    const seasonId = await publishCharter(owner, autumn, 'pending-scores');
+    const context = fakeAuthorizationContext({ houseId, viewerId: member.userId });
+    const night = await database.query<{ id: string }>(
+      'select id from house_nights where season_id=$1 order by scheduled_start limit 1',
+      [seasonId],
+    );
+    const nightId = night.rows[0]!.id;
+    await new PgNightLifecycleRepository(database).start(context, {
+      nightId,
+      eventId: ids.generate(),
+      at: clock.now(),
+    });
+    const games = new PgGameCompletionRepository(database);
+    for (const mode of ['correspondence', 'live'] as const) {
+      const gameId = ids.generate();
+      const live = mode === 'live';
+      await database.query(
+        `insert into games
+          (id, house_id, season_id, mode, state, white_membership_id, black_membership_id,
+           clock_policy, night_id, white_clock_ms, black_clock_ms, turn_started_at, created_at)
+         values ($1,$2,$3,$4,'active',$5,$6,$7,$8,$9,$9,$10,$11)`,
+        [
+          gameId,
+          houseId,
+          seasonId,
+          mode,
+          member.membershipId,
+          nonOwner.membershipId,
+          live
+            ? { kind: mode, initialMs: 300000, incrementMs: 0 }
+            : { kind: mode, perMoveHours: 24 },
+          live ? nightId : null,
+          live ? 300000 : null,
+          live ? clock.now() : null,
+          autumn.startsAt,
+        ],
+      );
+      await games.resign(context, {
+        gameId,
+        clientCommandId: ids.generate(),
+        completedEventId: ids.generate(),
+        analysisEventId: ids.generate(),
+        completedAt: clock.now(),
+      });
+    }
+    const close = () => closeSeason({ houseId, seasonId, viewer: owner }, seasonDependencies);
+    const attendance = new PgNightAttendanceRepository(database);
+    const events = { record: () => undefined };
+    const qualify = createLiveGameAttendanceConsumer({
+      games: attendance,
+      attendance,
+      ids,
+      events,
+    });
+    const score = createSeasonScoringConsumer({ scoring, ids, clock, events });
+    const book = createClosingBookConsumer({ books, ids, clock, events });
+    const dispatcher = createOutboxDispatcher({
+      clock,
+      repository: new PgOutboxRepository(database),
+      metrics: createDeliveryMetricStubs(),
+      consumer: {
+        consume: async (event) => {
+          if (event.topic === GAME_COMPLETED_SCORING_TOPIC) await qualify.consume(event);
+          if (
+            event.topic === GAME_COMPLETED_SCORING_TOPIC ||
+            event.topic === NIGHT_ATTENDANCE_QUALIFIED_TOPIC
+          )
+            return score.consume(event);
+          if (event.topic === SEASON_CLOSING_TOPIC) return book.consume(event);
+          return 'processed';
+        },
+      },
+    });
+    await expect(close()).rejects.toMatchObject({ code: 'conflict' });
+    await expect(standings(seasonId, owner)).resolves.toMatchObject({
+      finalized: false,
+      standings: [],
+    });
+    await expect(dispatcher.dispatchBatch()).resolves.toMatchObject({ failed: 0, retried: 0 });
+    // The first pass scored both games but queued two new attendance awards.
+    await expect(close()).rejects.toMatchObject({ code: 'conflict' });
+    await expect(dispatcher.dispatchAvailable()).resolves.toMatchObject({ failed: 0, retried: 0 });
+    const expected = [
+      { membershipId: nonOwner.membershipId, points: 7 },
+      { membershipId: member.membershipId, points: 3 },
+      { membershipId: world.switchingMember.firstMembershipId, points: 0 },
+    ];
+    const results = await Promise.all([close(), close()]);
+    expect(results.filter((result) => result.closedNow)).toHaveLength(1);
+    for (const result of results) expect(result.standings).toMatchObject(expected);
+    await expect(close()).resolves.toMatchObject({ closedNow: false, standings: expected });
+    await expect(dispatcher.dispatchAvailable()).resolves.toMatchObject({ failed: 0, retried: 0 });
+    const ledger = await database.query(
+      `select membership_id::text as "membershipId",sum(points)::int as points
+         from season_score_ledger where season_id=$1 group by membership_id order by points desc`,
+      [seasonId],
+    );
+    expect(ledger.rows).toEqual(expected.slice(0, 2));
+    await expect(standings(seasonId, owner)).resolves.toMatchObject({
+      finalized: true,
+      standings: expected,
+    });
+    const published = await readBookAs(viewer(nonOwner), []);
+    expect(published?.book?.contents).toMatchObject({
+      totals: { gamesCompleted: 2, nightsHeld: 1 },
+      participation: expected,
+    });
+    const integrity = await database.query(integritySql);
+    expect(JSON.parse(integrity.rows[0].json_build_object)).toMatchObject({
+      standings_mismatches: 0,
+      missing_scored_standings: 0,
+    });
+  });
+
   it('[BM-049] AC1: an Owner’s new Charter starts an active Season with nothing carried over', async () => {
     const owner = viewer(world.first.member);
     const member = viewer(world.first.nonOwner);
@@ -351,6 +480,11 @@ describe('BM-049 Season renewal and the non-owner Closing Book view', () => {
       [world.first.houseId],
     );
     expect(ledger.rows).toEqual([{ season_id: autumnId, entries: 4 }]);
+    const integrity = await database.query(integritySql);
+    expect(JSON.parse(integrity.rows[0].json_build_object)).toMatchObject({
+      standings_mismatches: 0,
+      missing_scored_standings: 0,
+    });
   });
 
   it('[BM-049] AC2: a Member’s Closing Book view records their non-owner role', async () => {
