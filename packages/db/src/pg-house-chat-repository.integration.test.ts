@@ -9,6 +9,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { PgHouseChatRepository } from './pg-house-chat-repository';
+import { PgSeasonRepository } from './pg-season-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
@@ -36,6 +37,17 @@ describe('PostgreSQL House chat repository', () => {
       `insert into seasons (id, house_id, title, state, created_at, updated_at)
        values ($1, $2, 'Chat season', 'draft', $3, $3)`,
       [seasonId, world.first.houseId, startedAt],
+    );
+    await database.query(
+      `insert into season_charters
+        (id, season_id, version, correspondence_pace_hours, night_recurrence, points_recipe, published_at)
+       values ($1, $2, 1, 48, '{}', '{}', $3)`,
+      [id(974), seasonId, startedAt],
+    );
+    await database.query(
+      `update seasons set state='active', starts_at=$2, ends_at=$3, published_charter_version=1
+        where id=$1`,
+      [seasonId, startedAt, new Date('2026-10-16T14:00:00.000Z')],
     );
     await database.query(
       `insert into house_nights
@@ -103,6 +115,34 @@ describe('PostgreSQL House chat repository', () => {
       canModerate: false,
       messages: [expect.objectContaining({ id: id(981), body: '<script>alert(1)</script>' })],
     });
+  });
+
+  it.each(['closing', 'closed'])('refuses posts to a live Night in a %s Season', async (state) => {
+    const owner = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.member.userId,
+    });
+    const at = new Date('2026-09-18T14:05:00.000Z');
+    const seasons = new PgSeasonRepository(database);
+    await seasons.beginClosing(owner, { seasonId, closingEventId: id(980), closingAt: at });
+    if (state === 'closed') await seasons.finalize(owner, { seasonId, closedAt: at });
+
+    await expect(
+      repository.post(owner, {
+        id: id(981),
+        eventId: id(982),
+        nightId,
+        body: 'Good game',
+        postedAt: at,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(repository.readRecent(owner, nightId)).resolves.toMatchObject({
+      chatSequence: 0n,
+      messages: [],
+    });
+    await expect(
+      database.query('select id from outbox_events where topic=$1', [NIGHT_CHAT_POSTED_TOPIC]),
+    ).resolves.toMatchObject({ rows: [] });
   });
 
   it('[BM-040] soft-deletes a message so reconnect no longer renders it', async () => {
