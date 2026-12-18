@@ -6,8 +6,8 @@ This reference documents the state machines and invariants enforced across `pack
 
 `SeasonState` in `packages/domain/src/seasons/index.ts` is `draft`, `active`, `closing`, or `closed`. `transitionSeasonState` permits only the four transitions below. A House has at most one `active` or `closing` Season, enforced by the partial unique index `seasons_one_active_or_closing_per_house` in `packages/db/migrations/0007_seasons/up.sql` and mapped to a conflict error by `packages/db/src/pg-season-repository.ts`.
 
-- While a game, attendance, or puzzle score earned by the cutoff remains in the outbox, `beginClosing` returns a conflict. The Season stays active. Retry once the worker has processed the event.
 - `beginClosing` freezes `season_final_standings` and enqueues `season.closing` in one transaction.
+- While a game, attendance, or puzzle score earned by the cutoff remains in the outbox, `beginClosing` returns a conflict. The Season stays active. Retry once the worker has processed the event.
 - A Game that finishes after the snapshot still scores in its original Season. Its completion time must fall after the snapshot cutoff, even when the commands share a timestamp. The Closing Book and restore check both use the cutoff.
 - `finalize` marks the Season `closed` in a second transaction without waiting for Closing Book generation (documented on `TRANSITIONS` in `packages/domain/src/seasons/index.ts`).
 - A following Season is a new row; `transitionSeasonState` throws when called on `closed`. (Note: a direct SQL update could move a `closed` row back to `active` if it also cleared `closed_at` while no other Season was active or closing, because the table check constraint allows that pair of column values.)
