@@ -87,9 +87,9 @@ describe('BM-008 magic-link full flow', () => {
     await database.close();
   });
 
-  async function requestLink(email: string): Promise<string> {
+  async function requestLink(email: string, name = 'Member'): Promise<string> {
     await auth.api.signInMagicLink({
-      body: { email, name: 'Member', callbackURL: '/' },
+      body: { email, name, callbackURL: '/' },
       headers,
     });
     const persisted = await database.pool.query<{ payload: { sealed: string } }>(
@@ -107,7 +107,8 @@ describe('BM-008 magic-link full flow', () => {
 
   it('[BM-008] [DR-ID-02..03] stores a digest, sends via outbox, and mints one session', async () => {
     const email = 'full-flow@example.test';
-    const token = await requestLink(email);
+    const name = 'A'.repeat(60);
+    const token = await requestLink(email, name);
     const verification = await database.pool.query<{
       identifier: string;
       expires_at: Date;
@@ -132,10 +133,12 @@ describe('BM-008 magic-link full flow', () => {
       sessions: string;
       verifications: string;
       verified_at: Date | null;
+      display_name: string;
     }>(
       `select
          (select count(*) from sessions)::text as sessions,
          (select count(*) from verification)::text as verifications,
+         (select display_name from users where email = $1) as display_name,
          (select email_verified_at from users where email = $1) as verified_at`,
       [email],
     );
@@ -146,6 +149,7 @@ describe('BM-008 magic-link full flow', () => {
     expect(replay.headers.get('set-cookie')).toBeNull();
     expect(state.rows[0]).toMatchObject({ sessions: '1', verifications: '0' });
     expect(state.rows[0]?.verified_at).toBeInstanceOf(Date);
+    expect(state.rows[0]?.display_name).toBe(name);
   });
 
   it('[BM-008] rejects an expired token without creating a session', async () => {
