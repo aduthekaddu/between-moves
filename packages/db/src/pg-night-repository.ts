@@ -64,17 +64,18 @@ export class PgNightRepository implements NightRepository {
       const result = await client.query<NightRow>(
         `select ${nightViewColumns}, m.id::text as actor_membership_id,
                 s.starts_at as season_starts_at, s.ends_at as season_ends_at
-           from house_nights n
-           join seasons s on s.id = n.season_id and s.house_id = n.house_id
-           join houses h on h.id = n.house_id and h.status = 'active'
+           from houses h
            join memberships m
-             on m.house_id = n.house_id
+             on m.house_id = h.id
             and m.user_id = $3
             and m.status = 'active'
             and m.role in ('owner', 'steward')
+           join house_nights n on n.house_id = h.id
+           join seasons s on s.id = n.season_id and s.house_id = n.house_id and s.state = 'active'
            ${nightRsvpJoin}
-          where n.id = $1 and n.house_id = $2
-          for update of n`,
+          where n.id = $1 and h.id = $2 and h.status = 'active'
+          for update of n
+          for share of h, m, s`,
         [input.nightId, context.houseId, context.viewerId],
       );
       const row = result.rows[0];

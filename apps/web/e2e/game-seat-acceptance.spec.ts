@@ -4,7 +4,7 @@ import {
   twoHousesWithMembers,
   type TwoHousesWithMembers,
 } from '@between-moves/db/testing';
-import { expect } from '@playwright/test';
+import { expect, type APIRequestContext } from '@playwright/test';
 import { requireTestDatabaseUrl } from '@between-moves/db/test-database';
 import { test } from './support/app-origin';
 import { signedCookie } from './support/auth';
@@ -21,7 +21,7 @@ function fixture(): TwoHousesWithMembers {
 }
 
 test.describe('Open-seat acceptance', () => {
-  test.beforeAll(async () => {
+  test.beforeEach(async () => {
     database = createDatabase(testDatabaseUrl);
     await resetTwoHousesWithMembers(database.pool);
     world = await twoHousesWithMembers(database.pool);
@@ -61,21 +61,14 @@ test.describe('Open-seat acceptance', () => {
     );
   });
 
-  test.afterAll(async () => {
+  test.afterEach(async () => {
     if (database === undefined) return;
     await resetTwoHousesWithMembers(database.pool);
     await database.close();
   });
 
-  test('[BM-023] two Members create and accept an Open seat to reach an active Game', async ({
-    request,
-    origin,
-  }) => {
-    const seeded = fixture();
-    const creatorCookie = await signedCookie(seeded.first.member.sessionToken);
-    const acceptorCookie = await signedCookie(seeded.first.nonOwner.sessionToken);
-
-    const created = await request.post(`/api/houses/${seeded.first.houseId}/games`, {
+  async function createSeat(request: APIRequestContext, origin: string, creatorCookie: string) {
+    const created = await request.post(`/api/houses/${fixture().first.houseId}/games`, {
       headers: {
         cookie: creatorCookie,
         origin,
@@ -99,9 +92,21 @@ test.describe('Open-seat acceptance', () => {
     ) {
       throw new Error('Game creation response is invalid');
     }
+    return creation.gameId;
+  }
+
+  test('[BM-023] two Members create and accept an Open seat to reach an active Game', async ({
+    request,
+    origin,
+  }) => {
+    const seeded = fixture();
+    const creatorCookie = await signedCookie(seeded.first.member.sessionToken);
+    const acceptorCookie = await signedCookie(seeded.first.nonOwner.sessionToken);
+
+    const gameId = await createSeat(request, origin, creatorCookie);
 
     const accepted = await request.post(
-      `/api/houses/${seeded.first.houseId}/games/${creation.gameId}/accept`,
+      `/api/houses/${seeded.first.houseId}/games/${gameId}/accept`,
       {
         headers: {
           cookie: acceptorCookie,
@@ -112,11 +117,11 @@ test.describe('Open-seat acceptance', () => {
     );
 
     expect(accepted.status()).toBe(200);
-    await expect(accepted.json()).resolves.toEqual({ gameId: creation.gameId, state: 'active' });
+    await expect(accepted.json()).resolves.toEqual({ gameId, state: 'active' });
     const persisted = await database?.pool.query(
       `select state, white_membership_id::text, black_membership_id::text
          from games where id = $1 and house_id = $2`,
-      [creation.gameId, seeded.first.houseId],
+      [gameId, seeded.first.houseId],
     );
     expect(persisted?.rows).toEqual([
       {
@@ -125,5 +130,30 @@ test.describe('Open-seat acceptance', () => {
         black_membership_id: seeded.first.nonOwner.membershipId,
       },
     ]);
+  });
+
+  test('a Member cannot accept a seat after the creator leaves the House', async ({
+    request,
+    origin,
+  }) => {
+    const { first } = fixture();
+    const creatorCookie = await signedCookie(first.nonOwner.sessionToken);
+    const gameId = await createSeat(request, origin, creatorCookie);
+    const house = `/api/houses/${first.houseId}`;
+    const left = await request.post(`${house}/leave`, {
+      headers: { cookie: creatorCookie, origin },
+    });
+    expect(left.status()).toBe(204);
+
+    const response = await request.post(`${house}/games/${gameId}/accept`, {
+      headers: { cookie: await signedCookie(first.member.sessionToken), origin },
+    });
+    expect(response.status()).toBe(404);
+    const stored = await database?.pool.query(
+      `select g.state as game, s.state as seat from games g join open_seats s on s.game_id = g.id
+        where g.id = $1 and g.house_id = $2`,
+      [gameId, first.houseId],
+    );
+    expect(stored?.rows).toEqual([{ game: 'cancelled', seat: 'cancelled' }]);
   });
 });

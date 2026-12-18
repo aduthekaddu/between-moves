@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
+import { PgAccountDataRightsRepository } from './pg-account-data-rights-repository';
 import { PgGameSeatAcceptanceRepository } from './pg-game-seat-acceptance-repository';
 import { PgGameSeatRepository } from './pg-game-seat-repository';
+import { PgMembershipAdminRepository } from './pg-membership-admin-repository';
+import { PgSeasonRepository } from './pg-season-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
@@ -15,6 +18,7 @@ const seasonId = '01941f29-7c00-7000-8000-000000000701';
 const charterId = '01941f29-7c00-7000-8000-000000000702';
 const gameId = '01941f29-7c00-7000-8000-000000000703';
 const openSeatId = '01941f29-7c00-7000-8000-000000000704';
+const closingEventId = '01941f29-7c00-7000-8000-000000000707';
 const nightId = '01941f29-7c00-7000-8000-000000000705';
 const createdAt = new Date('2026-09-02T08:00:00.000Z');
 const acceptedAt = new Date('2026-09-02T09:00:00.000Z');
@@ -120,6 +124,74 @@ describe('PostgreSQL Game seat acceptance repository', () => {
       },
     ]);
   });
+
+  async function expectSeatUnavailable(game: string, seat: string) {
+    await expect(
+      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const persisted = await database.query(
+      `select g.state as game, s.state as seat, g.white_membership_id, g.move_due_at
+         from games g join open_seats s on s.game_id = g.id where g.id = $1`,
+      [gameId],
+    );
+    expect(persisted.rows).toEqual([{ game, seat, white_membership_id: null, move_due_at: null }]);
+  }
+
+  it.each(['closing', 'closed'])('refuses a seat in a %s Season', async (state) => {
+    await creation.create(context(world, 'creator'), creationInput());
+    const seasons = new PgSeasonRepository(database);
+    const owner = context(world, 'owner');
+    await seasons.beginClosing(owner, { seasonId, closingAt: acceptedAt, closingEventId });
+    if (state === 'closed') await seasons.finalize(owner, { seasonId, closedAt: acceptedAt });
+
+    await expectSeatUnavailable('waiting', 'open');
+  });
+
+  it('refuses a seat in a deleted House', async () => {
+    await creation.create(context(world, 'creator'), creationInput());
+    await database.query("update houses set status='deleted', deleted_at=$2 where id=$1", [
+      world.first.houseId,
+      acceptedAt,
+    ]);
+
+    await expectSeatUnavailable('waiting', 'open');
+  });
+
+  it('refuses existing open seats whose creator is no longer active', async () => {
+    await creation.create(context(world, 'creator'), creationInput());
+    await database.query("update memberships set status='left', left_at=$2 where id=$1", [
+      world.first.nonOwner.membershipId,
+      acceptedAt,
+    ]);
+
+    await expectSeatUnavailable('waiting', 'open');
+  });
+
+  it.each(['leave', 'remove', 'delete'])(
+    'cancels waiting Games on creator departure (%s)',
+    async (path) => {
+      await creation.create(context(world, 'creator'), creationInput());
+      const memberships = new PgMembershipAdminRepository(database);
+      const auditId = '01941f29-7c00-7000-8000-000000000706';
+      if (path === 'leave') {
+        await memberships.leave(context(world, 'creator'), { auditId, leftAt: acceptedAt });
+      } else if (path === 'remove') {
+        await memberships.remove(context(world, 'owner'), {
+          targetMembershipId: world.first.nonOwner.membershipId,
+          auditId,
+          removedAt: acceptedAt,
+        });
+      } else {
+        await new PgAccountDataRightsRepository(database).deleteAccount({
+          userId: world.first.nonOwner.userId,
+          deletedAt: acceptedAt,
+          auditIds: { generate: () => auditId },
+        });
+      }
+
+      await expectSeatUnavailable('cancelled', 'cancelled');
+    },
+  );
 
   it('[BM-023] allows only the intended Member to accept a direct challenge', async () => {
     await creation.create(

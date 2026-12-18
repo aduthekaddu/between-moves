@@ -46,6 +46,7 @@ Per-member caps are enforced by `PgSeasonScoringRepository`: up to `8` games (by
 - Every Night must fit inside its Season's `starts_at`..`ends_at` window (`nightFitsSeason` in `packages/domain/src/nights/schedule.ts`). `materializeNightSchedule` rejects a Season window that cannot hold four weekly Nights and names the nearest start date that fits; `PgNightRepository.change` rejects out-of-window reschedules.
 - Owners, Stewards, and the assigned Night host can press **Start Night** and **End Night** (`canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` matches `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts`).
 - Only an Owner or Steward can cancel a Night, and only while it is `scheduled`. Lifecycle writes require the parent Season to be `active` or `closing`.
+- Changing the Night schedule or posting a new chat message requires an active Season. Members can still read the chat history after the Season closes.
 - Repeating Start on a `live` Night, End on an `ended` Night, Cancel on a `cancelled` Night, or rescheduling a `scheduled` Night are idempotent self-loops omitted from the chart.
 
 ```mermaid
@@ -91,6 +92,8 @@ stateDiagram-v2
 
 `open_seats.state` in `packages/db/migrations/0010_games_schema/up.sql` allows `open`, `accepted`, `expired`, and `cancelled` (distinct from `games.state`).
 
+- The House, Season, creator, and accepting Member must all be active when a Member takes a seat.
+- When a Member leaves, gets removed, or deletes their account, the same transaction cancels their open seats and any open challenges addressed to them. It cancels the paired waiting Games and leaves Games already in play unchanged.
 - The seat creator — or the intended member on a direct challenge — can cancel an `open` seat; everyone else is denied. Creators cannot accept their own seat.
 - Accepting after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
 - `packages/db/src/pg-open-seat-read-repository.ts` lists only `open`, unexpired seats.
