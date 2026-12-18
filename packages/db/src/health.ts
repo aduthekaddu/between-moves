@@ -66,21 +66,29 @@ export async function checkDatabaseHealth(
     return { status: 'reachable' };
   } catch (error) {
     gauge.set('db_pool_saturation', poolSaturation(pool));
-    const errorCode = safeErrorCode(error);
-    logger.error({
-      ts: new Date().toISOString(),
-      level: 'error',
-      request_id: null,
-      actor_id: 'anonymous',
-      house_id: null,
-      game_id: null,
-      command_id: null,
-      event: 'db.connection-failed',
-      outcome: 'error',
-      duration_ms: Date.now() - startedAt,
-      error_name: error instanceof Error ? error.name : 'UnknownError',
-      ...(errorCode ? { error_code: errorCode } : {}),
-    });
+    logConnectionFailure(error, Date.now() - startedAt, logger);
     return { status: 'unreachable' };
   }
+}
+
+export function logConnectionFailure(
+  error: unknown,
+  durationMs: number,
+  logger: DatabaseLogger = defaultLogger,
+): void {
+  const errorCode = safeErrorCode(error);
+  logger.error({
+    ts: new Date().toISOString(),
+    level: 'error',
+    request_id: null,
+    actor_id: 'anonymous',
+    house_id: null,
+    game_id: null,
+    command_id: null,
+    event: 'db.connection-failed',
+    outcome: 'error',
+    duration_ms: durationMs,
+    error_name: error instanceof Error ? error.name : 'UnknownError',
+    ...(errorCode ? { error_code: errorCode } : {}),
+  });
 }
