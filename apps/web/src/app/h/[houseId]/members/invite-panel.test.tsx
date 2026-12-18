@@ -41,6 +41,20 @@ async function submit() {
   });
 }
 
+async function setEmail(address: string) {
+  const email = container.querySelector<HTMLInputElement>('input[type="email"]');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(email, address);
+    email!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+function keyAt(index: number) {
+  const init = fetchMock.mock.calls[index]?.[1] as RequestInit;
+  return new Headers(init.headers).get('Idempotency-Key');
+}
+
 describe('Invitation panel', () => {
   it('[BM-014] creates a shared link and shows it once, built from the returned token', async () => {
     await act(async () => root.render(<InvitePanel houseId="house" seatsLeft={5} />));
@@ -60,12 +74,7 @@ describe('Invitation panel', () => {
     await act(async () => root.render(<InvitePanel houseId="house" seatsLeft={5} />));
     const single = container.querySelector<HTMLInputElement>('input[value="single"]');
     await act(async () => single!.click());
-    const email = container.querySelector<HTMLInputElement>('input[type="email"]');
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(email, '  kenji@example.test ');
-      email!.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await setEmail('  kenji@example.test ');
     await submit();
 
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
@@ -74,6 +83,49 @@ describe('Invitation panel', () => {
       intendedEmail: 'kenji@example.test',
     });
     expect(container.textContent).toContain('We’re emailing kenji@example.test.');
+  });
+
+  it('reuses a key after a lost reply or server error only for the same invitation', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockRejectedValueOnce(new Error('Offline'));
+    await act(async () => root.render(<InvitePanel houseId="house" seatsLeft={5} />));
+    await submit();
+    await submit();
+    await submit();
+
+    expect(keyAt(0)).toBeTruthy();
+    expect(keyAt(1)).toBe(keyAt(0));
+    expect(keyAt(2)).toBe(keyAt(0));
+
+    await act(async () =>
+      container.querySelector<HTMLInputElement>('input[value="single"]')!.click(),
+    );
+    await setEmail('kenji@example.test');
+    await submit();
+    expect(keyAt(3)).not.toBe(keyAt(2));
+
+    await setEmail('maya@example.test');
+    await submit();
+    expect(keyAt(4)).not.toBe(keyAt(3));
+    expect(container.textContent).toContain('We’re emailing maya@example.test.');
+  });
+
+  it('uses a new key on the next click after a conflict', async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ code: 'idempotency_conflict' }, { status: 409 }),
+    );
+    await act(async () => root.render(<InvitePanel houseId="house" seatsLeft={5} />));
+    await submit();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    await submit();
+    expect(keyAt(1)).not.toBe(keyAt(0));
+    expect(container.querySelector('.invite-created__link')).not.toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('[BM-014] explains a rate limit and never shows a link on failure', async () => {

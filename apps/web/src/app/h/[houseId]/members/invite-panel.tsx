@@ -50,8 +50,7 @@ export function InvitePanel({
   const [created, setCreated] = useState<CreatedInvitation | null>(null);
   const [copied, setCopied] = useState(false);
   const linkField = useRef<HTMLInputElement>(null);
-  // one key per intended invitation, so a double click or a retry after a lost reply is safe
-  const idempotencyKey = useRef(newIdempotencyKey());
+  const idempotencyKey = useRef<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,6 +59,7 @@ export function InvitePanel({
     setError('');
     setCopied(false);
     const trimmed = email.trim();
+    idempotencyKey.current ??= newIdempotencyKey();
     const outcome = await postHouseCommand(
       `/api/houses/${encodeURIComponent(houseId)}/invitations`,
       {
@@ -68,6 +68,7 @@ export function InvitePanel({
       },
     );
     setPending(false);
+    if (outcome.status !== 0 && outcome.status < 500) idempotencyKey.current = null;
     const invitation = outcome.ok ? createdInvitation(outcome.body) : null;
     if (invitation === null) {
       setError(
@@ -77,7 +78,6 @@ export function InvitePanel({
       );
       return;
     }
-    idempotencyKey.current = newIdempotencyKey();
     setCreated({
       url: new URL(
         `/invitations/${encodeURIComponent(invitation.token)}`,
@@ -114,7 +114,13 @@ export function InvitePanel({
           : `${seatsLeft} ${seatsLeft === 1 ? 'seat' : 'seats'} left. Links last seven days.`}
       </p>
 
-      <form className="invite-form" onSubmit={(event) => void submit(event)}>
+      <form
+        className="invite-form"
+        onChange={() => {
+          idempotencyKey.current = null;
+        }}
+        onSubmit={(event) => void submit(event)}
+      >
         <fieldset className="invite-form__kinds" disabled={full || pending}>
           <legend className="visually-hidden">Kind of invitation</legend>
           <label className="invite-kind">
