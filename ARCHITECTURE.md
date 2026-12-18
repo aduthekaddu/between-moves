@@ -95,7 +95,7 @@ flowchart TD
 
 ## Data ownership and persistence invariants
 
-Reviewed SQL files in `packages/db/migrations/` (currently `0000_database_foundation` through `0028_account_issuer_optional`) are the only schema definition. No ORM exists (`tooling/migrations-only-schema.test.mjs`). Repositories query with `pg` and validate every returned row at the boundary.
+Reviewed SQL files in `packages/db/migrations/` are the only schema definition. No ORM exists (`tooling/migrations-only-schema.test.mjs`). Repositories query with `pg` and validate every returned row at the boundary.
 
 | Domain area       | Tables                                                                                                        | Owner / key invariants                                                                                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

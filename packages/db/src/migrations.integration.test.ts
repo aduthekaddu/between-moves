@@ -79,6 +79,40 @@ describe('PostgreSQL foundation', () => {
     await expect(repository.list(wrongHouse)).resolves.toEqual([]);
   });
 
+  it('keeps provider accounts without an issuer unique across a restore rehearsal', async () => {
+    const userId = '01941f29-7c00-7000-8000-000000000031';
+    await database.query(
+      "insert into users (id, display_name, email) values ($1, 'Ada', 'ada@example.test')",
+      [userId],
+    );
+    const insert = (id: string, provider: string) =>
+      database.query(
+        "insert into accounts (id, provider_id, account_id, user_id) values ($1, $2, 'same', $3)",
+        [id, provider, userId],
+      );
+
+    try {
+      await insert('01941f29-7c00-7000-8000-000000000032', 'email');
+      await insert('01941f29-7c00-7000-8000-000000000033', 'other');
+      await expect(insert('01941f29-7c00-7000-8000-000000000034', 'email')).rejects.toMatchObject({
+        code: '23505',
+      });
+      const reversed = await migrateDown(database, { migrationsDirectory });
+      expect(reversed).toHaveLength(1);
+      expect(await migrateUp(database, { migrationsDirectory })).toEqual(reversed);
+      const accounts = await database.query(
+        'select provider_id, issuer from accounts where user_id = $1 order by provider_id',
+        [userId],
+      );
+      expect(accounts.rows).toEqual([
+        { provider_id: 'email', issuer: null },
+        { provider_id: 'other', issuer: null },
+      ]);
+    } finally {
+      await database.query('delete from users where id = $1', [userId]);
+    }
+  });
+
   it('[BM-004] reverses all migrations in test and development databases', async () => {
     const reverted = await migrateDown(database, { migrationsDirectory, all: true });
     const helper = await database.query<{ helper: string | null }>(
