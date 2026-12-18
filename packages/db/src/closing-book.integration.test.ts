@@ -542,7 +542,7 @@ describe('BM-048 PostgreSQL Closing Book', () => {
     await expect(books.findUnboundClosingEvents(10)).resolves.toEqual([]);
   });
 
-  it('[BM-048] never lets closing instants that are not dates crowd out a valid one', async () => {
+  it('[BM-048] skips unparseable or mismatched closings before limiting repair', async () => {
     await closeSeasonWithStory();
     await database.query('update outbox_events set sent_at = $2, attempts = 1 where id = $1', [
       closingEventId,
@@ -550,6 +550,7 @@ describe('BM-048 PostgreSQL Closing Book', () => {
     ]);
     const malformed = [
       'not-a-date',
+      '2026-02-30T11:00:00.000Z',
       'infinity',
       '2026-13-01T00:00:00.000Z',
       '2026-10-02T23:59:60.000Z',
@@ -571,6 +572,13 @@ describe('BM-048 PostgreSQL Closing Book', () => {
       );
     }
 
+    await database.query(
+      `insert into outbox_events
+         (id, topic, aggregate_id, sequence, house_id, payload, attempts, sent_at, created_at)
+       select $1, topic, aggregate_id, 2000, house_id, payload || $2::jsonb, 1, sent_at, $3
+         from outbox_events where id = $4`,
+      [id(nextId++), { seasonId: id(nextId++) }, createdAt, closingEventId],
+    );
     await expect(books.findUnboundClosingEvents(1)).resolves.toEqual([
       expect.objectContaining({ id: closingEventId }),
     ]);
