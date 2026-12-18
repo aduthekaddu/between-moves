@@ -28,7 +28,16 @@ import {
 } from './pg-season-closing';
 import { parseHouseSeasonRow, type HouseSeasonRow } from './season-row-parser';
 
+// Older versions allowed competing drafts. Keep their history, but a later close
+// ends the editing window for every draft that preceded it.
+const currentDraft = `s.state = 'draft' and not exists (
+  select 1 from seasons other
+   where other.house_id = s.house_id
+     and (other.state in ('active', 'closing') or other.closed_at > s.created_at)
+)`;
+
 interface SeasonRow extends QueryResultRow {
+  readonly current_draft: unknown;
   readonly state: unknown;
   readonly published_charter_version: unknown;
   readonly closed_at: unknown;
@@ -36,6 +45,7 @@ interface SeasonRow extends QueryResultRow {
 }
 
 interface ExistingDraftRow extends QueryResultRow {
+  readonly current_draft: unknown;
   readonly id: unknown;
   readonly draft_idempotency_payload_digest: unknown;
 }
@@ -112,7 +122,7 @@ async function authorizedSeason(
   seasonId: string,
 ): Promise<SeasonRow> {
   const result = await client.query<SeasonRow>(
-    `select s.state, s.published_charter_version, s.closed_at,
+    `select s.state, s.published_charter_version, s.closed_at, (${currentDraft}) as current_draft,
             m.id::text as actor_membership_id
        from seasons s
        join memberships m
@@ -126,6 +136,9 @@ async function authorizedSeason(
   );
   const row = result.rows[0];
   if (row === undefined) throw new DomainError('not_found', 'Season is unavailable');
+  if (row.state === 'draft' && row.current_draft !== true) {
+    throw new DomainError('conflict', 'This Season draft is no longer current. Refresh the page.');
+  }
   return row;
 }
 
@@ -266,9 +279,8 @@ export class PgSeasonRepository
                      version desc
             limit 1
          ) c on true
-        where s.house_id = $1 and s.state in ('active', 'closing', 'draft')
-        order by case s.state when 'active' then 0 when 'closing' then 1 else 2 end,
-                 s.created_at desc
+        where s.house_id = $1 and (s.state in ('active', 'closing') or (${currentDraft}))
+        order by s.created_at desc, s.id desc
         limit 1`,
       [context.houseId, context.viewerId],
     );
@@ -281,8 +293,8 @@ export class PgSeasonRepository
       await authorizedHouse(client, context);
       if (input.idempotencyKey !== null) {
         const existing = await client.query<ExistingDraftRow>(
-          `select id::text, draft_idempotency_payload_digest
-             from seasons
+          `select id::text, draft_idempotency_payload_digest, (${currentDraft}) as current_draft
+             from seasons s
             where house_id = $1
               and draft_idempotency_digest = encode(digest($2, 'sha256'), 'hex')
             limit 1`,
@@ -304,6 +316,12 @@ export class PgSeasonRepository
               'Idempotency key was reused for another Season draft',
             );
           }
+          if (row.current_draft !== true) {
+            throw new DomainError(
+              'conflict',
+              'This Season draft is no longer current. Refresh the page.',
+            );
+          }
           return {
             seasonId: parseString(row.id, 'id'),
             houseId: context.houseId,
@@ -313,22 +331,23 @@ export class PgSeasonRepository
         }
       }
       const current = await client.query(
-        `select 1 from seasons
-          where house_id = $1 and state in ('active', 'closing')
+        `select 1 from seasons s
+          where house_id = $1 and (s.state in ('active', 'closing') or (${currentDraft}))
           limit 1`,
         [context.houseId],
       );
       if (current.rowCount !== 0) {
-        throw new DomainError('conflict', 'House already has an active or closing Season');
+        throw new DomainError('conflict', 'This House already has a Season. Refresh the page.');
       }
       await client.query(
         `insert into seasons
           (id, house_id, title, draft_idempotency_digest, draft_idempotency_payload_digest,
            state, created_at, updated_at)
-         values ($1, $2, $3,
-                 case when $5::text is null then null else encode(digest($5, 'sha256'), 'hex') end,
-                 case when $5::text is null then null else encode(digest($3, 'sha256'), 'hex') end,
-                 'draft', $4, $4)`,
+         select $1, $2, $3,
+                case when $5::text is null then null else encode(digest($5, 'sha256'), 'hex') end,
+                case when $5::text is null then null else encode(digest($3, 'sha256'), 'hex') end,
+                'draft', greatest($4, max(closed_at)), greatest($4, max(closed_at))
+           from seasons where house_id = $2`,
         [input.seasonId, context.houseId, input.title, input.createdAt, input.idempotencyKey],
       );
       return {
