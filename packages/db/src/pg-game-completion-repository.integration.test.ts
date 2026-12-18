@@ -267,6 +267,31 @@ describe('PostgreSQL Game completion repository', () => {
     });
   });
 
+  it.each(['waiting', 'cancelled'])(
+    'rejects resignation and draw commands on a %s Game with one seat',
+    async (state) => {
+      await database.query(
+        'update games set state=$2, black_membership_id=null, move_due_at=null where id=$1',
+        [gameId, state],
+      );
+      const creator = context(world, 'white');
+      await expect(repository.resign(creator, input(50))).rejects.toMatchObject({
+        code: 'conflict',
+      });
+      for (const action of ['offer', 'accept', 'decline'] as const) {
+        await expect(repository.draw(creator, { ...input(51), action })).rejects.toMatchObject({
+          code: 'conflict',
+        });
+      }
+      await expect(repository.resign(context(world, 'spectator'), input(52))).rejects.toMatchObject(
+        {
+          code: 'authorization_denied',
+        },
+      );
+      await expect(events(database)).resolves.toMatchObject({ rowCount: 0 });
+    },
+  );
+
   it('[BM-028] [DR-SEC-01] denies non-seated and cross-House lifecycle commands', async () => {
     await expect(repository.resign(context(world, 'spectator'), input(5))).rejects.toMatchObject({
       code: 'authorization_denied',
