@@ -113,8 +113,9 @@ export async function runAlerts({
       ? { ...(await query()), ...(await logs(resolve(env.PILOT_LOG_FILE), now - 5 * 60_000)) }
       : null;
   const firing = testFire === undefined ? evaluateAlerts(signals) : [testFire];
+  const failures = [];
   for (const signal of firing) {
-    const response = await send(url, {
+    const options = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(10_000),
@@ -138,9 +139,15 @@ export async function runAlerts({
             }
           : {}),
       }),
-    });
-    if (!response.ok) throw new Error(`Alert route rejected ${signal}: HTTP ${response.status}`);
+    };
+    try {
+      const response = await send(url, options);
+      if (!response.ok) failures.push(`Alert route rejected ${signal}: HTTP ${response.status}`);
+    } catch {
+      failures.push(`Alert request failed for ${signal}`);
+    }
   }
+  if (failures.length) throw new Error(failures.join('\n'));
   return { event: 'pilot.alert-poll', firing, signals, test_fire: testFire ?? null };
 }
 

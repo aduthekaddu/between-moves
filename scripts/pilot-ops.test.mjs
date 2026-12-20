@@ -234,7 +234,7 @@ test('normal alert poll combines database and central logs and rejects route fai
         return { ok: true };
       },
     }),
-    /route rejected stale_outbox: HTTP 500/,
+    /route rejected stale_outbox: HTTP 500\nAlert request failed for failed_move_writes/,
   );
   assert.deepEqual(attempts, signalNames);
 });
