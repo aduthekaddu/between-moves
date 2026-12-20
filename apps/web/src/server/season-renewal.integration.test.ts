@@ -294,7 +294,14 @@ describe('BM-049 Season renewal and the non-owner Closing Book view', () => {
     });
     const score = createSeasonScoringConsumer({ scoring, ids, clock, events });
     const book = createClosingBookConsumer({ books, ids, clock, events });
+    const pendingTopics = async () => {
+      const pending = await database.query<{ topic: string }>(
+        'select topic from outbox_events where sent_at is null and failed_at is null',
+      );
+      return pending.rows.map(({ topic }) => topic);
+    };
     const dispatcher = createOutboxDispatcher({
+      batchSize: (await pendingTopics()).length,
       clock,
       repository: new PgOutboxRepository(database),
       metrics: createDeliveryMetricStubs(),
@@ -317,7 +324,9 @@ describe('BM-049 Season renewal and the non-owner Closing Book view', () => {
       standings: [],
     });
     await expect(dispatcher.dispatchBatch()).resolves.toMatchObject({ failed: 0, retried: 0 });
-    // The first pass scored both games but queued two new attendance awards.
+    const pending = await pendingTopics();
+    expect(pending).not.toContain(GAME_COMPLETED_SCORING_TOPIC);
+    expect(pending.filter((topic) => topic === NIGHT_ATTENDANCE_QUALIFIED_TOPIC)).toHaveLength(2);
     await expect(close()).rejects.toMatchObject({ code: 'conflict' });
     await expect(dispatcher.dispatchAvailable()).resolves.toMatchObject({ failed: 0, retried: 0 });
     const expected = [
