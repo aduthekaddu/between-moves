@@ -136,10 +136,11 @@ test('An invitee wins a game and reads it in the Closing Book', async ({
     await capture('03-checkmate');
 
     await owner.goto(home + '/season');
-    await owner.getByRole('button', { name: 'Close Season' }).click();
-    const confirm = owner.getByRole('button', { name: 'Close and finalize standings' });
+    const panel = owner.getByRole('region', { name: 'Close the Season' });
+    await panel.getByRole('button', { name: 'Close Season' }).click();
+    const confirm = panel.getByRole('button', { name: 'Close and finalize standings' });
     await confirm.click();
-    await expect(owner.getByRole('alert')).toContainText('Scores are still pending');
+    await expect(panel.getByRole('alert')).toContainText('Scores are still pending');
     await expect(confirm).toBeEnabled();
     const pending = await db.pool.query(
       `select s.state, (select count(*)::int from season_final_standings where season_id=s.id) as frozen
