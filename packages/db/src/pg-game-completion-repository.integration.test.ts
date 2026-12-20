@@ -142,6 +142,57 @@ describe('PostgreSQL Game completion repository', () => {
     });
   });
 
+  it.each([
+    ['accept', 3, 'black_win', 'flag', 0],
+    ['resign', 4, 'black_win', 'flag', 0],
+    ['accept', 2, 'draw', 'agreement', 1000],
+    ['resign', 2, 'white_win', 'resign', 1000],
+  ] as const)(
+    '[BM-041] settles the live clock on %s after %i seconds',
+    async (action, seconds, result, resultReason, whiteMs) => {
+      await database.query(
+        `update games set mode='live', clock_policy=$2, white_clock_ms=3000,
+        black_clock_ms=300000, turn_started_at=$3, move_due_at=null where id=$1`,
+        [gameId, { kind: 'live', initialMs: 300_000, incrementMs: 2_000 }, completedAt],
+      );
+      const white = context(world, 'white');
+      const black = context(world, 'black');
+      if (action === 'accept') await repository.draw(black, { ...input(1), action: 'offer' });
+      const submit = () =>
+        action === 'accept'
+          ? repository.draw(white, { ...input(seconds), action })
+          : repository.resign(black, input(seconds));
+
+      await expect(submit()).resolves.toMatchObject({ result, resultReason, completedNow: true });
+      await expect(submit()).resolves.toMatchObject({
+        result,
+        resultReason,
+        replayed: true,
+        completedNow: false,
+      });
+      const game = await database.query(
+        'select result, result_reason, white_clock_ms, black_clock_ms, turn_started_at from games where id=$1',
+        [gameId],
+      );
+      expect(game.rows).toEqual([
+        {
+          result,
+          result_reason: resultReason,
+          white_clock_ms: whiteMs,
+          black_clock_ms: 300_000,
+          turn_started_at: null,
+        },
+      ]);
+      const completion = (await events(database)).rows.filter(
+        (row) => row.topic !== 'game.draw-offer-changed',
+      );
+      expect(completion).toMatchObject([
+        { topic: 'game.completed', payload: { result, resultReason } },
+        { topic: 'game.analysis-requested', payload: { result, resultReason } },
+      ]);
+    },
+  );
+
   it('[BM-034] serializes concurrent Game completions into a durable Season order', async () => {
     const secondGameId = id(704);
     await database.query(
