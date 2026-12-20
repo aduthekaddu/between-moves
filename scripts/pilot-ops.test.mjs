@@ -31,6 +31,8 @@ test('restore drill refuses non-staging and a pre-existing naming pattern', () =
   assert.throws(() => validateConfig({ ...env, PGHOST: 'localhost' }), /staging database host/);
   assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '127.0.0.1' }).rto, 900);
   assert.throws(() => validateConfig({ ...env, APP_ENV: 'local' }), /Local rehearsal/);
+  assert.throws(() => validateConfig({ ...env, PGHOST: '::1' }), /staging database host/);
+  assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '::1' }).rto, 900);
 });
 
 test('replay checks each canonical move and final snapshot', () => {
@@ -128,6 +130,32 @@ const cleanIntegrity = {
   missing_scored_standings: 0,
   cross_house_rows: 0,
 };
+
+test('restore tools and migrations use the supplied database connection and root certificate', async () => {
+  const env = {
+    ...(await drillFixture(60)),
+    PGHOST: '2001:db8::42',
+    PGPORT: '55432',
+    PGSSLROOTCERT: '/certs/pilot & test.crt',
+  };
+  const runner = drillRunner(cleanIntegrity);
+  const calls = [];
+  await runDrill(env, async (binary, args, options) => {
+    calls.push({ binary, connection: options?.env });
+    return runner(binary, args);
+  });
+  for (const { binary, connection } of calls) {
+    assert.equal(connection?.PGHOST, env.PGHOST, binary);
+    assert.equal(connection.PGSSLROOTCERT, env.PGSSLROOTCERT, binary);
+    if (binary === 'pnpm') {
+      const url = new URL(connection.DATABASE_URL);
+      assert.equal(url.host, '[2001:db8::42]:55432');
+      assert.equal(url.pathname, '/bm_restore_test');
+      assert.equal(url.searchParams.get('sslmode'), 'require');
+      assert.equal(url.searchParams.get('sslrootcert'), env.PGSSLROOTCERT);
+    }
+  }
+});
 
 test('restore drill fails and explains a clean restore that exceeds the RTO', async () => {
   const env = await drillFixture(1);
