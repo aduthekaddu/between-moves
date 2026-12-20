@@ -211,6 +211,25 @@ describe('PostgreSQL Game completion repository', () => {
     },
   );
 
+  it('[BM-041] records a drawn flag when only a king has time left', async () => {
+    await database.query(
+      `update games set mode='live', clock_policy=$2, white_clock_ms=3000,
+        black_clock_ms=300000, turn_started_at=$3, move_due_at=null, initial_fen=$4, current_fen=$4 where id=$1`,
+      [
+        gameId,
+        { kind: 'live', initialMs: 300_000, incrementMs: 2_000 },
+        completedAt,
+        '7k/8/8/8/8/8/P7/7K w - - 0 1',
+      ],
+    );
+    const result = await repository.resign(context(world, 'white'), input(3));
+    expect(result).toMatchObject({ result: 'draw', resultReason: 'flag' });
+    expect((await events(database)).rows).toMatchObject([
+      { payload: { result: 'draw', resultReason: 'flag' } },
+      { payload: { result: 'draw', resultReason: 'flag' } },
+    ]);
+  });
+
   it('[BM-034] serializes concurrent Game completions into a durable Season order', async () => {
     const secondGameId = id(704);
     await database.query(

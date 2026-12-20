@@ -5,6 +5,7 @@ import {
   NonSeatedMoveError,
   RetryableTransactionError,
   advanceLiveClock,
+  flagResult,
   nextMoveDueAt,
   type AcceptedMoveClock,
   type AuthorizationContext,
@@ -278,7 +279,7 @@ async function flagFall(
   version: number,
   currentPly: number,
 ): Promise<FlagFallResult> {
-  const result = turn === 'white' ? 'black_win' : 'white_win';
+  const result = flagResult(text(game.current_fen, 'current FEN'), turn);
   const firstSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
   const completionSequence = await allocateGameCompletionSequence(
     client,

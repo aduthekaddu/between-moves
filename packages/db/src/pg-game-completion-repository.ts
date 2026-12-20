@@ -5,6 +5,7 @@ import {
   MoveConflictError,
   RetryableTransactionError,
   advanceLiveClock,
+  flagResult,
   type AuthorizationContext,
   type CompletedGameResult,
   type DrawGameInput,
@@ -56,7 +57,9 @@ async function finish(
       false,
     );
   }
-  const result = clock?.flagged ? (turn === 'white' ? 'black_win' : 'white_win') : requestedResult;
+  const result = clock?.flagged
+    ? flagResult(text(game.current_fen, 'current FEN'), turn)
+    : requestedResult;
   const reason = clock?.flagged ? 'flag' : requestedReason;
   const nextVersion = integer(game.version, 'version') + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
