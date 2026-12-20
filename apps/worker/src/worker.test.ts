@@ -4,6 +4,7 @@ import * as db from '@between-moves/db';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import './trigger/analysis-worker';
 import './trigger/outbox-dispatcher';
+import './trigger/nudge-dispatcher';
 
 const tasks = vi.hoisted(() => new Map<string, () => Promise<unknown>>());
 vi.mock('@trigger.dev/sdk/v3', () => {
@@ -75,6 +76,23 @@ it('closes the same pool when a later poll throws', async () => {
   expect(close).toHaveBeenCalledOnce();
 });
 
+it('records elapsed time for a Nudge scan', async () => {
+  vi.spyOn(db.PgNudgeRepository.prototype, 'findDue').mockImplementation(async () => {
+    vi.advanceTimersByTime(25);
+    return [];
+  });
+  await tasks.get('nudge-dispatcher-schedule')!();
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"duration_ms":25'));
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('skips the pool and waits when analysis is disabled', async () => {
+  vi.stubEnv('ANALYSIS_ENABLED', 'false');
+  await tasks.get('analysis-worker-schedule')!();
+  expect(db.createDatabase).not.toHaveBeenCalled();
+  expect(Date.now()).toBe(start);
+});
+
 it('stops analysis polls before slow submissions exhaust the run', async () => {
   vi.spyOn(analysis, 'expire').mockResolvedValue(0);
   vi.spyOn(analysis, 'claim').mockResolvedValue({
@@ -90,7 +108,7 @@ it('stops analysis polls before slow submissions exhaust the run', async () => {
     throw new DOMException('Timed out', 'TimeoutError');
   });
   await tasks.get('analysis-worker-schedule')!();
-  expect(vi.mocked(analysis.fail).mock.calls.length).toBeGreaterThan(1);
+  expect(analysis.fail).toHaveBeenCalledTimes(4);
   expect(Date.now() - start).toBeLessThan(120_000);
   expect(db.createDatabase).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
@@ -121,7 +139,7 @@ it.each(['outbox-dispatcher-schedule', 'outbox-dispatcher'])(
         };
       }),
     );
-    vi.spyOn(outbox, 'releaseForRetry').mockResolvedValue(undefined);
+    vi.spyOn(outbox, 'releaseForRetry').mockResolvedValue(true);
     const finished = new Map<string, number>();
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
       vi.advanceTimersByTime(30_000);
@@ -129,7 +147,9 @@ it.each(['outbox-dispatcher-schedule', 'outbox-dispatcher'])(
       throw new DOMException('Timed out', 'TimeoutError');
     });
     await tasks.get(id)!();
-    expect(finished.size).toBeGreaterThan(1);
+    expect(finished.size).toBe(2);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"duration_ms":60000'));
+    expect(db.PgClosingBookRepository.prototype.findUnboundClosingEvents).not.toHaveBeenCalled();
     expect(outbox.releaseForRetry).toHaveBeenCalledTimes(leases.size);
     expect(Date.now() - start).toBeLessThan(120_000);
     for (const [eventId, lease] of leases) {

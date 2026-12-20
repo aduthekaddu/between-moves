@@ -10,12 +10,13 @@ import {
 } from '@between-moves/domain';
 
 const DEFAULT_BATCH_SIZE = 50;
-const DEFAULT_LEASE_MS = 30_000;
+const DEFAULT_LEASE_MS = 45_000;
 const DEFAULT_RETRY_BASE_MS = 1_000;
 const DEFAULT_RETRY_MAX_MS = 300_000;
 
 export interface OutboxDispatcherOptions extends DeliveryPorts {
   readonly batchSize?: number;
+  readonly canStart?: () => boolean;
   readonly leaseDurationMs?: number;
   readonly retryBaseDelayMs?: number;
   readonly retryMaxDelayMs?: number;
@@ -77,22 +78,26 @@ async function recordOutboxAge(config: DispatcherConfig, now: Date): Promise<voi
 
 async function dispatchOne(
   event: ClaimedOutboxEvent,
-  now: Date,
   config: DispatcherConfig,
 ): Promise<DispatchSummary> {
   try {
     await config.consumer.consume(event);
-    await config.repository.markSent(event.id, now);
-    return { claimed: 1, sent: 1, retried: 0, failed: 0 };
+    const sent = await config.repository.markSent(event, config.clock.now());
+    return { claimed: 1, sent: Number(sent), retried: 0, failed: 0 };
   } catch (error) {
+    const now = config.clock.now();
     const failure = retainedError(error);
     if (error instanceof PermanentOutboxError || event.attempts >= config.maxAttempts) {
-      await config.repository.markFailed(event.id, now, failure);
-      return { claimed: 1, sent: 0, retried: 0, failed: 1 };
+      const failed = await config.repository.markFailed(event, now, failure);
+      return { claimed: 1, sent: 0, retried: 0, failed: Number(failed) };
     }
-    config.metrics.incrementOutboxRetry();
-    await config.repository.releaseForRetry(event.id, retryAt(event, now, config), failure);
-    return { claimed: 1, sent: 0, retried: 1, failed: 0 };
+    const retried = await config.repository.releaseForRetry(
+      event,
+      retryAt(event, now, config),
+      failure,
+    );
+    if (retried) config.metrics.incrementOutboxRetry();
+    return { claimed: 1, sent: 0, retried: Number(retried), failed: 0 };
   }
 }
 
@@ -110,17 +115,22 @@ export function createOutboxDispatcher(options: OutboxDispatcherOptions): Outbox
     maxAttempts: options.maxAttempts ?? OUTBOX_MAX_ATTEMPTS,
   };
 
+  const canStart = options.canStart ?? (() => true);
+
   async function dispatchBatch(): Promise<DispatchSummary> {
-    const now = config.clock.now();
-    await recordOutboxAge(config, now);
-    const events = await config.repository.claimBatch({
-      now,
-      leaseUntil: new Date(now.getTime() + config.leaseDurationMs),
-      limit: config.batchSize,
-      maxAttempts: config.maxAttempts,
-    });
+    await recordOutboxAge(config, config.clock.now());
     let summary: DispatchSummary = { claimed: 0, sent: 0, retried: 0, failed: 0 };
-    for (const event of events) summary = add(summary, await dispatchOne(event, now, config));
+    while (summary.claimed < config.batchSize && canStart()) {
+      const now = config.clock.now();
+      const [event] = await config.repository.claimBatch({
+        now,
+        leaseUntil: new Date(now.getTime() + config.leaseDurationMs),
+        limit: 1,
+        maxAttempts: config.maxAttempts,
+      });
+      if (!event) break;
+      summary = add(summary, await dispatchOne(event, config));
+    }
     return summary;
   }
 
@@ -129,7 +139,7 @@ export function createOutboxDispatcher(options: OutboxDispatcherOptions): Outbox
     for (let batch = 0; batch < maxBatches; batch += 1) {
       const current = await dispatchBatch();
       total = add(total, current);
-      if (current.claimed < config.batchSize) break;
+      if (current.claimed < config.batchSize || !canStart()) break;
     }
     return total;
   }

@@ -33,9 +33,9 @@ function harness(claimed: ClaimedOutboxEvent, consume: OutboxConsumer['consume']
       nextBatch = [];
       return batch;
     }),
-    markSent: vi.fn(async () => undefined),
-    releaseForRetry: vi.fn(async () => undefined),
-    markFailed: vi.fn(async () => undefined),
+    markSent: vi.fn(async () => true),
+    releaseForRetry: vi.fn(async () => true),
+    markFailed: vi.fn(async () => true),
     oldestUnsentCreatedAt: vi.fn(async () => claimed.occurredAt),
   };
   const metrics: OutboxMetrics = {
@@ -69,7 +69,7 @@ describe('outbox dispatcher', () => {
       failed: 0,
     });
     expect(consume).toHaveBeenCalledOnce();
-    expect(repository.markSent).toHaveBeenCalledWith('01941f29-7c00-7000-8000-000000000101', NOW);
+    expect(repository.markSent).toHaveBeenCalledWith(event(), NOW);
     expect(metrics.setOutboxAgeSeconds).toHaveBeenCalledWith(30);
   });
 
@@ -85,7 +85,7 @@ describe('outbox dispatcher', () => {
       failed: 0,
     });
     expect(repository.releaseForRetry).toHaveBeenCalledWith(
-      '01941f29-7c00-7000-8000-000000000101',
+      event(1),
       new Date('2026-08-29T10:00:01.000Z'),
       'Error',
     );
@@ -103,11 +103,7 @@ describe('outbox dispatcher', () => {
       retried: 0,
       failed: 1,
     });
-    expect(repository.markFailed).toHaveBeenCalledWith(
-      '01941f29-7c00-7000-8000-000000000101',
-      NOW,
-      'Error',
-    );
+    expect(repository.markFailed).toHaveBeenCalledWith(event(8), NOW, 'Error');
     expect(repository.releaseForRetry).not.toHaveBeenCalled();
   });
 
@@ -123,7 +119,7 @@ describe('outbox dispatcher', () => {
       failed: 1,
     });
     expect(repository.markFailed).toHaveBeenCalledWith(
-      '01941f29-7c00-7000-8000-000000000101',
+      event(1),
       NOW,
       'provider dedupe window expired',
     );
@@ -136,9 +132,9 @@ describe('outbox dispatcher', () => {
     let effectCount = 0;
     const repository: OutboxRepository = {
       claimBatch: vi.fn(async () => [redelivered]),
-      markSent: vi.fn(async () => undefined),
-      releaseForRetry: vi.fn(async () => undefined),
-      markFailed: vi.fn(async () => undefined),
+      markSent: vi.fn(async () => true),
+      releaseForRetry: vi.fn(async () => true),
+      markFailed: vi.fn(async () => true),
       oldestUnsentCreatedAt: vi.fn(async () => redelivered.occurredAt),
     };
     const consumer: OutboxConsumer = {
@@ -152,6 +148,7 @@ describe('outbox dispatcher', () => {
     const dispatcher = createOutboxDispatcher({
       repository,
       consumer,
+      batchSize: 1,
       clock: new FakeClock(NOW),
       metrics: {
         setOutboxAgeSeconds: vi.fn(),
@@ -189,5 +186,19 @@ describe('outbox dispatcher', () => {
       expect.anything(),
       new Date(NOW.getTime() + 7_000),
     );
+  });
+
+  it('does not report a retry after losing the claim', async () => {
+    const { dispatcher, repository, metrics } = harness(event(), async () => {
+      throw new Error('timeout');
+    });
+    vi.mocked(repository.releaseForRetry).mockResolvedValue(false);
+    await expect(dispatcher.dispatchBatch()).resolves.toEqual({
+      claimed: 1,
+      sent: 0,
+      retried: 0,
+      failed: 0,
+    });
+    expect(metrics.incrementOutboxRetry).not.toHaveBeenCalled();
   });
 });
