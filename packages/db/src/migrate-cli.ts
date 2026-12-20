@@ -19,7 +19,7 @@ if (
   );
 }
 
-const database = createDatabase(connectionString);
+const database = createDatabase(connectionString, { workload: 'migration' });
 const migrationsDirectory = fileURLToPath(new URL('../migrations', import.meta.url));
 
 try {

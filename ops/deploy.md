@@ -68,7 +68,7 @@ Follow this order for initial bring-up and for any release that includes new SQL
 - Provision a TLS-enabled PostgreSQL database (Neon in hosted environments; CI tests against PostgreSQL 16.10).
 - Maintain two roles: a schema-owner role for running migrations (`pnpm db:migrate`), and a least-privilege runtime role for `apps/web` and `apps/worker` (`CONNECT`, `USAGE` on `public`, `SELECT/INSERT/UPDATE/DELETE` on tables, and no `CREATE` on `public` — the same grant shape `scripts/test-database.sh` creates for `between_moves_app`).
 
-The web app, worker, and migration CLI use the same pool defaults. PostgreSQL stops a statement after 30 seconds and closes a connection after 60 seconds idle in a transaction. The client stops waiting for a query after 35 seconds.
+PostgreSQL stops a web or worker statement after 30 seconds. The migration CLI allows up to five minutes per statement, including the wait for the migration lock, so a slow index build can finish. In both cases the client waits five seconds longer for PostgreSQL to report a timeout. PostgreSQL closes connections idle in a transaction after 60 seconds.
 
 ### 2. Apply SQL migrations first
 

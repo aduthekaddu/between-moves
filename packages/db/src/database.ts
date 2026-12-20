@@ -16,6 +16,7 @@ export interface Database {
 }
 
 export interface DatabaseOptions {
+  readonly workload?: 'runtime' | 'migration';
   readonly maxConnections?: number;
   readonly connectionTimeoutMillis?: number;
   readonly idleTimeoutMillis?: number;
@@ -55,13 +56,14 @@ function healthPool(pool: Pool, maxConnections: number): HealthPool {
 export function createDatabase(connectionString: string, options: DatabaseOptions = {}): Database {
   assertTlsDatabaseUrl(connectionString);
   const maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
+  const statementTimeout = options.workload === 'migration' ? 5 * 60_000 : 30_000;
   const pool = new Pool({
     connectionString,
     max: maxConnections,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5_000,
     idleTimeoutMillis: options.idleTimeoutMillis ?? 30_000,
-    statement_timeout: 30_000,
-    query_timeout: 35_000,
+    statement_timeout: statementTimeout,
+    query_timeout: statementTimeout + 5_000,
     idle_in_transaction_session_timeout: 60_000,
     allowExitOnIdle: true,
   });
