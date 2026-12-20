@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { access, mkdir, open } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { isIPv6 } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const requireAdapter = createRequire(new URL('../packages/adapters/package.json', import.meta.url));
@@ -24,7 +25,9 @@ export function validateConfig(env) {
   const rto = Number(env.RTO_TARGET_SECONDS);
   if (!Number.isInteger(rto) || rto <= 0) throw new Error('RTO_TARGET_SECONDS must be positive');
   if (!env.PGHOST || !env.PGUSER) throw new Error('PGHOST and PGUSER are required');
-  const localHost = env.PGHOST === 'localhost' || env.PGHOST === '127.0.0.1';
+  const host = isIPv6(env.PGHOST) ? `[${env.PGHOST}]` : env.PGHOST;
+  const databaseUrl = new URL(`postgresql://${host}/${env.RESTORE_DB_NAME}`);
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(databaseUrl.hostname);
   if (env.APP_ENV === 'staging' && localHost) {
     throw new Error('Use the explicit staging database host, not localhost');
   }
@@ -34,6 +37,7 @@ export function validateConfig(env) {
   if (env.PGSSLMODE !== 'require') throw new Error('PGSSLMODE must be require');
   return {
     database: env.RESTORE_DB_NAME,
+    databaseUrl,
     backup: resolve(env.BACKUP_FILE),
     record: resolve(env.RESTORE_RECORD_PATH),
     rto,
@@ -140,8 +144,9 @@ export async function runDrill(env = process.env, run = command) {
   };
   try {
     await access(config.backup);
-    await run('pg_restore', ['--list', config.backup]);
-    const existing = await run('psql', [
+    const runPg = (binary, args) => run(binary, args, { env });
+    await runPg('pg_restore', ['--list', config.backup]);
+    const existing = await runPg('psql', [
       '-X',
       '-A',
       '-t',
@@ -153,8 +158,8 @@ export async function runDrill(env = process.env, run = command) {
       `select 1 from pg_database where datname = '${config.database}'`,
     ]);
     if (existing === '1') throw new Error('Restore database already exists');
-    await run('createdb', ['--maintenance-db=postgres', config.database]);
-    await run('pg_restore', [
+    await runPg('createdb', ['--maintenance-db=postgres', config.database]);
+    await runPg('pg_restore', [
       '--exit-on-error',
       '--single-transaction',
       '--no-owner',
@@ -164,14 +169,14 @@ export async function runDrill(env = process.env, run = command) {
       config.backup,
     ]);
     // Rehearse the latest reversible migration on the restored copy only.
-    const drillEnv = { ...env, DATABASE_URL: undefined };
+    const { databaseUrl } = config;
     const migrationTool = new URL('../packages/db/src/migrate-cli.ts', import.meta.url);
-    const databaseUrl = new URL(`postgresql://${env.PGHOST}/${config.database}`);
     databaseUrl.username = env.PGUSER;
     if (env.PGPASSWORD) databaseUrl.password = env.PGPASSWORD;
     if (env.PGPORT) databaseUrl.port = env.PGPORT;
     databaseUrl.searchParams.set('sslmode', 'require');
-    drillEnv.DATABASE_URL = databaseUrl.toString();
+    if (env.PGSSLROOTCERT) databaseUrl.searchParams.set('sslrootcert', env.PGSSLROOTCERT);
+    const drillEnv = { ...env, DATABASE_URL: databaseUrl.toString() };
     await run(
       'pnpm',
       ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), 'down'],
@@ -183,7 +188,7 @@ export async function runDrill(env = process.env, run = command) {
       { env: drillEnv },
     );
     const integrity = JSON.parse(
-      await run('psql', [
+      await runPg('psql', [
         '-X',
         '-A',
         '-t',
@@ -200,7 +205,7 @@ export async function runDrill(env = process.env, run = command) {
     }
     const { Chess } = requireAdapter('chess.js');
     const games = JSON.parse(
-      await run('psql', [
+      await runPg('psql', [
         '-X',
         '-A',
         '-t',

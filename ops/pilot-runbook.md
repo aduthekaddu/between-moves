@@ -87,7 +87,7 @@ Save the receiver acknowledgement and destination for each signal in [pilot-go-n
 Required environment variables:
 
 - `APP_ENV=staging` (`production` and any value other than `staging` or `local` are rejected)
-- `PGHOST` (explicit staging host; `localhost` and `127.0.0.1` are rejected when `APP_ENV=staging`), `PGUSER` (must be able to create the isolated database and run migrations), `PGSSLMODE=require` (plus `PGPORT`/`PGPASSWORD` as needed)
+- `PGHOST` (explicit staging host; `localhost`, `127.0.0.1` and `::1` are rejected when `APP_ENV=staging`), `PGUSER` (must be able to create the isolated database and run migrations), `PGSSLMODE=require` (plus `PGPORT`/`PGPASSWORD` as needed)
 - `BACKUP_FILE` (path to custom-format `pg_dump -Fc` backup from the approved backup process)
 - `RESTORE_DB_NAME` (must match `bm_restore_[a-z0-9_]{1,40}` and must not already exist)
 - `RESTORE_RECORD_PATH` (output JSON path; must not already exist)
@@ -101,7 +101,7 @@ Never point `RESTORE_DB_NAME` at the live application database. Keep the restore
 
 ### Local Docker rehearsal (development evidence only)
 
-To rehearse locally against a disposable container, create a custom-format backup from that container and run with `APP_ENV=local`, `PGHOST=127.0.0.1` (or `localhost` — non-local hosts are rejected when `APP_ENV=local`), `PGSSLMODE=require`, and matching `psql`/`pg_restore`/`createdb` client versions. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
+Create a custom-format backup from the disposable container. Use matching versions of `psql`, `pg_restore` and `createdb`. Set `APP_ENV=local`, `PGSSLMODE=require` and a local `PGHOST` (`127.0.0.1`, `localhost` or `::1`). For the test container from `pnpm db:test:up`, set `PGSSLROOTCERT` to the absolute path of its generated `server.crt` in `.test-database`. The PostgreSQL tools and migrations use the same certificate. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
 
 ## 4. Read the 28-day product metrics
 
