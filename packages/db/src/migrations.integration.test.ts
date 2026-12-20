@@ -80,7 +80,18 @@ describe('PostgreSQL foundation', () => {
   });
 
   it('keeps provider accounts without an issuer unique across a restore rehearsal', async () => {
+    await migrateUp(database, { migrationsDirectory });
+    const target = '0029_account_provider_unique';
+    const later = await database.query<{ name: string }>(
+      'select name from between_moves_migrations where name > $1 order by name desc',
+      [target],
+    );
+    for (const { name } of later.rows) {
+      expect(await migrateDown(database, { migrationsDirectory })).toEqual([name]);
+    }
+
     const userId = '01941f29-7c00-7000-8000-000000000031';
+    const duplicateId = '01941f29-7c00-7000-8000-000000000034';
     await database.query(
       "insert into users (id, display_name, email) values ($1, 'Ada', 'ada@example.test')",
       [userId],
@@ -94,12 +105,16 @@ describe('PostgreSQL foundation', () => {
     try {
       await insert('01941f29-7c00-7000-8000-000000000032', 'email');
       await insert('01941f29-7c00-7000-8000-000000000033', 'other');
-      await expect(insert('01941f29-7c00-7000-8000-000000000034', 'email')).rejects.toMatchObject({
-        code: '23505',
-      });
-      const reversed = await migrateDown(database, { migrationsDirectory });
-      expect(reversed).toHaveLength(1);
-      expect(await migrateUp(database, { migrationsDirectory })).toEqual(reversed);
+      await expect(insert(duplicateId, 'email')).rejects.toMatchObject({ code: '23505' });
+
+      expect(await migrateDown(database, { migrationsDirectory })).toEqual([target]);
+      await insert(duplicateId, 'email');
+      await database.query('delete from accounts where id = $1', [duplicateId]);
+      expect(await migrateUp(database, { migrationsDirectory })).toEqual([
+        target,
+        ...later.rows.map(({ name }) => name).reverse(),
+      ]);
+      await expect(insert(duplicateId, 'email')).rejects.toMatchObject({ code: '23505' });
       const accounts = await database.query(
         'select provider_id, issuer from accounts where user_id = $1 order by provider_id',
         [userId],
