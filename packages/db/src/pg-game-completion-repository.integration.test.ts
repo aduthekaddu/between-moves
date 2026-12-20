@@ -5,7 +5,11 @@ import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { PgGameCompletionRepository } from './pg-game-completion-repository';
-import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
+import {
+  resetTwoHousesWithMembers,
+  twoHousesWithMembers,
+  type TwoHousesWithMembers,
+} from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
@@ -103,6 +107,20 @@ describe('PostgreSQL Game completion repository', () => {
   afterAll(async () => {
     await migrateDown(database, { migrationsDirectory, all: true });
     await database.end();
+  });
+
+  it('resets the fixture after a resignation, so the same command starts fresh', async () => {
+    const command = input(1);
+    await repository.resign(context(world, 'white'), command);
+
+    await resetTwoHousesWithMembers(database);
+    const nextWorld = await twoHousesWithMembers(database);
+    await createActiveGame(database, nextWorld);
+
+    await expect(repository.resign(context(nextWorld, 'white'), command)).resolves.toMatchObject({
+      completedNow: true,
+      replayed: false,
+    });
   });
 
   it('[BM-028] records the opponent as winner on resignation and emits both completion events', async () => {
