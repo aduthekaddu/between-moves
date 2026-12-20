@@ -42,7 +42,6 @@ export class PgHousePuzzleRepository {
            from puzzle_candidates c
            join memberships actor on actor.house_id=c.house_id and actor.user_id=$2 and actor.status='active'
            join seasons s on s.id=c.season_id and s.house_id=c.house_id and s.state='active'
-             and s.starts_at <= now() and s.ends_at > now()
           where c.house_id=$1 and c.state='pending'
           order by c.created_at desc, c.id desc limit 30`,
         [context.houseId, context.viewerId],
@@ -115,11 +114,10 @@ export class PgHousePuzzleRepository {
            from puzzle_candidates c
            cross join publisher
            join seasons s on s.id=c.season_id and s.house_id=c.house_id and s.state='active'
-             and s.starts_at <= $4 and s.ends_at > $4
           where c.id=$1 and c.house_id=$2 and c.state='pending'
           for share of s
           for update of c`,
-        [input.candidateId, context.houseId, context.viewerId, input.now],
+        [input.candidateId, context.houseId, context.viewerId],
       );
       const row = selected.rows[0];
       if (row === undefined) throw new DomainError('not_found', 'Puzzle candidate is unavailable');
