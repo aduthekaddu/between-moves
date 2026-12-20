@@ -116,4 +116,47 @@ describe('PostgreSQL outbox', () => {
       },
     ]);
   });
+
+  it.each(['sent', 'retry', 'failed'])(
+    'ignores a stale %s write after another worker reclaims the event',
+    async (outcome) => {
+      const id = '01941f29-7c00-7000-8000-000000000341';
+      await enqueueOutboxEvent(event(id, 1n), database);
+      const claim = async (now: Date) => {
+        const [claimed] = await repository.claimBatch({
+          now,
+          leaseUntil: new Date(now.getTime() + 45_000),
+          limit: 1,
+          maxAttempts: 8,
+        });
+        if (!claimed) throw new Error('Expected a due event');
+        return claimed;
+      };
+      const first = await claim(NOW);
+      const second = await claim(first.availableAt);
+      if (outcome === 'sent') await repository.markSent(first.id, first.availableAt);
+      if (outcome === 'retry')
+        await repository.releaseForRetry(first.id, first.availableAt, 'late retry');
+      if (outcome === 'failed')
+        await repository.markFailed(first.id, first.availableAt, 'late failure');
+
+      const result = await database.query(
+        'select attempts, available_at, sent_at, failed_at, last_error from outbox_events where id = $1',
+        [id],
+      );
+      expect(result.rows).toEqual([
+        {
+          attempts: 2,
+          available_at: second.availableAt,
+          sent_at: null,
+          failed_at: null,
+          last_error: null,
+        },
+      ]);
+      await repository.markSent(second.id, first.availableAt);
+      expect(
+        (await database.query('select sent_at from outbox_events where id = $1', [id])).rows,
+      ).toEqual([{ sent_at: first.availableAt }]);
+    },
+  );
 });

@@ -42,10 +42,11 @@ function harness(claimed: ClaimedOutboxEvent, consume: OutboxConsumer['consume']
     setOutboxAgeSeconds: vi.fn(),
     incrementOutboxRetry: vi.fn(),
   };
+  const clock = new FakeClock(NOW);
   const dispatcher = createOutboxDispatcher({
     repository,
     consumer: { consume },
-    clock: new FakeClock(NOW),
+    clock,
     metrics,
     batchSize: 10,
     leaseDurationMs: 30_000,
@@ -53,7 +54,7 @@ function harness(claimed: ClaimedOutboxEvent, consume: OutboxConsumer['consume']
     maxAttempts: 8,
   });
 
-  return { dispatcher, repository, metrics };
+  return { dispatcher, repository, metrics, clock };
 }
 
 describe('outbox dispatcher', () => {
@@ -163,5 +164,30 @@ describe('outbox dispatcher', () => {
 
     expect(effectCount).toBe(1);
     expect(repository.markSent).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts retry backoff when the provider fails', async () => {
+    const { dispatcher, repository, clock } = harness(event(2), async () => {
+      clock.advance(10_000);
+      throw new Error('timeout');
+    });
+    await dispatcher.dispatchBatch();
+    expect(repository.releaseForRetry).toHaveBeenCalledWith(
+      expect.anything(),
+      new Date(NOW.getTime() + 12_000),
+      'Error',
+    );
+  });
+
+  it('records the completion time of a slow delivery', async () => {
+    const { dispatcher, repository, clock } = harness(event(), async () => {
+      clock.advance(7_000);
+      return 'processed';
+    });
+    await dispatcher.dispatchBatch();
+    expect(repository.markSent).toHaveBeenCalledWith(
+      expect.anything(),
+      new Date(NOW.getTime() + 7_000),
+    );
   });
 });
