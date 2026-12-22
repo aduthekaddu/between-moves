@@ -92,7 +92,7 @@ stateDiagram-v2
 `open_seats.state` in `packages/db/migrations/0010_games_schema/up.sql` allows `open`, `accepted`, `expired`, and `cancelled` (distinct from `games.state`).
 
 - The seat creator — or the intended member on a direct challenge — can cancel an `open` seat; everyone else is denied. Creators cannot accept their own seat.
-- Accepting after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
+- Accepting or cancelling after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
 - `packages/db/src/pg-open-seat-read-repository.ts` lists only `open`, unexpired seats.
 
 ```mermaid
@@ -107,7 +107,7 @@ stateDiagram-v2
   [*] --> s0
   s0 --> s1: a member accepts in time
   s0 --> s2: the seat is called off
-  s0 --> s3: a member accepts after it expires
+  s0 --> s3: a member accepts or cancels after it expires
 ```
 
 ## Game board client state
