@@ -675,6 +675,63 @@ describe('PostgreSQL Between Moves Night attendance', () => {
     });
   });
 
+  it('[BM-036] clamps skewed rejoin to last_left_at so prior attendance time is not counted twice', async () => {
+    const repository = new PgNightAttendanceRepository(database);
+    const context = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.nonOwner.userId,
+    });
+    const firstLeaveAt = new Date(startedAt.getTime() + 8 * 60_000);
+    const skewedRejoinAt = new Date(startedAt.getTime() - 60_000);
+    const secondLeaveAt = new Date(startedAt.getTime() + 9 * 60_000);
+
+    await repository.join(context, {
+      attendanceId: id(960),
+      eventId: id(961),
+      nightId: nightIds[0],
+      joinedAt: startedAt,
+    });
+    await expect(
+      repository.leave(context, {
+        nightId: nightIds[0],
+        eventId: id(962),
+        scoringEventId: id(963),
+        leftAt: firstLeaveAt,
+      }),
+    ).resolves.toMatchObject({
+      leftNow: true,
+      lastLeftAt: firstLeaveAt,
+      accumulatedSeconds: 480,
+      scoringEventEmitted: false,
+    });
+    await expect(
+      repository.join(context, {
+        attendanceId: id(964),
+        eventId: id(965),
+        nightId: nightIds[0],
+        joinedAt: skewedRejoinAt,
+      }),
+    ).resolves.toMatchObject({
+      joinedNow: true,
+      firstJoinedAt: startedAt,
+      currentJoinedAt: firstLeaveAt,
+    });
+    await expect(
+      repository.leave(context, {
+        nightId: nightIds[0],
+        eventId: id(966),
+        scoringEventId: id(967),
+        leftAt: secondLeaveAt,
+      }),
+    ).resolves.toMatchObject({
+      leftNow: true,
+      lastLeftAt: secondLeaveAt,
+      accumulatedSeconds: 540,
+      qualifiedAt: null,
+      scoringEventEmitted: false,
+    });
+  });
+
   it('[BM-036] locks memberships before seasons on Night join to match Season scoring', async () => {
     const repository = new PgNightAttendanceRepository(database);
     const context = fakeAuthorizationContext({

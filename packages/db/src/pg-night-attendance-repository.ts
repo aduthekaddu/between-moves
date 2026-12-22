@@ -275,12 +275,12 @@ export async function settleNightAttendance(
     const updated = await client.query<AttendanceRow>(
       `update night_attendance a
           set current_joined_at = null,
-              last_left_at = greatest($3::timestamptz, first_joined_at),
+              last_left_at = greatest($3::timestamptz, first_joined_at, current_joined_at),
               accumulated_seconds = $4,
-              qualified_at = case when $5 then greatest($3::timestamptz, first_joined_at)
+              qualified_at = case when $5 then greatest($3::timestamptz, first_joined_at, current_joined_at)
                                   else qualified_at end,
               qualification_reason = case when $5 then 'duration' else qualification_reason end,
-              updated_at = greatest($3::timestamptz, first_joined_at)
+              updated_at = greatest($3::timestamptz, first_joined_at, current_joined_at, updated_at)
         where a.id = $1 and a.house_id = $2
       returning a.id::text, a.house_id::text, a.night_id::text,
                 $6::text as season_id, a.membership_id::text,
@@ -395,8 +395,17 @@ export class PgNightAttendanceRepository
             current_joined_at, accumulated_seconds, created_at, updated_at)
          values ($1, $2, $3, $4, $5, $5, 0, $5, $5)
          on conflict (night_id, membership_id) do update
-           set current_joined_at = greatest(excluded.current_joined_at, night_attendance.first_joined_at),
-               updated_at = greatest(excluded.updated_at, night_attendance.first_joined_at)
+           set current_joined_at = greatest(
+                 excluded.current_joined_at,
+                 night_attendance.first_joined_at,
+                 coalesce(night_attendance.last_left_at, night_attendance.first_joined_at)
+               ),
+               updated_at = greatest(
+                 excluded.updated_at,
+                 night_attendance.first_joined_at,
+                 coalesce(night_attendance.last_left_at, night_attendance.first_joined_at),
+                 night_attendance.updated_at
+               )
          where night_attendance.current_joined_at is null
          returning id::text, house_id::text, night_id::text, $6::text as season_id,
                    membership_id::text, first_joined_at, current_joined_at,
@@ -479,12 +488,12 @@ export class PgNightAttendanceRepository
       const updated = await client.query<AttendanceRow>(
         `update night_attendance a
             set current_joined_at = null,
-                last_left_at = greatest($3::timestamptz, first_joined_at),
+                last_left_at = greatest($3::timestamptz, first_joined_at, current_joined_at),
                 accumulated_seconds = $4,
-                qualified_at = case when $5 then greatest($3::timestamptz, first_joined_at)
+                qualified_at = case when $5 then greatest($3::timestamptz, first_joined_at, current_joined_at)
                                     else qualified_at end,
                 qualification_reason = case when $5 then 'duration' else qualification_reason end,
-                updated_at = greatest($3::timestamptz, first_joined_at)
+                updated_at = greatest($3::timestamptz, first_joined_at, current_joined_at, updated_at)
           where a.id = $1 and a.house_id = $2
         returning a.id::text, a.house_id::text, a.night_id::text,
                   $6::text as season_id, a.membership_id::text,
@@ -584,7 +593,7 @@ export class PgNightAttendanceRepository
           `update night_attendance a
               set qualified_at = greatest($3::timestamptz, first_joined_at),
                   qualification_reason = 'completed_live_game',
-                  updated_at = greatest($3::timestamptz, first_joined_at)
+                  updated_at = greatest($3::timestamptz, first_joined_at, updated_at)
             where a.id = $1 and a.house_id = $2
           returning a.id::text, a.house_id::text, a.night_id::text,
                     $4::text as season_id, a.membership_id::text,
@@ -632,9 +641,9 @@ export class PgNightAttendanceRepository
                 accumulated_seconds = case when $4 = 'duration' then $6
                                            else accumulated_seconds end,
                 current_joined_at = case when $4 = 'duration' and current_joined_at is not null
-                                         then greatest($3::timestamptz, first_joined_at)
+                                         then greatest($3::timestamptz, first_joined_at, current_joined_at)
                                          else current_joined_at end,
-                updated_at = greatest($3::timestamptz, first_joined_at)
+                updated_at = greatest($3::timestamptz, first_joined_at, updated_at)
           where a.id = $1 and a.house_id = $2
         returning a.id::text, a.house_id::text, a.night_id::text,
                   $5::text as season_id, a.membership_id::text,
