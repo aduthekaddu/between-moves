@@ -1,6 +1,7 @@
 import {
   AuthenticationRequiredError,
   AuthorizationDeniedError,
+  DomainError,
   MoveConflictError,
   type AuthenticatedViewer,
 } from '@between-moves/domain';
@@ -168,6 +169,31 @@ describe('BM-028 Game completion HTTP boundaries', () => {
       }),
     );
   });
+
+  it.each(['resign', 'offer', 'accept', 'decline'])(
+    'returns a Game conflict for %s on an inactive Game',
+    async (action) => {
+      const inactive = async () => {
+        throw new DomainError('conflict', 'Game is not active');
+      };
+      const deps = dependencies({ resignGame: inactive, handleDraw: inactive });
+      const response =
+        action === 'resign'
+          ? await createResignGameHandler(deps)(
+              request('resign', { clientCommandId }),
+              houseId,
+              gameId,
+            )
+          : await createDrawGameHandler(deps)(
+              request('draw', { action, clientCommandId }),
+              houseId,
+              gameId,
+            );
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({ code: 'game_conflict' });
+    },
+  );
 
   it('[BM-028] rejects bad origins, anonymous viewers, routes, and bodies', async () => {
     const deps = dependencies();
