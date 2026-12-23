@@ -16,8 +16,8 @@ describe('BM-034 Game completion sequence guard', () => {
     const query = vi.fn().mockResolvedValue({ rows, rowCount: rows.length });
     const client = { query } as unknown as PoolClient;
 
-    await expect(allocateGameCompletionSequence(client, houseId, seasonId)).rejects.toThrow(
-      'Game Season completion sequence is unavailable',
-    );
+    await expect(
+      allocateGameCompletionSequence(client, houseId, seasonId, new Date()),
+    ).rejects.toThrow('Game Season completion sequence is unavailable');
   });
 });

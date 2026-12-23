@@ -20,6 +20,7 @@ import {
   type SeasonScoringRepository,
   type SeasonStandings,
 } from '@between-moves/domain';
+import { retryTransaction } from '../shared/retry-transaction';
 
 export interface SeasonScoringConsumerDependencies {
   readonly scoring: SeasonScoringRepository;
@@ -95,7 +96,7 @@ async function appendAwards(
   awards: readonly SeasonScoreAward[],
   dependencies: SeasonScoringConsumerDependencies,
 ): Promise<OutboxConsumeResult> {
-  const result = await dependencies.scoring.append({
+  const input = {
     houseId,
     seasonId,
     entries: withIds(awards, dependencies.ids),
@@ -104,7 +105,8 @@ async function appendAwards(
     resultEventId: dependencies.ids.generate(),
     sourceEventId: event.id,
     sourceTopic: event.topic,
-  });
+  };
+  const result = await retryTransaction(() => dependencies.scoring.append(input));
   recordObservation(event, houseId, seasonId, result, dependencies.events);
   return result.outcome === 'duplicate' ? 'duplicate' : 'processed';
 }
