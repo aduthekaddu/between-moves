@@ -143,8 +143,11 @@ export async function runAlerts({
     try {
       const response = await send(url, options);
       if (!response.ok) failures.push(`Alert route rejected ${signal}: HTTP ${response.status}`);
-    } catch {
-      failures.push(`Alert request failed for ${signal}`);
+    } catch (error) {
+      let detail = '';
+      if (error instanceof DOMException && error.name === 'TimeoutError') detail = ': timeout';
+      else if (error instanceof TypeError) detail = ': fetch failed';
+      failures.push(`Alert request failed for ${signal}${detail}`);
     }
   }
   if (failures.length) throw new Error(failures.join('\n'));
