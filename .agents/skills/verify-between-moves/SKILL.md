@@ -29,7 +29,7 @@ Require HTTP 200, `between-moves`, `e2e-build`, `local`, and database status `re
 
 ## Drive
 
-Read the [feature map](features/README.md). The default [journey](house.spec.mts) follows one invitee in a separate browser session through checkmate and publication. It processes the game score before closing and publishes the book locally. It skips external mail, analysis, and realtime delivery. To run the existing focused specs separately, wait for teardown.
+Read the [feature map](features/README.md). The default [journey](house.spec.mts) follows one invitee in a separate browser session through checkmate and publication. It requests a close before scoring, processes the game score, retries the close, and publishes the book locally. It skips external mail, analysis, and realtime delivery. To run the existing focused specs separately, wait for teardown.
 
 ```bash
 .agents/skills/verify-between-moves/run.sh checks
