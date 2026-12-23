@@ -4,6 +4,8 @@ import {
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   MoveConflictError,
   RetryableTransactionError,
+  advanceLiveClock,
+  flagResult,
   type AuthorizationContext,
   type CompletedGameResult,
   type DrawGameInput,
@@ -35,9 +37,30 @@ async function finish(
   context: AuthorizationContext,
   input: GameCompletionInput,
   game: LockedGameRow,
-  result: CompletedGameResult,
-  reason: 'resign' | 'agreement',
+  requestedResult: CompletedGameResult,
+  requestedReason: 'resign' | 'agreement',
 ): Promise<GameLifecycleResult> {
+  const turn = side(game.side_to_move);
+  let clock = null;
+  if (game.mode === 'live') {
+    if (!(game.turn_started_at instanceof Date))
+      throw new Error('Invalid live Game turn timestamp');
+    clock = advanceLiveClock(
+      {
+        whiteMs: integer(game.white_clock_ms, 'white clock'),
+        blackMs: integer(game.black_clock_ms, 'black clock'),
+        turnStartedAt: game.turn_started_at,
+      },
+      turn,
+      input.completedAt,
+      0,
+      false,
+    );
+  }
+  const result = clock?.flagged
+    ? flagResult(text(game.current_fen, 'current FEN'), turn)
+    : requestedResult;
+  const reason = clock?.flagged ? 'flag' : requestedReason;
   const nextVersion = integer(game.version, 'version') + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
   const { sequence, completedAt } = await allocateGameCompletionSequence(
@@ -50,7 +73,8 @@ async function finish(
     `update games set state='completed', result=$3, result_reason=$4, completed_at=$5,
                       version=$6, move_due_at=null, turn_started_at=null,
                       draw_offer_membership_id=null, draw_offer_ply=null,
-                      outbox_sequence=$7, season_completion_sequence=$8
+                      outbox_sequence=$7, season_completion_sequence=$8,
+                      white_clock_ms=$9, black_clock_ms=$10
       where id=$1 and house_id=$2`,
     [
       input.gameId,
@@ -61,6 +85,8 @@ async function finish(
       nextVersion,
       (firstEventSequence + 1n).toString(),
       sequence.toString(),
+      clock?.whiteMs ?? null,
+      clock?.blackMs ?? null,
     ],
   );
   await enqueueGameCompletionEvents(

@@ -103,7 +103,7 @@ export function flagFall(value: unknown): boolean {
   return (
     body.state === 'completed' &&
     body.resultReason === 'flag' &&
-    (body.result === 'white_win' || body.result === 'black_win')
+    (body.result === 'white_win' || body.result === 'black_win' || body.result === 'draw')
   );
 }
 
