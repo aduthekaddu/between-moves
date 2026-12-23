@@ -169,6 +169,13 @@ test.describe('phone and touch guards', () => {
         for (const route of ['/', '/sign-in', '/sign-up', '/recover', '/no-such-page']) {
           const response = await page.goto(route);
           expect(response?.status(), route).toBe(route === '/no-such-page' ? 404 : 200);
+          if (route === '/') {
+            const header = page.getByRole('banner');
+            const invitation = header.getByRole('link', { name: 'Invitation', exact: true });
+            await expect(invitation).toBeVisible();
+            await expect(invitation).toHaveAttribute('href', '#door');
+            await expect(header.getByRole('link', { name: 'Sign in' })).toBeVisible();
+          }
           const audit = await auditTouch(page);
           for (const name of audit.targets) seen.add(name);
           problems.push(...audit.problems.map((problem) => `${route}: ${problem}`));

@@ -216,6 +216,18 @@ test.describe('member-scoped House home', () => {
     await expectNoBlockingAxeViolations(page);
   });
 
+  test('opens the finished Game from Recently completed', async ({ page }) => {
+    const seeded = fixture();
+    await openMemberHome(page, seeded, 360);
+
+    const recent = page.getByRole('region', { name: 'Recently completed (2)' });
+    const draw = recent.getByRole('link', { name: /Draw/ });
+    await expect(draw).toBeVisible();
+    await draw.click();
+    await expect(page).toHaveURL(`/h/${seeded.first.houseId}/games/${shelfGameId(755)}`);
+    await expect(page.getByTestId('turn-status')).toHaveText('Game complete');
+  });
+
   test('[BM-013] [PR-PLAT-05] non-Member receives 404 without other-House content', async ({
     page,
   }) => {

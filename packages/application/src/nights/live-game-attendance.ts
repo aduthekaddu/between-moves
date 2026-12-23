@@ -4,6 +4,7 @@ import {
   type LiveGameAttendanceConsumerDependencies,
   type OutboxConsumer,
 } from '@between-moves/domain';
+import { retryTransaction } from '../shared/retry-transaction';
 
 /**
  * [BM-033] [DR-NIGHT-05] When a live Game on a Night completes, both players attended that
@@ -29,15 +30,16 @@ export function createLiveGameAttendanceConsumer(
       if (game === null) return 'duplicate';
       let qualified = 0;
       for (const membershipId of game.membershipIds) {
-        const result = await dependencies.attendance.qualify({
+        const input = {
           houseId: game.houseId,
           nightId: game.nightId,
           membershipId,
           attendanceId: dependencies.ids.generate(),
           scoringEventId: dependencies.ids.generate(),
           qualifiedAt: game.completedAt,
-          reason: 'completed_live_game',
-        });
+          reason: 'completed_live_game' as const,
+        };
+        const result = await retryTransaction(() => dependencies.attendance.qualify(input));
         if (result === null || !result.scoringEventEmitted || result.sourceKey === null) continue;
         qualified += 1;
         try {

@@ -3,6 +3,7 @@ import type {
   GameSeatCancellationDependencies,
   GameSeatCancellationResult,
 } from '@between-moves/domain';
+import { retryTransaction } from '../shared/retry-transaction';
 
 /**
  * [BM-022] [BM-023] Authorize a House Member, then cancel their own open seat or decline a
@@ -17,8 +18,9 @@ export async function cancelGameSeat(
     request.houseId,
     request.viewer,
   );
-  return dependencies.cancellations.cancel(context, {
+  const input = {
     gameId: request.gameId,
     cancelledAt: dependencies.clock.now(),
-  });
+  };
+  return retryTransaction(() => dependencies.cancellations.cancel(context, input));
 }

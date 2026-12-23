@@ -4,7 +4,7 @@ import type {
   NightAttendanceLeaveResult,
   QualifyNightAttendanceInput,
 } from '@between-moves/domain';
-import { PermanentOutboxError } from '@between-moves/domain';
+import { PermanentOutboxError, RetryableTransactionError } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
 import { createLiveGameAttendanceConsumer } from './live-game-attendance';
 
@@ -101,6 +101,14 @@ describe('Live Game attendance consumer', () => {
       },
     ]);
     expect(dependencies.events.record).toHaveBeenCalledTimes(2);
+  });
+
+  it('[BM-033] retries player qualification on a retryable transaction error', async () => {
+    const { consumer, dependencies } = harness(game);
+    dependencies.attendance.qualify.mockRejectedValueOnce(new RetryableTransactionError());
+
+    await expect(consumer.consume(event())).resolves.toBe('processed');
+    expect(dependencies.attendance.qualify).toHaveBeenCalledTimes(3);
   });
 
   it('[BM-033] treats correspondence Games and redeliveries as duplicates', async () => {
