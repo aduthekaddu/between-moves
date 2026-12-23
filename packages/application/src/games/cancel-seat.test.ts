@@ -1,5 +1,5 @@
 import type { AuthenticatedViewer, GameSeatCancellationResult } from '@between-moves/domain';
-import { HouseAuthorizationDeniedError } from '@between-moves/domain';
+import { HouseAuthorizationDeniedError, RetryableTransactionError } from '@between-moves/domain';
 import { fakeAuthorizationContext, FakeClock } from '@between-moves/domain/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { cancelGameSeat } from './cancel-seat';
@@ -43,6 +43,24 @@ describe('Open seat cancellation', () => {
       viewer,
     );
     expect(cancel).toHaveBeenCalledWith(context, { gameId, cancelledAt });
+  });
+
+  it('[BM-022] retries once when seat cancellation hits a retryable transaction error', async () => {
+    const cancel = vi
+      .fn(async () => cancelled)
+      .mockRejectedValueOnce(new RetryableTransactionError());
+
+    await expect(
+      cancelGameSeat(
+        { houseId, gameId, viewer },
+        {
+          authorizeHouseAction: vi.fn(async () => context),
+          clock: new FakeClock(cancelledAt),
+          cancellations: { cancel },
+        },
+      ),
+    ).resolves.toEqual(cancelled);
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 
   it('[BM-022] [PR-PLAT-05] never reaches the seat after a cross-House denial', async () => {
