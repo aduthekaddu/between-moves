@@ -230,11 +230,20 @@ test('normal alert poll combines database and central logs and rejects route fai
         const { signal } = JSON.parse(options.body);
         attempts.push(signal);
         if (signal === 'stale_outbox') return { ok: false, status: 500 };
-        if (signal === 'failed_move_writes') throw new Error('connection failed');
+        if (signal === 'failed_move_writes') throw new TypeError(env.ALERT_WEBHOOK_URL);
+        if (signal === 'cross_house_authz') {
+          throw new DOMException(env.ALERT_WEBHOOK_URL, 'TimeoutError');
+        }
         return { ok: true };
       },
     }),
-    /route rejected stale_outbox: HTTP 500\nAlert request failed for failed_move_writes/,
+    {
+      message: [
+        'Alert route rejected stale_outbox: HTTP 500',
+        'Alert request failed for failed_move_writes: fetch failed',
+        'Alert request failed for cross_house_authz: timeout',
+      ].join('\n'),
+    },
   );
   assert.deepEqual(attempts, signalNames);
 });
