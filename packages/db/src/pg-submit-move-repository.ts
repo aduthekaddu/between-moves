@@ -281,10 +281,11 @@ async function flagFall(
 ): Promise<FlagFallResult> {
   const result = flagResult(text(game.current_fen, 'current FEN'), turn);
   const firstSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
-  const completionSequence = await allocateGameCompletionSequence(
+  const { sequence, completedAt } = await allocateGameCompletionSequence(
     client,
     context.houseId,
     text(game.season_id, 'Season id'),
+    clock.turnStartedAt,
   );
   await client.query(
     `update games set state='completed', result=$3, result_reason='flag', completed_at=$4,
@@ -296,12 +297,12 @@ async function flagFall(
       input.gameId,
       context.houseId,
       result,
-      clock.turnStartedAt,
+      completedAt,
       version + 1,
       clock.whiteMs,
       clock.blackMs,
       (firstSequence + 1n).toString(),
-      completionSequence.toString(),
+      sequence.toString(),
     ],
   );
   await enqueueGameCompletionEvents(
@@ -312,7 +313,7 @@ async function flagFall(
       analysisEventId: input.analysisEventId,
       result,
       resultReason: 'flag',
-      completedAt: clock.turnStartedAt,
+      completedAt,
       firstSequence,
     },
     client,
@@ -419,17 +420,18 @@ async function submitInTransaction(
   const nextVersion = version + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
   const lastEventSequence = firstEventSequence + (terminal.state === 'completed' ? 2n : 0n);
-  const completionSequence =
+  const completionOrder =
     terminal.state === 'completed'
       ? await allocateGameCompletionSequence(
           client,
           context.houseId,
           text(game.season_id, 'Season id'),
+          input.receivedAt,
         )
       : null;
 
   const acceptedClock = clockAfterMove(game, clockPolicy, input.receivedAt, input.receivedAt, turn);
-  const eventAt = input.receivedAt;
+  const eventAt = completionOrder?.completedAt ?? input.receivedAt;
   const resultClock: AcceptedMoveClock =
     acceptedClock.kind === 'live' && terminal.state === 'completed'
       ? { ...acceptedClock, turnStartedAt: null }
@@ -493,7 +495,7 @@ async function submitInTransaction(
       acceptedClock.kind === 'live' ? acceptedClock.whiteMs : null,
       acceptedClock.kind === 'live' ? acceptedClock.blackMs : null,
       lastEventSequence.toString(),
-      completionSequence?.toString() ?? null,
+      completionOrder?.sequence.toString() ?? null,
     ],
   );
   const payload = {

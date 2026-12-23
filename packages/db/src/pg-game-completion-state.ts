@@ -214,6 +214,9 @@ export function seated(row: LockedGameRow) {
   if (actor !== white && actor !== black) {
     throw new AuthorizationDeniedError('Only a seated Member can change a Game result');
   }
+  if (row.state === 'waiting' || row.state === 'cancelled') {
+    throw new DomainError('conflict', 'Game is not active');
+  }
   if (white === null || black === null) throw new Error('Active Game must have two seats');
   return { actor, white, black };
 }

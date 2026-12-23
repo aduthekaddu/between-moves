@@ -63,10 +63,11 @@ async function finish(
   const reason = clock?.flagged ? 'flag' : requestedReason;
   const nextVersion = integer(game.version, 'version') + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
-  const completionSequence = await allocateGameCompletionSequence(
+  const { sequence, completedAt } = await allocateGameCompletionSequence(
     client,
     context.houseId,
     text(game.season_id, 'Season id'),
+    input.completedAt,
   );
   await client.query(
     `update games set state='completed', result=$3, result_reason=$4, completed_at=$5,
@@ -80,10 +81,10 @@ async function finish(
       context.houseId,
       result,
       reason,
-      input.completedAt,
+      completedAt,
       nextVersion,
       (firstEventSequence + 1n).toString(),
-      completionSequence.toString(),
+      sequence.toString(),
       clock?.whiteMs ?? null,
       clock?.blackMs ?? null,
     ],
@@ -96,7 +97,7 @@ async function finish(
       analysisEventId: input.analysisEventId,
       result,
       resultReason: reason,
-      completedAt: input.completedAt,
+      completedAt,
       firstSequence: firstEventSequence,
     },
     client,
@@ -107,7 +108,7 @@ async function finish(
     state: 'completed',
     result,
     resultReason: reason,
-    completedAt: input.completedAt,
+    completedAt,
     pendingDrawOffer: null,
     completedNow: true,
     replayed: false,
@@ -202,7 +203,7 @@ async function offerDraw(
       );
     }
     await client.query(
-      `update games set draw_offer_membership_id=$3, draw_offer_ply=$4
+      `update games set draw_offer_membership_id=$3, draw_offer_ply=$4, version=version+1
         where id=$1 and house_id=$2`,
       [input.gameId, context.houseId, actor, ply],
     );
@@ -249,7 +250,7 @@ async function declineDraw(
     throw new AuthorizationDeniedError('Only the opponent may decline a draw offer');
   }
   await client.query(
-    `update games set draw_offer_membership_id=null, draw_offer_ply=null
+    `update games set draw_offer_membership_id=null, draw_offer_ply=null, version=version+1
       where id=$1 and house_id=$2`,
     [input.gameId, context.houseId],
   );
