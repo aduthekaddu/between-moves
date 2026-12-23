@@ -15,6 +15,7 @@ import {
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { enqueueOutboxEvent } from './enqueue-outbox-event';
 import { readFinalStandings } from './pg-season-closing';
+import { asRetryableTransactionError } from './pg-transaction-error';
 
 interface CompletedGameRow extends QueryResultRow {
   readonly game_id: unknown;
@@ -141,7 +142,7 @@ async function inTransaction<T>(database: Pool, operation: (client: PoolClient) 
     return result;
   } catch (error) {
     await client.query('rollback').catch(() => undefined);
-    throw error;
+    throw asRetryableTransactionError(error, 'Season scoring transaction must be retried');
   } finally {
     client.release();
   }

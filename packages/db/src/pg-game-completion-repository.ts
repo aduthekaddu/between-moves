@@ -40,10 +40,11 @@ async function finish(
 ): Promise<GameLifecycleResult> {
   const nextVersion = integer(game.version, 'version') + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
-  const completionSequence = await allocateGameCompletionSequence(
+  const { sequence, completedAt } = await allocateGameCompletionSequence(
     client,
     context.houseId,
     text(game.season_id, 'Season id'),
+    input.completedAt,
   );
   await client.query(
     `update games set state='completed', result=$3, result_reason=$4, completed_at=$5,
@@ -56,10 +57,10 @@ async function finish(
       context.houseId,
       result,
       reason,
-      input.completedAt,
+      completedAt,
       nextVersion,
       (firstEventSequence + 1n).toString(),
-      completionSequence.toString(),
+      sequence.toString(),
     ],
   );
   await enqueueGameCompletionEvents(
@@ -70,7 +71,7 @@ async function finish(
       analysisEventId: input.analysisEventId,
       result,
       resultReason: reason,
-      completedAt: input.completedAt,
+      completedAt,
       firstSequence: firstEventSequence,
     },
     client,
@@ -81,7 +82,7 @@ async function finish(
     state: 'completed',
     result,
     resultReason: reason,
-    completedAt: input.completedAt,
+    completedAt,
     pendingDrawOffer: null,
     completedNow: true,
     replayed: false,

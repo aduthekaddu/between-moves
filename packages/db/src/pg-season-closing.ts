@@ -1,4 +1,8 @@
 import {
+  DomainError,
+  GAME_COMPLETED_SCORING_TOPIC,
+  NIGHT_ATTENDANCE_QUALIFIED_TOPIC,
+  PUZZLE_PUBLISHED_SCORING_TOPIC,
   rankFinalStandings,
   SEASON_CLOSING_TOPIC,
   type AuthorizationContext,
@@ -116,6 +120,35 @@ export async function snapshotAndEnqueueClosing(
   input: SeasonClosingInput,
   actorMembershipId: string,
 ): Promise<readonly RankedSeasonStanding[]> {
+  // The Season lock excludes producers. A live game can queue attendance before the
+  // dispatcher marks the game sent, so check both generations in one statement.
+  const pending = await client.query<{ failed: boolean }>(
+    `select e.failed_at is not null as failed
+       from outbox_events e
+      where e.house_id = $1 and e.sent_at is null and e.created_at <= $3
+        and ((e.topic = $4 and exists (
+               select 1 from games g
+                where g.id=e.aggregate_id and g.house_id=e.house_id and g.season_id=$2
+             ))
+          or (e.topic in ($5, $6) and e.payload->>'seasonId' = ($2::uuid)::text))
+      order by failed desc limit 1`,
+    [
+      context.houseId,
+      input.seasonId,
+      input.closingAt,
+      GAME_COMPLETED_SCORING_TOPIC,
+      NIGHT_ATTENDANCE_QUALIFIED_TOPIC,
+      PUZZLE_PUBLISHED_SCORING_TOPIC,
+    ],
+  );
+  if (pending.rows[0]) {
+    throw new DomainError(
+      'conflict',
+      pending.rows[0].failed
+        ? 'Scoring failed. Check the scoring worker before closing this Season.'
+        : 'Scores are still pending. Try closing this Season again in a moment.',
+    );
+  }
   const standings = await ledgerTotals(client, context.houseId, input.seasonId, input.closingAt);
   for (const standing of standings) {
     await client.query(
