@@ -55,19 +55,17 @@ async function lockAuthorizedNight(
     : `(m.role in ('owner', 'steward') or n.host_membership_id = m.id)`;
   const result = await client.query<NightRow>(
     `select ${nightViewColumns}, m.id::text as actor_membership_id
-       from house_nights n
+       from seasons s
+       join house_nights n on n.season_id = s.id and n.house_id = s.house_id
        join houses h on h.id = n.house_id and h.status = 'active'
-       join seasons s
-         on s.id = n.season_id and s.house_id = n.house_id
-        and s.state in ('active', 'closing')
        join memberships m
          on m.house_id = n.house_id
         and m.user_id = $3
         and m.status = 'active'
         and ${rolePredicate}
        ${nightRsvpJoin}
-      where n.id = $1 and n.house_id = $2
-      for update of n`,
+      where n.id = $1 and n.house_id = $2 and s.state = 'active'
+      for share of s for update of n`,
     [nightId, context.houseId, context.viewerId],
   );
   const row = result.rows[0];
@@ -141,7 +139,18 @@ export class PgNightLifecycleRepository
   }
 
   async end(context: AuthorizationContext, input: NightEndInput): Promise<NightLifecycleResult> {
-    return transaction(this.database, (client) => applyLifecycle(client, context, input, 'end'));
+    return transaction(this.database, async (client) => {
+      // Keep new joins out while locking the open intervals' Members in scoring order.
+      await client.query('select id from houses where id=$1 for no key update', [context.houseId]);
+      await client.query(
+        `select m.id from memberships m
+           join night_attendance a on a.membership_id=m.id and a.house_id=m.house_id
+          where a.house_id=$1 and a.night_id=$2 and a.current_joined_at is not null
+          order by m.id for share of m`,
+        [context.houseId, input.nightId],
+      );
+      return applyLifecycle(client, context, input, 'end');
+    });
   }
 
   async assignHost(
@@ -149,17 +158,17 @@ export class PgNightLifecycleRepository
     input: AssignNightHostInput,
   ): Promise<NightLifecycleResult> {
     return transaction(this.database, async (client) => {
+      const host = await client.query<{ id: unknown }>(
+        `select id::text
+           from memberships
+          where id = $1 and house_id = $2 and status = 'active' for share`,
+        [input.hostMembershipId, context.houseId],
+      );
       const row = await lockAuthorizedNight(client, context, input.nightId, true);
       const previous = parseNight(row);
       if (previous.state === 'cancelled' || previous.state === 'ended') {
         throw new DomainError('conflict', 'Only a scheduled or live Night can receive a host');
       }
-      const host = await client.query<{ id: unknown }>(
-        `select id::text
-           from memberships
-          where id = $1 and house_id = $2 and status = 'active'`,
-        [input.hostMembershipId, context.houseId],
-      );
       if (host.rows[0] === undefined) {
         throw new DomainError('validation_failed', 'Night host must be an active House Member');
       }

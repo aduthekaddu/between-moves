@@ -23,9 +23,10 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { enqueueOutboxEvent } from './enqueue-outbox-event';
 import { asRetryableTransactionError } from './pg-transaction-error';
 
-interface AuthorizedNightRow {
-  readonly season_id: string;
-  readonly membership_id: string;
+interface AttendanceScope {
+  readonly state: 'live' | 'ended';
+  readonly seasonId: string;
+  readonly membershipId: string;
 }
 
 interface AttendanceRow extends QueryResultRow {
@@ -109,44 +110,61 @@ const attendanceColumns = `a.id::text, a.house_id::text, a.night_id::text,
   a.first_joined_at, a.current_joined_at, a.last_left_at, a.accumulated_seconds,
   a.qualified_at, a.qualification_reason`;
 
-async function authorizedLiveNight(
+async function lockAttendanceScope(
   client: PoolClient,
-  context: AuthorizationContext,
+  houseId: string,
   nightId: string,
-): Promise<AuthorizedNightRow> {
-  const membership = await client.query<{ membership_id: unknown }>(
-    `select m.id::text as membership_id
-       from memberships m
-       join houses h on h.id = m.house_id and h.status = 'active'
-      where m.house_id = $1 and m.user_id = $2 and m.status = 'active'
-      for share of m`,
-    [context.houseId, context.viewerId],
+  actor: { viewerId: string } | { membershipId: string },
+): Promise<AttendanceScope | undefined> {
+  // End locks the House before listing open intervals. Membership changes also lock it first.
+  const house = await client.query(
+    "select id from houses where id=$1 and status='active' for share",
+    [houseId],
   );
-  const membershipRow = membership.rows[0];
-  if (membershipRow === undefined) throw new DomainError('not_found', 'Live Night is unavailable');
-  const membershipId = stringValue(membershipRow.membership_id, 'membership id');
-
-  const season = await client.query<{ season_id: unknown }>(
-    `select id::text as season_id
-       from seasons
-      where house_id = $1 and state = 'active'
+  if (house.rowCount === 0) return undefined;
+  const membership = await client.query<{ id: unknown }>(
+    `select id from memberships
+      where house_id = $1 and status = 'active'
+        and ${'viewerId' in actor ? 'user_id' : 'id'} = $2
       for share`,
-    [context.houseId],
+    [houseId, 'viewerId' in actor ? actor.viewerId : actor.membershipId],
   );
-  const seasonRow = season.rows[0];
-  if (seasonRow === undefined) throw new DomainError('not_found', 'Live Night is unavailable');
-  const seasonId = stringValue(seasonRow.season_id, 'Season id');
+  if (!membership.rows[0]) return undefined;
+  const membershipId = stringValue(membership.rows[0].id, 'membership id');
 
-  const night = await client.query(
-    `select 1
-       from house_nights
-      where id = $1 and house_id = $2 and season_id = $3 and state = 'live'
+  const season = await client.query<{ id: unknown }>(
+    "select id from seasons where house_id = $1 and state = 'active' for share",
+    [houseId],
+  );
+  if (!season.rows[0]) return undefined;
+  const seasonId = stringValue(season.rows[0].id, 'Season id');
+
+  const night = await client.query<{ state: unknown }>(
+    `select state from house_nights
+      where id = $1 and house_id = $2 and season_id = $3
       for share`,
-    [nightId, context.houseId, seasonId],
+    [nightId, houseId, seasonId],
   );
-  if (night.rowCount !== 1) throw new DomainError('not_found', 'Live Night is unavailable');
+  const state = night.rows[0]?.state;
+  if (state !== 'live' && state !== 'ended') return undefined;
+  return { state, seasonId, membershipId };
+}
 
-  return { season_id: seasonId, membership_id: membershipId };
+async function lockAttendance(
+  client: PoolClient,
+  houseId: string,
+  nightId: string,
+  membershipId: string,
+): Promise<AttendanceRow | undefined> {
+  const result = await client.query<AttendanceRow>(
+    `select ${attendanceColumns}
+       from night_attendance a
+       join house_nights n on n.id = a.night_id and n.house_id = a.house_id
+      where a.night_id = $1 and a.house_id = $2 and a.membership_id = $3
+      for update of a`,
+    [nightId, houseId, membershipId],
+  );
+  return result.rows[0];
 }
 
 function assertValidInstant(value: Date): void {
@@ -386,9 +404,10 @@ export class PgNightAttendanceRepository
   ): Promise<NightAttendanceJoinResult> {
     assertValidInstant(input.joinedAt);
     return transaction(this.database, async (client) => {
-      const authorized = await authorizedLiveNight(client, context, input.nightId);
-      const membershipId = authorized.membership_id;
-      const seasonId = authorized.season_id;
+      const authorized = await lockAttendanceScope(client, context.houseId, input.nightId, context);
+      if (authorized?.state !== 'live')
+        throw new DomainError('not_found', 'Live Night is unavailable');
+      const { membershipId, seasonId } = authorized;
       const upserted = await client.query<AttendanceRow>(
         `insert into night_attendance
            (id, house_id, night_id, membership_id, first_joined_at,
@@ -454,20 +473,9 @@ export class PgNightAttendanceRepository
   ): Promise<NightAttendanceLeaveResult | null> {
     assertValidInstant(input.leftAt);
     return transaction(this.database, async (client) => {
-      const locked = await client.query<AttendanceRow>(
-        `select ${attendanceColumns}
-           from night_attendance a
-           join house_nights n on n.id = a.night_id and n.house_id = a.house_id
-           join memberships m
-             on m.id = a.membership_id
-            and m.house_id = a.house_id
-            and m.user_id = $3
-            and m.status = 'active'
-          where a.night_id = $1 and a.house_id = $2
-          for update of a`,
-        [input.nightId, context.houseId, context.viewerId],
-      );
-      const row = locked.rows[0];
+      const scope = await lockAttendanceScope(client, context.houseId, input.nightId, context);
+      if (!scope) return null;
+      const row = await lockAttendance(client, context.houseId, input.nightId, scope.membershipId);
       if (row === undefined) return null;
       const attendance = parseAttendance(row);
       if (attendance.currentJoinedAt === null) {
@@ -539,23 +547,11 @@ export class PgNightAttendanceRepository
   async qualify(input: QualifyNightAttendanceInput): Promise<NightAttendanceLeaveResult | null> {
     assertValidInstant(input.qualifiedAt);
     return transaction(this.database, async (client) => {
-      const lockEligible = () =>
-        client.query<AttendanceRow>(
-          `select ${attendanceColumns}
-             from night_attendance a
-             join house_nights n on n.id = a.night_id and n.house_id = a.house_id
-             join seasons s
-               on s.id = n.season_id and s.house_id = n.house_id and s.state = 'active'
-             join memberships m
-               on m.id = a.membership_id and m.house_id = a.house_id and m.status = 'active'
-            where a.night_id = $1 and a.house_id = $2 and a.membership_id = $3
-              and n.state in ('live', 'ended')
-            for update of a`,
-          [input.nightId, input.houseId, input.membershipId],
-        );
-      let locked = await lockEligible();
+      const { houseId, nightId, membershipId } = input;
+      if (!(await lockAttendanceScope(client, houseId, nightId, { membershipId }))) return null;
+      let row = await lockAttendance(client, houseId, nightId, membershipId);
       if (
-        locked.rows[0] === undefined &&
+        row === undefined &&
         input.reason === 'completed_live_game' &&
         input.attendanceId !== undefined
       ) {
@@ -564,20 +560,12 @@ export class PgNightAttendanceRepository
           `insert into night_attendance
              (id, house_id, night_id, membership_id, first_joined_at, current_joined_at,
               accumulated_seconds, created_at, updated_at)
-           select $1, n.house_id, n.id, m.id, $5, null, 0, $5, $5
-             from house_nights n
-             join houses h on h.id = n.house_id and h.status = 'active'
-             join seasons s
-               on s.id = n.season_id and s.house_id = n.house_id and s.state = 'active'
-             join memberships m
-               on m.id = $4 and m.house_id = n.house_id and m.status = 'active'
-            where n.id = $2 and n.house_id = $3 and n.state in ('live', 'ended')
+           values ($1, $2, $3, $4, $5, null, 0, $5, $5)
            on conflict (night_id, membership_id) do nothing`,
-          [input.attendanceId, input.nightId, input.houseId, input.membershipId, input.qualifiedAt],
+          [input.attendanceId, houseId, nightId, membershipId, input.qualifiedAt],
         );
-        locked = await lockEligible();
+        row = await lockAttendance(client, houseId, nightId, membershipId);
       }
-      const row = locked.rows[0];
       if (row === undefined) return null;
       const attendance = parseAttendance(row);
       if (attendance.qualifiedAt !== null) {

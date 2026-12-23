@@ -102,13 +102,20 @@ export class PgHousePuzzleRepository {
         actor_id: string;
         display_name: string;
       }>(
-        `select c.game_id::text, c.season_id::text, c.position_fen,
-                actor.id::text as actor_id, person.display_name
+        `with publisher as materialized (
+           select m.id, person.display_name
+             from memberships m
+             join users person on person.id=m.user_id
+            where m.house_id=$2 and m.user_id=$3 and m.status='active'
+            for share of m
+         )
+         select c.game_id::text, c.season_id::text, c.position_fen,
+                publisher.id::text as actor_id, publisher.display_name
            from puzzle_candidates c
+           cross join publisher
            join seasons s on s.id=c.season_id and s.house_id=c.house_id and s.state='active'
-           join memberships actor on actor.house_id=c.house_id and actor.user_id=$3 and actor.status='active'
-           join users person on person.id=actor.user_id
           where c.id=$1 and c.house_id=$2 and c.state='pending'
+          for share of s
           for update of c`,
         [input.candidateId, context.houseId, context.viewerId],
       );
