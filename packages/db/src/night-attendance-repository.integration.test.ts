@@ -807,4 +807,168 @@ describe('PostgreSQL Between Moves Night attendance', () => {
     expect(scoring.rows).toEqual([{ count: 1 }]);
     expect(rows.rows).toEqual([{ count: 1 }]);
   });
+
+  it('[BM-036] clamps skewed join, leave, and duration qualification timestamps', async () => {
+    const repository = new PgNightAttendanceRepository(database);
+    const context = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.nonOwner.userId,
+    });
+    const earlierLeave = new Date(startedAt.getTime() - 500);
+    const earlierRejoin = new Date(startedAt.getTime() - 1_000);
+
+    await repository.join(context, {
+      attendanceId: id(950),
+      eventId: id(951),
+      nightId: nightIds[0],
+      joinedAt: startedAt,
+    });
+    await expect(
+      repository.leave(context, {
+        nightId: nightIds[0],
+        eventId: id(952),
+        scoringEventId: id(953),
+        leftAt: earlierLeave,
+      }),
+    ).resolves.toMatchObject({
+      leftNow: true,
+      lastLeftAt: startedAt,
+      accumulatedSeconds: 0,
+      scoringEventEmitted: false,
+    });
+    await expect(
+      repository.join(context, {
+        attendanceId: id(954),
+        eventId: id(955),
+        nightId: nightIds[0],
+        joinedAt: earlierRejoin,
+      }),
+    ).resolves.toMatchObject({
+      joinedNow: true,
+      firstJoinedAt: startedAt,
+      currentJoinedAt: startedAt,
+    });
+    await expect(
+      repository.qualify({
+        houseId: world.first.houseId,
+        nightId: nightIds[0],
+        membershipId: world.first.nonOwner.membershipId,
+        scoringEventId: id(956),
+        qualifiedAt: earlierRejoin,
+        reason: 'duration',
+      }),
+    ).resolves.toMatchObject({
+      scoringEventEmitted: false,
+      accumulatedSeconds: 0,
+    });
+  });
+
+  it('[BM-036] clamps skewed rejoin to last_left_at so prior attendance time is not counted twice', async () => {
+    const repository = new PgNightAttendanceRepository(database);
+    const context = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.nonOwner.userId,
+    });
+    const firstLeaveAt = new Date(startedAt.getTime() + 8 * 60_000);
+    const skewedRejoinAt = new Date(startedAt.getTime() - 60_000);
+    const secondLeaveAt = new Date(startedAt.getTime() + 9 * 60_000);
+
+    await repository.join(context, {
+      attendanceId: id(960),
+      eventId: id(961),
+      nightId: nightIds[0],
+      joinedAt: startedAt,
+    });
+    await expect(
+      repository.leave(context, {
+        nightId: nightIds[0],
+        eventId: id(962),
+        scoringEventId: id(963),
+        leftAt: firstLeaveAt,
+      }),
+    ).resolves.toMatchObject({
+      leftNow: true,
+      lastLeftAt: firstLeaveAt,
+      accumulatedSeconds: 480,
+      scoringEventEmitted: false,
+    });
+    await expect(
+      repository.join(context, {
+        attendanceId: id(964),
+        eventId: id(965),
+        nightId: nightIds[0],
+        joinedAt: skewedRejoinAt,
+      }),
+    ).resolves.toMatchObject({
+      joinedNow: true,
+      firstJoinedAt: startedAt,
+      currentJoinedAt: firstLeaveAt,
+    });
+    await expect(
+      repository.leave(context, {
+        nightId: nightIds[0],
+        eventId: id(966),
+        scoringEventId: id(967),
+        leftAt: secondLeaveAt,
+      }),
+    ).resolves.toMatchObject({
+      leftNow: true,
+      lastLeftAt: secondLeaveAt,
+      accumulatedSeconds: 540,
+      qualifiedAt: null,
+      scoringEventEmitted: false,
+    });
+  });
+
+  it('[BM-036] locks memberships before seasons on Night join to match Season scoring', async () => {
+    const repository = new PgNightAttendanceRepository(database);
+    const context = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.nonOwner.userId,
+    });
+    const blocker = await database.connect();
+    try {
+      const pidResult = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const blockerPid = pidResult.rows[0]!.pid;
+      await blocker.query('begin');
+      await blocker.query('select id from memberships where id = $1 for update', [
+        world.first.nonOwner.membershipId,
+      ]);
+
+      const joinOutcome = repository
+        .join(context, {
+          attendanceId: id(957),
+          eventId: id(958),
+          nightId: nightIds[0],
+          joinedAt: startedAt,
+        })
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+
+      let blocked = false;
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await database.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [blockerPid],
+        );
+        if (waiting.rowCount !== 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+
+      await blocker.query('select 1 from seasons where id = $1 for update', [seasonId]);
+      await blocker.query('commit');
+
+      expect(await joinOutcome).toMatchObject({ value: { joinedNow: true } });
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+    }
+  });
 });

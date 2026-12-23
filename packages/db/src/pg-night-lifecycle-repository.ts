@@ -86,7 +86,10 @@ async function applyLifecycle(
   const endedAt = event === 'end' ? input.at : previous.endedAt;
   const updated = await client.query<NightRow>(
     `update house_nights
-        set state = $3, started_at = $4, ended_at = $5, updated_at = $6
+        set state = $3,
+            started_at = $4,
+            ended_at = case when $3 = 'ended' then greatest($5::timestamptz, started_at) else $5 end,
+            updated_at = case when $3 = 'ended' then greatest($6::timestamptz, started_at) else $6 end
       where id = $1 and house_id = $2
     returning id::text, house_id::text, season_id::text, scheduled_start, scheduled_end,
               state, host_membership_id::text, started_at, ended_at`,
@@ -97,12 +100,13 @@ async function applyLifecycle(
     viewer_is_host: previous.viewerIsHost,
     viewer_rsvp: previous.viewerRsvp,
   });
+  const effectiveAt = event === 'end' && night.endedAt !== null ? night.endedAt : input.at;
   if (event === 'end' && 'settlementIds' in input) {
     // [BM-036] nobody stays at the table after the Night: close every open interval now
     await settleNightAttendance(client, {
       houseId: context.houseId,
       nightId: input.nightId,
-      endedAt: input.at,
+      endedAt: effectiveAt,
       ids: input.settlementIds,
     });
   }
@@ -113,9 +117,9 @@ async function applyLifecycle(
       aggregateId: input.nightId,
       sequence: event === 'start' ? 1n : 2n,
       houseId: context.houseId,
-      payload: { nightId: input.nightId, at: input.at.toISOString() },
-      availableAt: input.at,
-      occurredAt: input.at,
+      payload: { nightId: input.nightId, at: effectiveAt.toISOString() },
+      availableAt: effectiveAt,
+      occurredAt: effectiveAt,
     },
     client,
   );

@@ -21,11 +21,12 @@ import {
 } from '@between-moves/domain';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { enqueueOutboxEvent } from './enqueue-outbox-event';
+import { asRetryableTransactionError } from './pg-transaction-error';
 
-interface AuthorizedNightRow extends QueryResultRow {
-  readonly state: unknown;
-  readonly season_id: unknown;
-  readonly membership_id: unknown;
+interface AttendanceScope {
+  readonly state: 'live' | 'ended';
+  readonly seasonId: string;
+  readonly membershipId: string;
 }
 
 interface AttendanceRow extends QueryResultRow {
@@ -98,7 +99,7 @@ async function transaction<T>(database: Pool, operation: (client: PoolClient) =>
     return result;
   } catch (error) {
     await client.query('rollback').catch(() => undefined);
-    throw error;
+    throw asRetryableTransactionError(error, 'Night attendance transaction must be retried');
   } finally {
     client.release();
   }
@@ -114,30 +115,39 @@ async function lockAttendanceScope(
   houseId: string,
   nightId: string,
   actor: { viewerId: string } | { membershipId: string },
-): Promise<AuthorizedNightRow | undefined> {
+): Promise<AttendanceScope | undefined> {
   // End locks the House before listing open intervals. Membership changes also lock it first.
   const house = await client.query(
     "select id from houses where id=$1 and status='active' for share",
     [houseId],
   );
   if (house.rowCount === 0) return undefined;
-  const result = await client.query<AuthorizedNightRow>(
-    `with participant as materialized (
-       select id from memberships
-        where house_id = $2 and status = 'active'
-          and ${'viewerId' in actor ? 'user_id' : 'id'} = $3
-        for share
-     )
-     select n.state, s.id::text as season_id, m.id::text as membership_id
-       from seasons s
-       join house_nights n on n.season_id = s.id and n.house_id = s.house_id
-       cross join participant m
-      where n.id = $1 and s.house_id = $2 and s.state = 'active'
-        and n.state in ('live', 'ended')
-      for share of s, n`,
-    [nightId, houseId, 'viewerId' in actor ? actor.viewerId : actor.membershipId],
+  const membership = await client.query<{ id: unknown }>(
+    `select id from memberships
+      where house_id = $1 and status = 'active'
+        and ${'viewerId' in actor ? 'user_id' : 'id'} = $2
+      for share`,
+    [houseId, 'viewerId' in actor ? actor.viewerId : actor.membershipId],
   );
-  return result.rows[0];
+  if (!membership.rows[0]) return undefined;
+  const membershipId = stringValue(membership.rows[0].id, 'membership id');
+
+  const season = await client.query<{ id: unknown }>(
+    "select id from seasons where house_id = $1 and state = 'active' for share",
+    [houseId],
+  );
+  if (!season.rows[0]) return undefined;
+  const seasonId = stringValue(season.rows[0].id, 'Season id');
+
+  const night = await client.query<{ state: unknown }>(
+    `select state from house_nights
+      where id = $1 and house_id = $2 and season_id = $3
+      for share`,
+    [nightId, houseId, seasonId],
+  );
+  const state = night.rows[0]?.state;
+  if (state !== 'live' && state !== 'ended') return undefined;
+  return { state, seasonId, membershipId };
 }
 
 async function lockAttendance(
@@ -283,11 +293,12 @@ export async function settleNightAttendance(
     const updated = await client.query<AttendanceRow>(
       `update night_attendance a
           set current_joined_at = null,
-              last_left_at = $3,
+              last_left_at = greatest($3::timestamptz, first_joined_at, current_joined_at),
               accumulated_seconds = $4,
-              qualified_at = case when $5 then $3 else qualified_at end,
+              qualified_at = case when $5 then greatest($3::timestamptz, first_joined_at, current_joined_at)
+                                  else qualified_at end,
               qualification_reason = case when $5 then 'duration' else qualification_reason end,
-              updated_at = $3
+              updated_at = greatest($3::timestamptz, first_joined_at, current_joined_at, updated_at)
         where a.id = $1 and a.house_id = $2
       returning a.id::text, a.house_id::text, a.night_id::text,
                 $6::text as season_id, a.membership_id::text,
@@ -303,6 +314,7 @@ export async function settleNightAttendance(
       ],
     );
     const result = parseAttendance(attendanceRow(updated.rows, 'settlement'));
+    const recordedLeftAt = result.lastLeftAt ?? leftAt;
     await insertAttendanceEvent(client, {
       eventId: input.ids.generate(),
       houseId: result.houseId,
@@ -310,12 +322,16 @@ export async function settleNightAttendance(
       nightId: result.nightId,
       membershipId: result.membershipId,
       kind: 'leave',
-      occurredAt: leftAt,
+      occurredAt: recordedLeftAt,
     });
     if (qualifiedNow) {
       await enqueueQualificationEvent(
         result,
-        { scoringEventId: input.ids.generate(), qualifiedAt: leftAt, reason: 'duration' },
+        {
+          scoringEventId: input.ids.generate(),
+          qualifiedAt: result.qualifiedAt ?? recordedLeftAt,
+          reason: 'duration',
+        },
         client,
       );
       qualified += 1;
@@ -391,16 +407,24 @@ export class PgNightAttendanceRepository
       const authorized = await lockAttendanceScope(client, context.houseId, input.nightId, context);
       if (authorized?.state !== 'live')
         throw new DomainError('not_found', 'Live Night is unavailable');
-      const membershipId = stringValue(authorized.membership_id, 'membership id');
-      const seasonId = stringValue(authorized.season_id, 'Season id');
+      const { membershipId, seasonId } = authorized;
       const upserted = await client.query<AttendanceRow>(
         `insert into night_attendance
            (id, house_id, night_id, membership_id, first_joined_at,
             current_joined_at, accumulated_seconds, created_at, updated_at)
          values ($1, $2, $3, $4, $5, $5, 0, $5, $5)
          on conflict (night_id, membership_id) do update
-           set current_joined_at = excluded.current_joined_at,
-               updated_at = excluded.updated_at
+           set current_joined_at = greatest(
+                 excluded.current_joined_at,
+                 night_attendance.first_joined_at,
+                 coalesce(night_attendance.last_left_at, night_attendance.first_joined_at)
+               ),
+               updated_at = greatest(
+                 excluded.updated_at,
+                 night_attendance.first_joined_at,
+                 coalesce(night_attendance.last_left_at, night_attendance.first_joined_at),
+                 night_attendance.updated_at
+               )
          where night_attendance.current_joined_at is null
          returning id::text, house_id::text, night_id::text, $6::text as season_id,
                    membership_id::text, first_joined_at, current_joined_at,
@@ -436,7 +460,7 @@ export class PgNightAttendanceRepository
           nightId: attendance.nightId,
           membershipId: attendance.membershipId,
           kind: 'join',
-          occurredAt: input.joinedAt,
+          occurredAt: attendance.currentJoinedAt ?? input.joinedAt,
         });
       }
       return { ...attendance, joinedNow };
@@ -451,21 +475,18 @@ export class PgNightAttendanceRepository
     return transaction(this.database, async (client) => {
       const scope = await lockAttendanceScope(client, context.houseId, input.nightId, context);
       if (!scope) return null;
-      const row = await lockAttendance(
-        client,
-        context.houseId,
-        input.nightId,
-        stringValue(scope.membership_id, 'membership id'),
-      );
+      const row = await lockAttendance(client, context.houseId, input.nightId, scope.membershipId);
       if (row === undefined) return null;
       const attendance = parseAttendance(row);
       if (attendance.currentJoinedAt === null) {
         return { ...attendance, leftNow: false, scoringEventEmitted: false, sourceKey: null };
       }
+      const leftAt =
+        input.leftAt < attendance.currentJoinedAt ? attendance.currentJoinedAt : input.leftAt;
       const accumulatedSeconds = accumulatedAttendanceSeconds({
         accumulatedSeconds: attendance.accumulatedSeconds,
         currentJoinedAt: attendance.currentJoinedAt,
-        at: input.leftAt,
+        at: leftAt,
       });
       const qualifiedNow = crossedAttendanceDurationThreshold({
         alreadyQualified: attendance.qualifiedAt !== null,
@@ -475,11 +496,12 @@ export class PgNightAttendanceRepository
       const updated = await client.query<AttendanceRow>(
         `update night_attendance a
             set current_joined_at = null,
-                last_left_at = $3,
+                last_left_at = greatest($3::timestamptz, first_joined_at, current_joined_at),
                 accumulated_seconds = $4,
-                qualified_at = case when $5 then $3 else qualified_at end,
+                qualified_at = case when $5 then greatest($3::timestamptz, first_joined_at, current_joined_at)
+                                    else qualified_at end,
                 qualification_reason = case when $5 then 'duration' else qualification_reason end,
-                updated_at = $3
+                updated_at = greatest($3::timestamptz, first_joined_at, current_joined_at, updated_at)
           where a.id = $1 and a.house_id = $2
         returning a.id::text, a.house_id::text, a.night_id::text,
                   $6::text as season_id, a.membership_id::text,
@@ -488,13 +510,14 @@ export class PgNightAttendanceRepository
         [
           attendance.attendanceId,
           context.houseId,
-          input.leftAt,
+          leftAt,
           accumulatedSeconds,
           qualifiedNow,
           attendance.seasonId,
         ],
       );
       const result = parseAttendance(attendanceRow(updated.rows, 'leave'));
+      const recordedLeftAt = result.lastLeftAt ?? leftAt;
       await insertAttendanceEvent(client, {
         eventId: input.eventId,
         houseId: result.houseId,
@@ -502,7 +525,7 @@ export class PgNightAttendanceRepository
         nightId: result.nightId,
         membershipId: result.membershipId,
         kind: 'leave',
-        occurredAt: input.leftAt,
+        occurredAt: recordedLeftAt,
       });
       if (!qualifiedNow) {
         return { ...result, leftNow: true, scoringEventEmitted: false, sourceKey: null };
@@ -510,7 +533,11 @@ export class PgNightAttendanceRepository
 
       const sourceKey = await enqueueQualificationEvent(
         result,
-        { scoringEventId: input.scoringEventId, qualifiedAt: input.leftAt, reason: 'duration' },
+        {
+          scoringEventId: input.scoringEventId,
+          qualifiedAt: result.qualifiedAt ?? recordedLeftAt,
+          reason: 'duration',
+        },
         client,
       );
       return { ...result, leftNow: true, scoringEventEmitted: true, sourceKey };
@@ -552,7 +579,9 @@ export class PgNightAttendanceRepository
             : input.qualifiedAt;
         const updated = await client.query<AttendanceRow>(
           `update night_attendance a
-              set qualified_at = $3, qualification_reason = 'completed_live_game', updated_at = $3
+              set qualified_at = greatest($3::timestamptz, first_joined_at),
+                  qualification_reason = 'completed_live_game',
+                  updated_at = greatest($3::timestamptz, first_joined_at, updated_at)
             where a.id = $1 and a.house_id = $2
           returning a.id::text, a.house_id::text, a.night_id::text,
                     $4::text as season_id, a.membership_id::text,
@@ -563,15 +592,24 @@ export class PgNightAttendanceRepository
         const result = parseAttendance(attendanceRow(updated.rows, 'qualify'));
         const sourceKey = await enqueueQualificationEvent(
           result,
-          { scoringEventId: input.scoringEventId, qualifiedAt, reason: input.reason },
+          {
+            scoringEventId: input.scoringEventId,
+            qualifiedAt: result.qualifiedAt ?? qualifiedAt,
+            reason: input.reason,
+          },
           client,
         );
         return { ...result, leftNow: false, scoringEventEmitted: true, sourceKey };
       }
+      const floor =
+        attendance.currentJoinedAt !== null && attendance.currentJoinedAt > attendance.firstJoinedAt
+          ? attendance.currentJoinedAt
+          : attendance.firstJoinedAt;
+      const qualifiedAt = input.qualifiedAt < floor ? floor : input.qualifiedAt;
       const effectiveSeconds = accumulatedAttendanceSeconds({
         accumulatedSeconds: attendance.accumulatedSeconds,
         currentJoinedAt: attendance.currentJoinedAt,
-        at: input.qualifiedAt,
+        at: qualifiedAt,
       });
       if (
         input.reason === 'duration' &&
@@ -586,13 +624,14 @@ export class PgNightAttendanceRepository
 
       const updated = await client.query<AttendanceRow>(
         `update night_attendance a
-            set qualified_at = $3,
+            set qualified_at = greatest($3::timestamptz, first_joined_at),
                 qualification_reason = $4,
                 accumulated_seconds = case when $4 = 'duration' then $6
                                            else accumulated_seconds end,
                 current_joined_at = case when $4 = 'duration' and current_joined_at is not null
-                                         then $3 else current_joined_at end,
-                updated_at = $3
+                                         then greatest($3::timestamptz, first_joined_at, current_joined_at)
+                                         else current_joined_at end,
+                updated_at = greatest($3::timestamptz, first_joined_at, updated_at)
           where a.id = $1 and a.house_id = $2
         returning a.id::text, a.house_id::text, a.night_id::text,
                   $5::text as season_id, a.membership_id::text,
@@ -601,14 +640,22 @@ export class PgNightAttendanceRepository
         [
           attendance.attendanceId,
           attendance.houseId,
-          input.qualifiedAt,
+          qualifiedAt,
           input.reason,
           attendance.seasonId,
           effectiveSeconds,
         ],
       );
       const result = parseAttendance(attendanceRow(updated.rows, 'qualify'));
-      const sourceKey = await enqueueQualificationEvent(result, input, client);
+      const sourceKey = await enqueueQualificationEvent(
+        result,
+        {
+          scoringEventId: input.scoringEventId,
+          qualifiedAt: result.qualifiedAt ?? qualifiedAt,
+          reason: input.reason,
+        },
+        client,
+      );
       return { ...result, leftNow: false, scoringEventEmitted: true, sourceKey };
     });
   }

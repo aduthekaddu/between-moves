@@ -230,4 +230,43 @@ describe('PostgreSQL Game seat acceptance repository', () => {
       rows: [{ turn_started_at: activatedAt, white_clock_ms: 300_000, black_clock_ms: 300_000 }],
     });
   });
+
+  it('[BM-023] locks games before open_seats on accept', async () => {
+    await creation.create(context(world, 'creator'), creationInput());
+    const blocker = await database.connect();
+    try {
+      const pidResult = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const blockerPid = pidResult.rows[0]!.pid;
+      await blocker.query('begin');
+      await blocker.query('select id from games where id = $1 for update', [gameId]);
+
+      const acceptOutcome = acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+
+      let blocked = false;
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await database.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [blockerPid],
+        );
+        if (waiting.rowCount !== 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+
+      await blocker.query('select id from open_seats where game_id = $1 for update', [gameId]);
+      await blocker.query('commit');
+
+      expect(await acceptOutcome).toMatchObject({ value: { state: 'active' } });
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+    }
+  });
 });
