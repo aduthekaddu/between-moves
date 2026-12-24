@@ -38,9 +38,19 @@ describe('Realtime token contract', () => {
     ).toBe(false);
   });
 
+  it.each(['rootKey', 'ServerKey fan', 'REALTIME_SERVER_KEY'])(
+    'allows %s as a display name',
+    (displayName) => {
+      const payload = { ...valid, presence: { ...valid.presence, displayName } };
+      expect(realtimeTokenHidesRootKey(payload, rootKey)).toBe(true);
+    },
+  );
+
   it('[BM-037] treats the provider root key as absent from any client payload', () => {
     expect(realtimeTokenHidesRootKey(valid, rootKey)).toBe(true);
     expect(realtimeTokenHidesRootKey({ ...valid, publicKey: rootKey }, rootKey)).toBe(false);
+    expect(realtimeTokenHidesRootKey({ ...valid, rootKey: 'x' }, rootKey)).toBe(false);
+    expect(realtimeTokenHidesRootKey({ values: [`prefix-${rootKey}`] }, rootKey)).toBe(false);
     expect(realtimeTokenHidesRootKey({ nested: { serverKey: 'x' } }, rootKey)).toBe(false);
   });
 });

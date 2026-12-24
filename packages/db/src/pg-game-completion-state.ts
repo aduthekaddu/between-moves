@@ -18,6 +18,10 @@ export interface LockedGameRow extends QueryResultRow {
   readonly state: unknown;
   readonly white_membership_id: unknown;
   readonly black_membership_id: unknown;
+  readonly mode: unknown;
+  readonly white_clock_ms: unknown;
+  readonly black_clock_ms: unknown;
+  readonly turn_started_at: unknown;
   readonly current_fen: unknown;
   readonly current_ply: unknown;
   readonly side_to_move: unknown;
@@ -186,6 +190,7 @@ export async function loadGame(
   const result = await client.query<LockedGameRow>(
     `select actor.id::text as actor_membership_id, g.season_id::text, g.state,
             g.white_membership_id::text, g.black_membership_id::text,
+            g.mode, g.white_clock_ms, g.black_clock_ms, g.turn_started_at,
             g.current_fen, g.current_ply, g.side_to_move, g.version,
             g.outbox_sequence::text,
             g.result, g.result_reason, g.completed_at,
@@ -208,6 +213,9 @@ export function seated(row: LockedGameRow) {
   const black = nullableText(row.black_membership_id, 'black membership id');
   if (actor !== white && actor !== black) {
     throw new AuthorizationDeniedError('Only a seated Member can change a Game result');
+  }
+  if (row.state === 'waiting' || row.state === 'cancelled') {
+    throw new DomainError('conflict', 'Game is not active');
   }
   if (white === null || black === null) throw new Error('Active Game must have two seats');
   return { actor, white, black };
