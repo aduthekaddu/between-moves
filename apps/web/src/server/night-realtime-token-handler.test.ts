@@ -23,7 +23,7 @@ const serverKey = 'realtime-test-server-key';
 const viewer: AuthenticatedViewer = {
   kind: 'authenticated',
   userId: '01941f29-7c00-7000-8000-000000000101',
-  displayName: 'Ada',
+  displayName: 'rootKey fan',
   imageUrl: null,
 };
 
