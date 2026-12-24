@@ -4,6 +4,8 @@ import {
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   MoveConflictError,
   RetryableTransactionError,
+  advanceLiveClock,
+  flagResult,
   type AuthorizationContext,
   type CompletedGameResult,
   type DrawGameInput,
@@ -35,31 +37,56 @@ async function finish(
   context: AuthorizationContext,
   input: GameCompletionInput,
   game: LockedGameRow,
-  result: CompletedGameResult,
-  reason: 'resign' | 'agreement',
+  requestedResult: CompletedGameResult,
+  requestedReason: 'resign' | 'agreement',
 ): Promise<GameLifecycleResult> {
+  const turn = side(game.side_to_move);
+  let clock = null;
+  if (game.mode === 'live') {
+    if (!(game.turn_started_at instanceof Date))
+      throw new Error('Invalid live Game turn timestamp');
+    clock = advanceLiveClock(
+      {
+        whiteMs: integer(game.white_clock_ms, 'white clock'),
+        blackMs: integer(game.black_clock_ms, 'black clock'),
+        turnStartedAt: game.turn_started_at,
+      },
+      turn,
+      input.completedAt,
+      0,
+      false,
+    );
+  }
+  const result = clock?.flagged
+    ? flagResult(text(game.current_fen, 'current FEN'), turn)
+    : requestedResult;
+  const reason = clock?.flagged ? 'flag' : requestedReason;
   const nextVersion = integer(game.version, 'version') + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
-  const completionSequence = await allocateGameCompletionSequence(
+  const { sequence, completedAt } = await allocateGameCompletionSequence(
     client,
     context.houseId,
     text(game.season_id, 'Season id'),
+    input.completedAt,
   );
   await client.query(
     `update games set state='completed', result=$3, result_reason=$4, completed_at=$5,
                       version=$6, move_due_at=null, turn_started_at=null,
                       draw_offer_membership_id=null, draw_offer_ply=null,
-                      outbox_sequence=$7, season_completion_sequence=$8
+                      outbox_sequence=$7, season_completion_sequence=$8,
+                      white_clock_ms=$9, black_clock_ms=$10
       where id=$1 and house_id=$2`,
     [
       input.gameId,
       context.houseId,
       result,
       reason,
-      input.completedAt,
+      completedAt,
       nextVersion,
       (firstEventSequence + 1n).toString(),
-      completionSequence.toString(),
+      sequence.toString(),
+      clock?.whiteMs ?? null,
+      clock?.blackMs ?? null,
     ],
   );
   await enqueueGameCompletionEvents(
@@ -70,7 +97,7 @@ async function finish(
       analysisEventId: input.analysisEventId,
       result,
       resultReason: reason,
-      completedAt: input.completedAt,
+      completedAt,
       firstSequence: firstEventSequence,
     },
     client,
@@ -81,7 +108,7 @@ async function finish(
     state: 'completed',
     result,
     resultReason: reason,
-    completedAt: input.completedAt,
+    completedAt,
     pendingDrawOffer: null,
     completedNow: true,
     replayed: false,
@@ -176,7 +203,7 @@ async function offerDraw(
       );
     }
     await client.query(
-      `update games set draw_offer_membership_id=$3, draw_offer_ply=$4
+      `update games set draw_offer_membership_id=$3, draw_offer_ply=$4, version=version+1
         where id=$1 and house_id=$2`,
       [input.gameId, context.houseId, actor, ply],
     );
@@ -223,7 +250,7 @@ async function declineDraw(
     throw new AuthorizationDeniedError('Only the opponent may decline a draw offer');
   }
   await client.query(
-    `update games set draw_offer_membership_id=null, draw_offer_ply=null
+    `update games set draw_offer_membership_id=null, draw_offer_ply=null, version=version+1
       where id=$1 and house_id=$2`,
     [input.gameId, context.houseId],
   );

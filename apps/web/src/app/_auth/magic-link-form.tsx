@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { DISPLAY_NAME_MAX_LENGTH } from '@/kernel/display-name';
 
 export type AuthMode = 'sign-in' | 'sign-up';
 
@@ -56,7 +57,7 @@ export function MagicLinkForm({ mode }: { readonly mode: AuthMode }) {
             name="name"
             type="text"
             autoComplete="name"
-            maxLength={80}
+            maxLength={DISPLAY_NAME_MAX_LENGTH}
             required
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}

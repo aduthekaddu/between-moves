@@ -14,6 +14,23 @@ function request(body: unknown, origin = 'https://app.example.test'): Request {
 }
 
 describe('POST /api/auth/magic-link', () => {
+  it('rejects names over 60 characters before requesting a link', async () => {
+    const requestMagicLink = vi.fn();
+    const handler = createMagicLinkRequestHandler({
+      expectedOrigin: 'https://app.example.test',
+      requestMagicLink,
+      rateLimit: allow,
+      metrics: { incrementSignInAttempt: vi.fn() },
+    });
+    const email = 'friend@example.test';
+    const name = 'A'.repeat(60);
+
+    expect((await handler(request({ email, name: name + 'B' }))).status).toBe(422);
+    expect(requestMagicLink).not.toHaveBeenCalled();
+    expect((await handler(request({ email, name }))).status).toBe(204);
+    expect(requestMagicLink).toHaveBeenCalledWith(email, name, expect.any(Headers), null);
+  });
+
   it('[BM-016] [DR-INVITE-09] carries a valid Invitation return path into magic-link delivery', async () => {
     const requestMagicLink = vi.fn(async () => undefined);
     const handler = createMagicLinkRequestHandler({

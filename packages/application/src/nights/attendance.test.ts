@@ -1,5 +1,6 @@
 import {
   HouseAuthorizationDeniedError,
+  RetryableTransactionError,
   type AuthenticatedViewer,
   type NightAttendanceRepository,
 } from '@between-moves/domain';
@@ -215,6 +216,24 @@ describe('Between Moves Night attendance commands', () => {
       change: 'join',
       outcome: 'rejected',
     });
+  });
+
+  it('[BM-036] retries join and leave once on a retryable transaction error', async () => {
+    const deps = dependencies();
+    vi.mocked(deps.attendance.join).mockRejectedValueOnce(new RetryableTransactionError());
+    vi.mocked(deps.attendance.leave).mockRejectedValueOnce(new RetryableTransactionError());
+
+    await expect(joinNight({ houseId, nightId, viewer }, deps)).resolves.toMatchObject({
+      attendanceId,
+      joinedNow: true,
+    });
+    await expect(leaveNight({ houseId, nightId, viewer }, deps)).resolves.toMatchObject({
+      attendanceId,
+      leftNow: true,
+    });
+    expect(deps.attendance.join).toHaveBeenCalledTimes(2);
+    expect(deps.attendance.leave).toHaveBeenCalledTimes(2);
+    expect(deps.joinLeave.record).toHaveBeenCalledTimes(2);
   });
 });
 

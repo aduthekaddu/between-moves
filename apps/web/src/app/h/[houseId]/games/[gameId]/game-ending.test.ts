@@ -17,6 +17,9 @@ describe('game ending headline', () => {
   });
 
   it('says why a draw happened', () => {
+    expect(endingHeadline({ ...players, result: 'draw', resultReason: 'flag' })).toBe(
+      'Drawn on time. Too little material to checkmate',
+    );
     expect(endingHeadline({ ...players, result: 'draw', resultReason: 'agreement' })).toBe(
       'Drawn by agreement',
     );
