@@ -101,7 +101,7 @@ Never point `RESTORE_DB_NAME` at the live application database. Keep the restore
 
 ### Local Docker rehearsal (development evidence only)
 
-Create a custom-format backup from the disposable container. Use matching versions of `psql`, `pg_restore` and `createdb`. Set `APP_ENV=local`, `PGSSLMODE=require` and a local `PGHOST` (`127.0.0.1`, `localhost` or `::1`). For the test container from `pnpm db:test:up`, set `PGSSLROOTCERT` to the absolute path of its generated `server.crt` in `.test-database`. The PostgreSQL tools and migrations use the same certificate. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
+Create a custom-format backup from the disposable container. Use matching versions of `psql`, `pg_restore` and `createdb`. Set `APP_ENV=local`, `PGSSLMODE=require` and a local `PGHOST` (`127.0.0.1` or `localhost` for `pnpm db:test:up`, or `::1` for an IPv6-enabled container). For the test container from `pnpm db:test:up`, set `PGSSLROOTCERT` to its generated `server.crt` in `.test-database`. Relative paths are resolved before running migrations so the PostgreSQL tools and migrations use the same certificate. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
 
 ## 4. Read the 28-day product metrics
 

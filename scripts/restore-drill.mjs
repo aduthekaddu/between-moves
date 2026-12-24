@@ -25,8 +25,19 @@ export function validateConfig(env) {
   const rto = Number(env.RTO_TARGET_SECONDS);
   if (!Number.isInteger(rto) || rto <= 0) throw new Error('RTO_TARGET_SECONDS must be positive');
   if (!env.PGHOST || !env.PGUSER) throw new Error('PGHOST and PGUSER are required');
+  if (env.PGHOST.startsWith('[')) throw new Error('PGHOST must not be bracketed');
   const host = isIPv6(env.PGHOST) ? `[${env.PGHOST}]` : env.PGHOST;
   const databaseUrl = new URL(`postgresql://${host}/${env.RESTORE_DB_NAME}`);
+  if (
+    databaseUrl.pathname !== `/${env.RESTORE_DB_NAME}` ||
+    databaseUrl.port !== '' ||
+    databaseUrl.search !== '' ||
+    databaseUrl.hash !== '' ||
+    databaseUrl.username !== '' ||
+    databaseUrl.password !== ''
+  ) {
+    throw new Error('PGHOST must be a bare host name or IP address');
+  }
   const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(databaseUrl.hostname);
   if (env.APP_ENV === 'staging' && localHost) {
     throw new Error('Use the explicit staging database host, not localhost');
@@ -40,6 +51,7 @@ export function validateConfig(env) {
     databaseUrl,
     backup: resolve(env.BACKUP_FILE),
     record: resolve(env.RESTORE_RECORD_PATH),
+    rootCert: env.PGSSLROOTCERT ? resolve(env.PGSSLROOTCERT) : undefined,
     rto,
   };
 }
@@ -144,7 +156,8 @@ export async function runDrill(env = process.env, run = command) {
   };
   try {
     await access(config.backup);
-    const runPg = (binary, args) => run(binary, args, { env });
+    const pgEnv = config.rootCert ? { ...env, PGSSLROOTCERT: config.rootCert } : env;
+    const runPg = (binary, args) => run(binary, args, { env: pgEnv });
     await runPg('pg_restore', ['--list', config.backup]);
     const existing = await runPg('psql', [
       '-X',
@@ -171,12 +184,13 @@ export async function runDrill(env = process.env, run = command) {
     // Rehearse the latest reversible migration on the restored copy only.
     const { databaseUrl } = config;
     const migrationTool = new URL('../packages/db/src/migrate-cli.ts', import.meta.url);
-    databaseUrl.username = env.PGUSER;
-    if (env.PGPASSWORD) databaseUrl.password = env.PGPASSWORD;
+    databaseUrl.username = encodeURIComponent(env.PGUSER);
+    if (env.PGPASSWORD) databaseUrl.password = encodeURIComponent(env.PGPASSWORD);
     if (env.PGPORT) databaseUrl.port = env.PGPORT;
+    if (isIPv6(env.PGHOST)) databaseUrl.searchParams.set('host', env.PGHOST);
     databaseUrl.searchParams.set('sslmode', 'require');
-    if (env.PGSSLROOTCERT) databaseUrl.searchParams.set('sslrootcert', env.PGSSLROOTCERT);
-    const drillEnv = { ...env, DATABASE_URL: databaseUrl.toString() };
+    if (config.rootCert) databaseUrl.searchParams.set('sslrootcert', config.rootCert);
+    const drillEnv = { ...pgEnv, DATABASE_URL: databaseUrl.toString() };
     await run(
       'pnpm',
       ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), 'down'],
