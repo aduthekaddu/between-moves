@@ -9,6 +9,9 @@ import type {
 } from '@between-moves/domain';
 import type { Pool, QueryResultRow } from 'pg';
 
+/** The shelf shows what just ended; it is not a Game archive. */
+const RECENT_GAME_LIMIT = 10;
+
 type ShelfGroup = 'your_move' | 'waiting' | 'recent';
 
 interface MoveShelfRow extends QueryResultRow {
@@ -100,6 +103,25 @@ export class PgMoveShelfRepository implements MoveShelfReadRepository {
             and membership.user_id = $2
             and membership.status = 'active'
           limit 1
+       ),
+       shelf_games as (
+         (select g.*
+            from viewer_membership vm
+            join games g
+              on g.house_id = $1
+             and g.mode = 'correspondence'
+             and (g.white_membership_id = vm.id or g.black_membership_id = vm.id)
+             and g.state = 'active' and g.move_due_at is not null)
+         union all
+         (select g.*
+            from viewer_membership vm
+            join games g
+              on g.house_id = $1
+             and g.mode = 'correspondence'
+             and (g.white_membership_id = vm.id or g.black_membership_id = vm.id)
+             and g.state = 'completed' and g.completed_at is not null and g.result is not null
+           order by g.completed_at desc, g.id asc
+           limit $3)
        )
        select vm.id::text as viewer_membership_id,
               g.id::text as game_id,
@@ -116,12 +138,7 @@ export class PgMoveShelfRepository implements MoveShelfReadRepository {
               g.result,
               g.completed_at
          from viewer_membership vm
-         left join games g
-           on g.house_id = $1
-          and g.mode = 'correspondence'
-          and (g.white_membership_id = vm.id or g.black_membership_id = vm.id)
-          and ((g.state = 'active' and g.move_due_at is not null)
-            or (g.state = 'completed' and g.completed_at is not null and g.result is not null))
+         left join shelf_games g on true
          left join memberships opponent
            on opponent.house_id = g.house_id
           and opponent.id = case
@@ -140,7 +157,7 @@ export class PgMoveShelfRepository implements MoveShelfReadRepository {
                  case when g.state = 'active' then g.move_due_at end asc nulls last,
                  case when g.state = 'completed' then g.completed_at end desc nulls last,
                  g.id asc`,
-      [context.houseId, context.viewerId],
+      [context.houseId, context.viewerId, RECENT_GAME_LIMIT],
     );
 
     if (result.rows.length === 0) return null;

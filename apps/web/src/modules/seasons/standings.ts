@@ -3,10 +3,7 @@ import {
   createAuthorizeHouseAction,
   readSeasonStandings as readSeasonStandingsUseCase,
 } from '@between-moves/application';
-import {
-  PgHouseAuthorizationMembershipRepository,
-  PgSeasonScoringRepository,
-} from '@between-moves/db';
+import { PgSeasonScoringRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
   type SeasonStandings,
@@ -20,6 +17,7 @@ import { getHouseRoster } from '../houses/roster';
 import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer } from '../../server/viewer';
 import { standingRows, type StandingRow } from './standing-rows';
 
@@ -83,7 +81,7 @@ export function getSeasonStandings(
   const database = getDatabase().pool;
   const requestId = request.headers.get('x-request-id') ?? 'request-unavailable';
   const authorizeHouseAction = createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships: requestMemberships(request),
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),

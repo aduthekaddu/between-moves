@@ -31,6 +31,8 @@ export {
   createGameSeat,
   handleDraw,
   readGamePosition,
+  readGameStatus,
+  readHeadToHead,
   readMoveShelf,
   readOpenSeats,
   resignGame,

@@ -3,7 +3,7 @@ import {
   createAuthorizeHouseAction,
   readHouseHome as readHouseHomeUseCase,
 } from '@between-moves/application';
-import { PgHouseAuthorizationMembershipRepository, PgHouseHomeRepository } from '@between-moves/db';
+import { PgHouseHomeRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
   type HouseHome,
@@ -17,6 +17,7 @@ import {
 import { getDatabase } from './database';
 import { createHouseAuthorizationDenialRecorder } from './house-authorization-observability';
 import { getLogger } from './logger';
+import { requestMemberships } from './request-memberships';
 import { getViewer } from './viewer';
 
 export interface HouseHomeReaderDependencies {
@@ -66,7 +67,7 @@ export function getHouseHome(request: Request, houseId: string): Promise<HouseHo
   const database = getDatabase().pool;
   const requestId = request.headers.get('x-request-id') ?? 'request-unavailable';
   const authorizeHouseAction = createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships: requestMemberships(request),
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),

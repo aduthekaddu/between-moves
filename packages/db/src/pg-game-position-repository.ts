@@ -6,6 +6,7 @@ import type {
   GamePositionReadRepository,
   GamePositionResult,
   GamePositionState,
+  GameStatus,
   HeadToHead,
   PendingDrawOffer,
   SideToMove,
@@ -36,7 +37,12 @@ interface GamePositionRow extends QueryResultRow {
   readonly draw_offer_membership_id: unknown;
   readonly draw_offer_ply: unknown;
   readonly draw_offer_declined: unknown;
-  readonly head_to_head: unknown;
+}
+
+interface HeadToHeadRow extends QueryResultRow {
+  readonly white_wins: unknown;
+  readonly black_wins: unknown;
+  readonly draws: unknown;
 }
 
 interface GameMoveRow {
@@ -60,6 +66,11 @@ function integer(value: unknown, field: string): number {
 function side(value: unknown): SideToMove {
   if (value !== 'white' && value !== 'black') throw new Error('Invalid Game position turn');
   return value;
+}
+
+function mode(value: unknown): GamePosition['mode'] {
+  if (value === 'correspondence' || value === 'live') return value;
+  throw new Error('Invalid Game position mode');
 }
 
 function state(value: unknown): GamePositionState {
@@ -93,18 +104,6 @@ function move(row: GameMoveRow): GamePositionMove {
   const ply = integer(row.ply, 'Move ply');
   if (ply < 1) throw new Error('Invalid Game position Move ply');
   return { ply, uci: text(row.uci, 'Move UCI'), san: text(row.san, 'Move SAN') };
-}
-
-function headToHead(value: unknown): HeadToHead {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Invalid Game position head-to-head');
-  }
-  const record = value as Record<string, unknown>;
-  return {
-    whiteWins: integer(record.whiteWins, 'head-to-head White wins'),
-    blackWins: integer(record.blackWins, 'head-to-head Black wins'),
-    draws: integer(record.draws, 'head-to-head draws'),
-  };
 }
 
 function drawOffer(row: GamePositionRow): PendingDrawOffer | null {
@@ -155,27 +154,7 @@ export class PgGamePositionRepository implements GamePositionReadRepository {
                        )
                   from moves m
                  where m.house_id = g.house_id and m.game_id = g.id
-              ), '[]'::jsonb) as moves,
-              (
-                select jsonb_build_object(
-                         'whiteWins', count(*) filter (
-                           where (h2h.result = 'white_win'
-                                  and h2h.white_membership_id = g.white_membership_id)
-                              or (h2h.result = 'black_win'
-                                  and h2h.black_membership_id = g.white_membership_id)),
-                         'blackWins', count(*) filter (
-                           where (h2h.result = 'white_win'
-                                  and h2h.white_membership_id = g.black_membership_id)
-                              or (h2h.result = 'black_win'
-                                  and h2h.black_membership_id = g.black_membership_id)),
-                         'draws', count(*) filter (where h2h.result = 'draw'))
-                  from games h2h
-                 where h2h.house_id = g.house_id and h2h.state = 'completed'
-                   and ((h2h.white_membership_id = g.white_membership_id
-                         and h2h.black_membership_id = g.black_membership_id)
-                     or (h2h.white_membership_id = g.black_membership_id
-                         and h2h.black_membership_id = g.white_membership_id))
-              ) as head_to_head
+              ), '[]'::jsonb) as moves
          from games g
          join houses h on h.id = g.house_id and h.status = 'active'
          join memberships viewer_member
@@ -209,12 +188,7 @@ export class PgGamePositionRepository implements GamePositionReadRepository {
     const lastSan = moves.at(-1)?.san;
     return {
       gameId: text(row.game_id, 'Game id'),
-      mode:
-        row.mode === 'correspondence' || row.mode === 'live'
-          ? row.mode
-          : (() => {
-              throw new Error('Invalid Game position mode');
-            })(),
+      mode: mode(row.mode),
       state: gameState,
       currentFen: text(row.current_fen, 'FEN'),
       currentPly: integer(row.current_ply, 'ply'),
@@ -240,7 +214,61 @@ export class PgGamePositionRepository implements GamePositionReadRepository {
       moves,
       pendingDrawOffer: drawOffer(row),
       drawOfferDeclined: gameState === 'active' && row.draw_offer_declined === true,
-      headToHead: headToHead(row.head_to_head),
     };
+  }
+
+  async readGameStatus(context: AuthorizationContext, gameId: string): Promise<GameStatus | null> {
+    const result = await this.database.query<Pick<GamePositionRow, 'mode' | 'state'>>(
+      `select g.mode, g.state
+         from games g
+         join houses h on h.id = g.house_id and h.status = 'active'
+         join memberships viewer_member
+           on viewer_member.house_id = g.house_id
+          and viewer_member.user_id = $3
+          and viewer_member.status = 'active'
+        where g.house_id = $1 and g.id = $2 and g.state in ('active', 'completed')`,
+      [context.houseId, gameId, context.viewerId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : { mode: mode(row.mode), state: state(row.state) };
+  }
+
+  async readHeadToHead(context: AuthorizationContext, gameId: string): Promise<HeadToHead | null> {
+    const result = await this.database.query<HeadToHeadRow>(
+      `select (count(*) filter (
+                 where (h2h.result = 'white_win'
+                        and h2h.white_membership_id = g.white_membership_id)
+                    or (h2h.result = 'black_win'
+                        and h2h.black_membership_id = g.white_membership_id)))::int as white_wins,
+              (count(*) filter (
+                 where (h2h.result = 'white_win'
+                        and h2h.white_membership_id = g.black_membership_id)
+                    or (h2h.result = 'black_win'
+                        and h2h.black_membership_id = g.black_membership_id)))::int as black_wins,
+              (count(*) filter (where h2h.result = 'draw'))::int as draws
+         from games g
+         join houses h on h.id = g.house_id and h.status = 'active'
+         join memberships viewer_member
+           on viewer_member.house_id = g.house_id
+          and viewer_member.user_id = $3
+          and viewer_member.status = 'active'
+         left join games h2h
+           on h2h.house_id = g.house_id and h2h.state = 'completed'
+          and ((h2h.white_membership_id = g.white_membership_id
+                and h2h.black_membership_id = g.black_membership_id)
+            or (h2h.white_membership_id = g.black_membership_id
+                and h2h.black_membership_id = g.white_membership_id))
+        where g.house_id = $1 and g.id = $2 and g.state in ('active', 'completed')
+        group by g.id`,
+      [context.houseId, gameId, context.viewerId],
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? null
+      : {
+          whiteWins: integer(row.white_wins, 'head-to-head White wins'),
+          blackWins: integer(row.black_wins, 'head-to-head Black wins'),
+          draws: integer(row.draws, 'head-to-head draws'),
+        };
   }
 }

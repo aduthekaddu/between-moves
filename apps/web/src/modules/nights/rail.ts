@@ -3,7 +3,7 @@ import {
   createAuthorizeHouseAction,
   readNightRail as readNightRailUseCase,
 } from '@between-moves/application';
-import { PgHouseAuthorizationMembershipRepository, PgNightRailRepository } from '@between-moves/db';
+import { PgNightRailRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
   type AuthorizationContext,
@@ -21,6 +21,7 @@ import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
 import { getRealtimeMetrics } from '../../server/rate-limit';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer } from '../../server/viewer';
 import { getNightPresenceStore } from './presence';
 export { serializeNightRailSnapshot } from './rail-snapshot';
@@ -140,7 +141,7 @@ export function getNightRail(
   const requestId = request.headers.get('x-request-id') ?? 'request-unavailable';
   const logger = getLogger();
   const authorizeHouseAction = createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships: requestMemberships(request),
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger,
