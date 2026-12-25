@@ -173,9 +173,6 @@ function createCompletionHandler<Body extends { readonly clientCommandId: string
     };
     try {
       const result = await complete({ ...parsed.data, houseId, gameId, viewer });
-      if (result.completedNow && result.resultReason === 'flag') {
-        dependencies.metrics.incrementLiveFlagFall();
-      }
       recordGameCompleted(dependencies, observation, result);
       return response(result);
     } catch (error) {
