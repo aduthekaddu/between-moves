@@ -18,7 +18,7 @@ function due(stage: NudgeStage): DueNudge {
   };
 }
 
-function harness(candidates: readonly DueNudge[]) {
+function harness(candidates: readonly DueNudge[], batchSize = 25) {
   const repository: NudgeRepository = {
     findDue: vi.fn(async () => candidates),
     enqueue: vi.fn(async () => true),
@@ -34,7 +34,7 @@ function harness(candidates: readonly DueNudge[]) {
     repository,
     metrics,
     advanceWindowMs: 24 * 60 * 60 * 1_000,
-    batchSize: 25,
+    batchSize,
   });
   return { dispatcher, metrics, repository };
 }
@@ -83,5 +83,30 @@ describe('Nudge dispatcher', () => {
 
     await expect(dispatcher.dispatch()).resolves.toEqual({ scanned: 1, enqueued: 0, duplicate: 1 });
     expect(metrics.incrementNudgeEnqueue).toHaveBeenCalledWith('advance', 'duplicate');
+  });
+
+  it('drains more than one full page of due turns in one sweep', async () => {
+    const turns = Array.from({ length: 205 }, (_, ply) => ({
+      ...due('overdue'),
+      gameId: String(ply),
+    }));
+    const { dispatcher, repository } = harness([], 100);
+    vi.mocked(repository.findDue).mockImplementation(async ({ limit }) => turns.splice(0, limit));
+    await expect(dispatcher.dispatch()).resolves.toEqual({
+      scanned: 205,
+      enqueued: 205,
+      duplicate: 0,
+    });
+    expect(repository.enqueue).toHaveBeenCalledTimes(205);
+  });
+
+  it('stops when a full page no longer makes progress', async () => {
+    const { dispatcher, repository } = harness([due('advance')], 1);
+    vi.mocked(repository.enqueue).mockResolvedValue(false);
+    vi.mocked(repository.findDue)
+      .mockResolvedValueOnce([due('advance')])
+      .mockResolvedValue([]);
+    await expect(dispatcher.dispatch()).resolves.toEqual({ scanned: 1, enqueued: 0, duplicate: 1 });
+    expect(repository.findDue).toHaveBeenCalledOnce();
   });
 });
