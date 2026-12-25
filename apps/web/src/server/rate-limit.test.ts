@@ -9,6 +9,7 @@ import {
   createSharedRateLimiter,
   getChatMetrics,
   getChatRateLimit,
+  getCompletionRateLimit,
   getInvitationRateLimit,
   getMoveMetrics,
   getMoveRateLimit,
@@ -67,7 +68,7 @@ interface Surface {
   readonly fallback: 'in-process' | 'fail-open';
   readonly limiter: () => unknown;
   readonly check: () => Promise<RateLimitResult>;
-  /** Invitation hits land in module-private stubs, so that row checks only the decision. */
+  /** Null where only the shared metric counts a hit, or where the stub is private to the module. */
   readonly hits: (() => MockInstance) | null;
   readonly hitArguments: readonly unknown[];
 }
@@ -107,6 +108,15 @@ const surfaces: readonly Surface[] = [
     limiter: getMoveRateLimit,
     check: () => getMoveRateLimit()(request, 'actor-id'),
     hits: () => vi.spyOn(getMoveMetrics(), 'incrementRateLimitHit'),
+    hitArguments: [],
+  },
+  {
+    name: 'Game completion',
+    surface: 'game-completion',
+    fallback: 'in-process',
+    limiter: getCompletionRateLimit,
+    check: () => getCompletionRateLimit()(request, 'actor-id'),
+    hits: null,
     hitArguments: [],
   },
   {

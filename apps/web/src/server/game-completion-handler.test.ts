@@ -43,6 +43,7 @@ function dependencies(
   return {
     expectedOrigin: 'https://app.example.test',
     requireViewer: vi.fn(async () => viewer),
+    limitCompletion: vi.fn(async () => ({ allowed: true, retryAfterSeconds: 0 })),
     resignGame: vi.fn(async () => ({
       gameId,
       houseId,
@@ -83,6 +84,29 @@ function dependencies(
 }
 
 describe('BM-028 Game completion HTTP boundaries', () => {
+  it.each([
+    ['resign', createResignGameHandler, 'resignGame', { clientCommandId }],
+    ['draw', createDrawGameHandler, 'handleDraw', { clientCommandId, action: 'offer' }],
+    ['flag', createClaimFlagHandler, 'claimFlag', { clientCommandId }],
+  ] as const)(
+    '[BM-051:AC-2] %s stops at the shared limit before it reaches the Game',
+    async (path, create, command, body) => {
+      const deps = dependencies({
+        limitCompletion: vi.fn(async () => ({ allowed: false, retryAfterSeconds: 17 })),
+      });
+      const response = await create(deps)(request(path, body), houseId, gameId);
+
+      expect(response.status).toBe(429);
+      expect(response.headers.get('retry-after')).toBe('17');
+      await expect(response.json()).resolves.toMatchObject({ code: 'rate_limited' });
+      expect(deps.limitCompletion).toHaveBeenCalledExactlyOnceWith(
+        expect.any(Request),
+        viewer.userId,
+      );
+      expect(deps[command]).not.toHaveBeenCalled();
+    },
+  );
+
   it('[BM-028] returns a resignation result and logs game.completed without Member details', async () => {
     const deps = dependencies();
     const response = await createResignGameHandler(deps)(

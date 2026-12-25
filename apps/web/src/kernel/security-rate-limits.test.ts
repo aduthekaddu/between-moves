@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createChatRateLimit } from './chat-rate-limit';
+import { createCompletionRateLimit } from './completion-rate-limit';
 import {
   createInvitationRateLimit,
   type InvitationRateLimitSurface,
@@ -15,6 +16,7 @@ const request = new Request('https://betweenmoves.test/api/surface', {
 describe('BM-051 remaining rate limits', () => {
   it.each([
     ['move', createMoveRateLimit, 60],
+    ['game completion', createCompletionRateLimit, 60],
     ['chat', createChatRateLimit, 20],
     ['reaction', createReactionRateLimit, 60],
   ] as const)(

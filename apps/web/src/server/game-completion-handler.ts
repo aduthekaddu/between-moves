@@ -16,6 +16,7 @@ import {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
+import type { CompletionRateLimit } from '../kernel/completion-rate-limit';
 import { problemResponse as problem, readJsonBody, readRequestId } from '../kernel/request';
 import {
   recordGameCompleted,
@@ -29,6 +30,7 @@ const identifierSchema = z.string().uuid();
 export interface GameCompletionHandlerDependencies {
   readonly expectedOrigin: string;
   readonly requireViewer: (request: Request) => Promise<AuthenticatedViewer>;
+  readonly limitCompletion: CompletionRateLimit;
   readonly resignGame: (request: ResignGameRequest) => Promise<GameLifecycleResult>;
   readonly handleDraw: (request: DrawGameRequest) => Promise<GameLifecycleResult>;
   readonly claimFlag: (request: ClaimFlagRequest) => Promise<GameLifecycleResult>;
@@ -147,6 +149,13 @@ function createCompletionHandler<Body extends { readonly clientCommandId: string
     const startedAt = dependencies.clock.now();
     const authorized = await authorizeRequest(request, houseId, gameId, dependencies);
     if (authorized instanceof Response) return authorized;
+    // [BM-051:AC-2] Over the threshold: a fixed 429 problem with Retry-After, no account data.
+    const rateLimit = await dependencies.limitCompletion(request, authorized.viewer.userId);
+    if (!rateLimit.allowed) {
+      return problem(request, 429, 'rate_limited', 'Too many Game commands', 'Try again shortly.', {
+        headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) },
+      });
+    }
     const requestBody = await body(request);
     if (requestBody instanceof Response) return requestBody;
     const parsed = schema.safeParse(requestBody);

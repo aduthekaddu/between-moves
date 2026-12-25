@@ -12,6 +12,6 @@ describe('security rate-limit metrics', () => {
       'invitation-redeem': 2,
       reaction: 0,
     });
-    expect(Object.keys(metrics.snapshot().rate_limit_hit_total)).toHaveLength(11);
+    expect(Object.keys(metrics.snapshot().rate_limit_hit_total)).toHaveLength(12);
   });
 });

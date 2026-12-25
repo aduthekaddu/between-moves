@@ -38,7 +38,7 @@ import type { GameSeatCancellationHandlerDependencies } from './game-seat-cancel
 import type { GameCompletionHandlerDependencies } from './game-completion-handler';
 import { createHouseAuthorizationDenialRecorder } from './house-authorization-observability';
 import { getLogger } from './logger';
-import { getMoveMetrics, getMoveRateLimit } from './rate-limit';
+import { getCompletionRateLimit, getMoveMetrics, getMoveRateLimit } from './rate-limit';
 import type { SubmitMoveHandlerDependencies } from './submit-move-handler';
 import { requireViewer } from './viewer';
 import { readRequestId } from '../kernel/request';
@@ -202,6 +202,7 @@ export function gameCompletionHandlerDependencies(
   return {
     expectedOrigin: getConfig().appOrigin.origin,
     requireViewer,
+    limitCompletion: getCompletionRateLimit(),
     resignGame: (command) => resignGame(command, dependencies),
     handleDraw: (command) => handleDraw(command, dependencies),
     claimFlag: (command) => claimFlag(command, dependencies),
