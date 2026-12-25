@@ -55,8 +55,9 @@ export type Unsent =
   { readonly kind: 'unknown'; readonly readsFrom: number } | { readonly kind: 'absent' };
 
 /**
- * What the status line says. `text` is a fixed line. `hint` is a line about a gesture, which
- * `transition` drops when the Game ends or the turn passes to the opponent. `turn` is a lead
+ * What the status line says. `quiet` is a page that has said nothing yet, which `transition` ends
+ * with the Game. `text` is a fixed line. `hint` is a line about a gesture, which `transition` drops
+ * when the Game ends or the board reaches another ply. `turn` is a lead
  * sentence, maybe empty, and then whose turn it is on the newest board this client knows
  * (`liveBoard`, not a board the player reviews), which `statusLine` reads when the line is drawn, so
  * a later read cannot leave the turn behind. `selection` says what the player picked, which `statusLine`
@@ -64,6 +65,7 @@ export type Unsent =
  * is not stored here: `statusLine` reads it from `sync`, so it ends when that failure does.
  */
 export type Status =
+  | { readonly kind: 'quiet' }
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'hint'; readonly text: string }
   | { readonly kind: 'turn'; readonly lead: string }
@@ -260,7 +262,7 @@ export function initialBoardState(initial: MoveEntryPosition): BoardState {
     reviewPly: null,
     slide: null,
     ownSlidePly: null,
-    status: say(''),
+    status: { kind: 'quiet' },
     notice: '',
     offlineBannerDismissed: false,
   };
@@ -313,6 +315,7 @@ export function turnLabel(side: SideToMove): string {
 /** The status line, from the state it describes, so it lasts exactly as long as that state does. */
 export function statusLine(state: BoardState): string {
   const { command, status, sync } = state;
+  // A Move on its way comes before a failed read: the banner is an alert, so it says that itself.
   if (command.kind === 'sending') {
     return `Sending ${command.command.proposal.from} to ${command.command.proposal.to}.`;
   }
@@ -323,6 +326,7 @@ export function statusLine(state: BoardState): string {
       ? COULD_NOT_SYNC
       : notRefreshed(unsynced.settle, state.snapshot).message;
   }
+  if (status.kind === 'quiet') return '';
   if (status.kind === 'text') return status.text;
   if (status.kind === 'hint') return status.text;
   const { selection } = state;
@@ -949,15 +953,17 @@ function moveAnswered(state: BoardState, requestId: number, answer: MoveAnswer):
 /** Every board event goes through here, and only here decides whether a late answer applies. */
 export function transition(state: BoardState, event: BoardEvent, env: Environment): Step {
   const [next, effects] = step(state, event, env);
-  return [dropEndedHint(next), effects];
+  return [endOutdatedLine(state, next), effects];
 }
 
-/** A hint is about the player's own turn, so it ends when the Game ends or the turn passes. */
-function dropEndedHint(state: BoardState): BoardState {
-  if (state.status.kind !== 'hint') return state;
-  const mine =
-    state.snapshot.state === 'active' && liveBoard(state).sideToMove === state.snapshot.viewerColor;
-  return mine ? state : { ...state, status: turnOnly };
+/** The end of a Game is always said. A hint is about one position, so it also ends with that ply. */
+function endOutdatedLine(before: BoardState, after: BoardState): BoardState {
+  const { status, snapshot } = after;
+  if (status.kind !== 'quiet' && status.kind !== 'hint') return after;
+  const ended = before.snapshot.state === 'active' && snapshot.state !== 'active';
+  const outdated =
+    ended || (status.kind === 'hint' && liveBoard(after).ply !== liveBoard(before).ply);
+  return outdated ? { ...after, status: turnOnly } : after;
 }
 
 function step(state: BoardState, event: BoardEvent, env: Environment): Step {
