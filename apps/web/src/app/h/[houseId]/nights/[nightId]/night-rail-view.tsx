@@ -153,6 +153,24 @@ export function NightRailView({
     });
   }, [connected, houseId, snapshot.nightId]);
 
+  // Chat can still lose a message after the last event, so read it when the reader comes back.
+  const readsChatOnReturn = attachRealtime && !connected && initialChat !== undefined;
+  useEffect(() => {
+    if (!readsChatOnReturn) return;
+    const read = () => {
+      if (document.visibilityState === 'hidden') return;
+      void refetchChat(houseId, snapshot.nightId)
+        .then(applyChatSnapshot)
+        .catch(() => undefined);
+    };
+    window.addEventListener('focus', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.removeEventListener('focus', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [readsChatOnReturn, houseId, snapshot.nightId]);
+
   return (
     <div className="night-rail">
       <AppMasthead houseId={houseId} current="night" tone="night" />

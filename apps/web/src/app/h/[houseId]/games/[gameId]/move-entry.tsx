@@ -132,10 +132,11 @@ export function MoveEntry({
   }, [dispatch]);
 
   useEffect(() => {
+    if (!active) return;
     const cameOnline = () => dispatch({ type: 'refreshRequested' });
     window.addEventListener('online', cameOnline);
     return () => window.removeEventListener('online', cameOnline);
-  }, [dispatch]);
+  }, [active, dispatch]);
 
   useEffect(() => {
     if (!live || !active) return;

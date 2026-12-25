@@ -262,6 +262,15 @@ describe('live move entry', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('leaves a finished Game alone when the connection returns (#174)', async () => {
+    await mount({ ...afterMove, state: 'completed', result: 'white_win' });
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(json({}, 503));
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Could not sync the Game.');
+  });
+
   it('sends a live move on the second tap and shows the accepted snapshot', async () => {
     await mount();
     fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
@@ -383,6 +392,26 @@ describe('live move entry', () => {
       await pass(3);
       expect(claims()).toHaveLength(2);
       expect(turn()).toBe('Game complete');
+    });
+
+    it('[BM-041] sends the same report again from a background tab after the connection drops', async () => {
+      const answers: (() => Response)[] = [
+        () => {
+          throw new TypeError('Failed to fetch');
+        },
+        () => json({ code: 'unavailable' }, 503),
+        () => json({ state: 'completed' }),
+      ];
+      await mountAgainstClock('black', () => answers.shift()!());
+      // A hidden board reads nothing, so no fresh position starts the wait again.
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      await pass(10);
+      expect(claims()).toHaveLength(3);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+      await pass(30);
+      expect(claims()).toHaveLength(3);
     });
 
     it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
