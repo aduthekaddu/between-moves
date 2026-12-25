@@ -21,6 +21,7 @@ import {
   asMembershipAdminTransactionError,
   rollbackMembershipAdminTransaction,
 } from './pg-membership-admin-support';
+import { cancelDepartingMemberSeats } from './pg-membership-departure';
 
 type Row = QueryResultRow & Readonly<Record<string, unknown>>;
 
@@ -412,6 +413,7 @@ export class PgAccountDataRightsRepository implements AccountDataRightsRepositor
           where user_id = $1`,
         [input.userId, input.deletedAt, FORMER_MEMBER_DISPLAY_NAME],
       );
+      await cancelDepartingMemberSeats(client, membershipIds);
       if (ending.length > 0) {
         await client.query(
           `insert into membership_audit

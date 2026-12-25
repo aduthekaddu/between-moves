@@ -575,4 +575,48 @@ describe('PostgreSQL Season repository', () => {
     );
     expect(rows.rows).toEqual([{ state: 'active' }]);
   });
+
+  it('reads Season state without parsing Charter JSON and hides other Houses', async () => {
+    await database.query(
+      `insert into seasons (id, house_id, title, state, created_at, updated_at)
+       values ($1, $2, 'Minimal chat season', 'draft', $3, $3)`,
+      [firstSeasonId, world.first.houseId, createdAt],
+    );
+    await database.query(
+      `insert into season_charters
+        (id, season_id, version, correspondence_pace_hours, night_recurrence, points_recipe, published_at, created_at)
+       values ($1, $2, 1, 24, $3::jsonb, $4::jsonb, $5, $5)`,
+      [
+        firstCharterId,
+        firstSeasonId,
+        JSON.stringify({ weekday: 5, localTime: '19:30', count: 1 }),
+        JSON.stringify({ ...pointsRecipe, caps: { games: 8, nights: 1, puzzles: 2 } }),
+        createdAt,
+      ],
+    );
+    await database.query(
+      `update seasons
+          set state = 'active', starts_at = $2, ends_at = $3,
+              published_charter_version = 1, updated_at = $4
+        where id = $1`,
+      [firstSeasonId, startsAt, endsAt, createdAt],
+    );
+
+    const memberContext = contextFor(world.first);
+    const outsiderContext = fakeAuthorizationContext({
+      viewerId: world.second.member.userId,
+      houseId: world.first.houseId,
+    });
+    const wrongHouseContext = contextFor(world.second);
+
+    await expect(repository.readState(memberContext, firstSeasonId)).resolves.toBe('active');
+    await expect(repository.readState(outsiderContext, firstSeasonId)).resolves.toBeNull();
+    await expect(repository.readState(wrongHouseContext, firstSeasonId)).resolves.toBeNull();
+
+    await database.query(`update seasons set state = 'closing', updated_at = $2 where id = $1`, [
+      firstSeasonId,
+      createdAt,
+    ]);
+    await expect(repository.readState(memberContext, firstSeasonId)).resolves.toBe('closing');
+  });
 });

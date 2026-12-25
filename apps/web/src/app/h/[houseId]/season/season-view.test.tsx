@@ -537,7 +537,9 @@ describe('SeasonView', () => {
     expectOutlineLedByH1(html);
     expect(html).toContain('<h1 id="season-active-title">Autumn tables</h1>');
     expect(html).toContain('<h2 id="season-final-title">Autumn tables</h2>');
-    expect(html.indexOf('Read the Closing Book')).toBeLessThan(html.indexOf('Start Night 1'));
+    expect(html.indexOf('Read the Closing Book')).toBeLessThan(
+      html.indexOf('Scheduled Between Moves Nights'),
+    );
   });
 
   it('[BM-049] frames an Owner’s Charter after a close as a fresh next Season', () => {
@@ -650,5 +652,31 @@ describe('SeasonView', () => {
 
     expect(html).not.toContain('season-previous');
     expect(html.match(/closing-book"/g)).toHaveLength(1);
+  });
+
+  it('hides Night schedule edit and lifecycle controls once a Season starts closing', () => {
+    const html = renderToStaticMarkup(
+      <SeasonView
+        houseId="01941f29-7c00-7000-8000-000000000201"
+        today="2026-11-04"
+        membershipRole="owner"
+        nights={nights}
+        hostCandidates={[
+          {
+            membershipId: '01941f29-7c00-7000-8000-000000000623',
+            displayName: 'Bea',
+          },
+        ]}
+        season={{ ...activeSeason, state: 'closing' }}
+        timeZone="Asia/Kolkata"
+      />,
+    );
+
+    expect(html).toContain('Scheduled Between Moves Nights');
+    expect(html).not.toContain('Reschedule');
+    expect(html).not.toContain('Cancel Night');
+    expect(html).not.toContain('Start Night');
+    expect(html).not.toContain('End Night');
+    expect(html).not.toContain('Assign Night host');
   });
 });
