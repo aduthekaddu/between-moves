@@ -116,4 +116,16 @@ describe('PostgreSQL outbox', () => {
       },
     ]);
   });
+
+  it('excludes permanently failed rows from the age of the pending queue', async () => {
+    const failed = event('01941f29-7c00-7000-8000-000000000342', 1n);
+    await enqueueOutboxEvent(failed, database);
+    await database.query('update outbox_events set failed_at = $1 where id = $2', [NOW, failed.id]);
+    await expect(repository.oldestUnsentCreatedAt()).resolves.toBeNull();
+    await enqueueOutboxEvent(
+      { ...event('01941f29-7c00-7000-8000-000000000343', 2n), occurredAt: NOW },
+      database,
+    );
+    await expect(repository.oldestUnsentCreatedAt()).resolves.toEqual(NOW);
+  });
 });

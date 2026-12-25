@@ -35,6 +35,10 @@ function Deadline({ dueAt, viewedAt }: { readonly dueAt: Date; readonly viewedAt
   );
 }
 
+function gameHref(houseId: string, gameId: string): string {
+  return `/h/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}`;
+}
+
 function ActiveGameCard({
   houseId,
   game,
@@ -54,7 +58,7 @@ function ActiveGameCard({
     <li data-game-id={game.gameId}>
       <Link
         className={`move-card${overdue ? ' move-card--overdue' : ''}`}
-        href={`/h/${encodeURIComponent(houseId)}/games/${encodeURIComponent(game.gameId)}`}
+        href={gameHref(houseId, game.gameId)}
       >
         <span className={`move-card__status${overdue ? ' move-card__status--overdue' : ''}`}>
           <span aria-hidden="true">{overdue ? '!' : kind === 'your-move' ? '●' : '◷'}</span>
@@ -88,15 +92,17 @@ function resultLabel(result: MoveShelfResult): string {
 }
 
 function CompletedGameCard({
+  houseId,
   game,
   viewedAt,
 }: {
+  readonly houseId: string;
   readonly game: MoveShelfCompletedGame;
   readonly viewedAt: Date;
 }) {
   return (
     <li data-game-id={game.gameId}>
-      <article className="move-card">
+      <Link className="move-card" href={gameHref(houseId, game.gameId)}>
         <span className="move-card__status">
           <span aria-hidden="true">✓</span>
           {resultLabel(game.result)}
@@ -105,7 +111,7 @@ function CompletedGameCard({
         <time className="move-card__time" dateTime={game.completedAt.toISOString()}>
           Completed {durationLabel(game.completedAt.getTime() - viewedAt.getTime())} ago
         </time>
-      </article>
+      </Link>
     </li>
   );
 }
@@ -183,7 +189,12 @@ export function MoveShelfView({
             ) : (
               <ul>
                 {shelf.recent.map((game) => (
-                  <CompletedGameCard key={game.gameId} game={game} viewedAt={viewedAt} />
+                  <CompletedGameCard
+                    key={game.gameId}
+                    houseId={houseId}
+                    game={game}
+                    viewedAt={viewedAt}
+                  />
                 ))}
               </ul>
             )}

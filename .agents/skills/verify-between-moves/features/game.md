@@ -18,7 +18,7 @@ Preconditions: Keep the [joined member](join.md) and owner sessions in the same 
 - **Open.** On **Season**, enter **Friday tables**. Start today and schedule the first Night for tomorrow. Choose **Open the Season**. Require **Season active**.
 - **Pair.** As Ada, choose **Start a game** in **Around the House**. Choose **White** and **Open the seat**. Reload the member's House and choose **Take the seat**.
 - **Play.** Open **Waiting** as Black before the first move. For each turn, follow **Your move** to the same board. Click source and destination by `data-square` for f2-f3, e7-e5, g2-g4, and d8-h4. Wait for **Move accepted** each time.
-- **Confirm.** Require **You won by checkmate** and **Game complete**. Run the local scoring consumer before closing. Require three points for the member and one for Ada on **Season**. Check the same result in the [book](book.md).
+- **Confirm.** Require **You won by checkmate** and **Game complete**. Request a close with scoring pending, then run the local scoring consumer before retrying. Require three points for the member and one for Ada on **Season**. Check the same result in the [book](book.md).
 
 ## Gotchas
 

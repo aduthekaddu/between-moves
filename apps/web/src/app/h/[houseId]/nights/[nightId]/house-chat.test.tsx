@@ -96,4 +96,22 @@ describe('House chat UI', () => {
     expect(html).toContain('No messages yet.');
     expect(html).not.toContain('Hello from the rail');
   });
+
+  it('closes the composer when the Season is closing even if the Night is still live', () => {
+    const html = renderToStaticMarkup(
+      <HouseChat
+        houseId={snapshot.houseId}
+        nightId={snapshot.nightId}
+        snapshot={snapshot}
+        nightState="live"
+        seasonActive={false}
+        acceptsMessages={false}
+        onPosted={() => undefined}
+        onDeleted={() => undefined}
+      />,
+    );
+    expect(html).toContain('Hello from the rail');
+    expect(html).toContain('Chat closed when this Season started closing.');
+    expect(html).not.toContain('Your message');
+  });
 });

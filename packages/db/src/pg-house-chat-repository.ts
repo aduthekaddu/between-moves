@@ -81,26 +81,47 @@ async function lockLiveNight(
   context: AuthorizationContext,
   nightId: string,
 ): Promise<ActorNightRow> {
-  const result = await client.query<ActorNightRow>(
+  const house = await client.query(
+    `select id from houses where id = $1 and status = 'active' for share`,
+    [context.houseId],
+  );
+  if (house.rowCount !== 1) throw new DomainError('not_found', 'House chat is unavailable');
+
+  const actor = await client.query<
+    Pick<ActorNightRow, 'actor_membership_id' | 'actor_role' | 'display_name'>
+  >(
     `select actor.id::text as actor_membership_id,
             actor.role as actor_role,
-            person.display_name,
-            n.chat_sequence::text,
-            n.state as night_state
-       from house_nights n
-       join houses h on h.id = n.house_id and h.status = 'active'
-       join memberships actor
-         on actor.house_id = n.house_id
-        and actor.user_id = $3
-        and actor.status = 'active'
+            person.display_name
+       from memberships actor
        join users person on person.id = actor.user_id
-      where n.id = $1 and n.house_id = $2 and n.state = 'live'
-      for update of n`,
-    [nightId, context.houseId, context.viewerId],
+      where actor.house_id = $1
+        and actor.user_id = $2
+        and actor.status = 'active'
+      for share of actor`,
+    [context.houseId, context.viewerId],
   );
-  const row = result.rows[0];
-  if (row === undefined) throw new DomainError('not_found', 'House chat is unavailable');
-  return row;
+  const actorRow = actor.rows[0];
+  if (actorRow === undefined) throw new DomainError('not_found', 'House chat is unavailable');
+
+  const season = await client.query<{ id: unknown }>(
+    `select id::text from seasons where house_id = $1 and state = 'active' for share`,
+    [context.houseId],
+  );
+  const seasonRow = season.rows[0];
+  if (seasonRow === undefined) throw new DomainError('not_found', 'House chat is unavailable');
+  const seasonId = text(seasonRow.id, 'Season');
+
+  const night = await client.query<Pick<ActorNightRow, 'chat_sequence' | 'night_state'>>(
+    `select n.chat_sequence::text, n.state as night_state
+       from house_nights n
+      where n.id = $1 and n.house_id = $2 and n.season_id = $3 and n.state = 'live'
+      for update`,
+    [nightId, context.houseId, seasonId],
+  );
+  const nightRow = night.rows[0];
+  if (nightRow === undefined) throw new DomainError('not_found', 'House chat is unavailable');
+  return { ...actorRow, ...nightRow };
 }
 
 /** PostgreSQL House chat with durable write then outbox publish. */
