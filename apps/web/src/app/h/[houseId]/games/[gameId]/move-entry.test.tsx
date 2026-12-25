@@ -412,6 +412,22 @@ describe('live move entry', () => {
       expect(claims()).toHaveLength(2);
     });
 
+    it('[BM-041] reports on time when the missed Move leaves a few seconds', async () => {
+      const answers = [json({ code: 'game_conflict' }, 409), json({ state: 'completed' })];
+      const { liveClock } = afterMove;
+      await mountAgainstClock(
+        'black',
+        () => answers.shift()!,
+        () => (hidden() ? { ...afterMove, liveClock: { ...liveClock, blackMs: 61_000 } } : {}),
+      );
+      hideTab();
+      // White moved after two seconds, so Black's 61 seconds end 63 seconds in.
+      await pass(62);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+    });
+
     it('[BM-041] stops asking from a background tab when the Game is already over', async () => {
       await mountAgainstClock(
         'black',
