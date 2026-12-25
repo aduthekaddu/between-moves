@@ -5,6 +5,7 @@ import {
   NIGHT_CHAT_POSTED_TOPIC,
   NIGHT_ENDED_TOPIC,
   NIGHT_STARTED_TOPIC,
+  PermanentOutboxError,
   REALTIME_PUBLISH_TOPICS,
   type Clock,
   type OutboxConsumer,
@@ -43,11 +44,13 @@ export function createRealtimePublishConsumer(
     async consume(event) {
       if (!isPublishableTopic(event.topic)) return 'processed';
       if (event.houseId === null) {
-        throw new Error('Realtime publish event is missing a House id');
+        throw new PermanentOutboxError('Realtime publish event is missing a House id');
       }
       const channel = dependencies.channels.channelFor(event);
       if (channel === null) {
-        throw new Error('Realtime publish event did not resolve to an opaque channel');
+        throw new PermanentOutboxError(
+          'Realtime publish event did not resolve to an opaque channel',
+        );
       }
       const result = await dependencies.publisher.publish({
         eventId: event.id,

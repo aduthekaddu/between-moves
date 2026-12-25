@@ -1,4 +1,8 @@
-import type { ClaimedOutboxEvent, OutboxConsumer } from '@between-moves/domain';
+import {
+  PermanentOutboxError,
+  type ClaimedOutboxEvent,
+  type OutboxConsumer,
+} from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeClock } from '@between-moves/domain/testing';
 import { createEmailDeliveryConsumer } from './email';
@@ -55,7 +59,7 @@ describe('email delivery consumer', () => {
     });
 
     await expect(delivery.consume(event('game.completed'))).rejects.toThrow(
-      'Unsupported email outbox topic',
+      new PermanentOutboxError('Unsupported email outbox topic: game.completed'),
     );
   });
 

@@ -14,7 +14,7 @@ import { EMAIL_PROVIDER_RETRY_WINDOW_MS } from './email';
 function nudgeStage(event: ClaimedOutboxEvent): NudgeStage {
   const stage = event.payload.stage;
   if (event.topic !== NUDGE_DUE_TOPIC || (stage !== 'advance' && stage !== 'overdue')) {
-    throw new Error('Invalid Nudge outbox event');
+    throw new PermanentOutboxError('Invalid Nudge outbox event');
   }
   return stage;
 }

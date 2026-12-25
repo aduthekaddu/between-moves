@@ -1,3 +1,4 @@
+import { PermanentOutboxError } from '@between-moves/domain';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 const IV_BYTES = 12;
@@ -28,7 +29,16 @@ export class AesGcmDeliveryCodec<Message> {
     return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url');
   }
 
+  /** A retry opens the same bytes with the same key, so a failure is final. The error quotes nothing. */
   async open(sealed: string): Promise<Message> {
+    try {
+      return this.parse(JSON.parse(this.decrypt(sealed)));
+    } catch {
+      throw new PermanentOutboxError('Invalid sealed delivery payload');
+    }
+  }
+
+  private decrypt(sealed: string): string {
     const envelope = Buffer.from(sealed, 'base64url');
     if (envelope.length <= IV_BYTES + TAG_BYTES) throw new Error('Invalid sealed delivery payload');
     const iv = envelope.subarray(0, IV_BYTES);
@@ -36,7 +46,6 @@ export class AesGcmDeliveryCodec<Message> {
     const ciphertext = envelope.subarray(IV_BYTES + TAG_BYTES);
     const decipher = createDecipheriv('aes-256-gcm', this.key, iv, { authTagLength: TAG_BYTES });
     decipher.setAuthTag(tag);
-    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString();
-    return this.parse(JSON.parse(plaintext));
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString();
   }
 }

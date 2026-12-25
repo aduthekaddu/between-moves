@@ -1,8 +1,9 @@
-import type {
-  ClaimedOutboxEvent,
-  RealtimeChannelResolver,
-  RealtimePublisher,
-  RealtimePublishMetrics,
+import {
+  PermanentOutboxError,
+  type ClaimedOutboxEvent,
+  type RealtimeChannelResolver,
+  type RealtimePublisher,
+  type RealtimePublishMetrics,
 } from '@between-moves/domain';
 import { FakeClock } from '@between-moves/domain/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -159,5 +160,18 @@ describe('Realtime publish consumer', () => {
     ).resolves.toEqual({ claimed: 1, sent: 0, retried: 1, failed: 0 });
     expect(repository.markSent).not.toHaveBeenCalled();
     expect(repository.releaseForRetry).toHaveBeenCalledOnce();
+  });
+
+  it('[BM-038] parks an event that has no House or no channel', async () => {
+    const { consumer, channels, publisher } = harness();
+
+    await expect(consumer.consume(event({ houseId: null }))).rejects.toThrow(
+      new PermanentOutboxError('Realtime publish event is missing a House id'),
+    );
+    vi.mocked(channels.channelFor).mockReturnValue(null);
+    await expect(consumer.consume(event())).rejects.toThrow(
+      new PermanentOutboxError('Realtime publish event did not resolve to an opaque channel'),
+    );
+    expect(publisher.publish).not.toHaveBeenCalled();
   });
 });
