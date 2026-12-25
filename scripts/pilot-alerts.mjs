@@ -2,9 +2,15 @@
 /** [BM-052] One poll of the four pilot alarms. Run every minute with central JSONL logs. */
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
+import { open as openFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+
+const signalsSql = fileURLToPath(new URL('../ops/alert-signals.sql', import.meta.url));
+const LOG_BLOCK_BYTES = 1024 * 1024;
+/** Instances ship their lines at slightly different times, so read this much before the window. */
+const LOG_ORDER_SLACK_MS = 5 * 60_000;
 
 export const signalNames = Object.freeze([
   'stale_outbox',
@@ -22,9 +28,40 @@ export function evaluateAlerts(input) {
   return alerts;
 }
 
+function entryTime(line) {
+  try {
+    return Date.parse(JSON.parse(line).ts);
+  } catch {
+    return Number.NaN;
+  }
+}
+
+/** Walk back from the end of the log to a block that starts before `since`. */
+async function logOffset(path, since) {
+  const file = await openFile(path);
+  try {
+    let { size: offset } = await file.stat();
+    const block = Buffer.alloc(LOG_BLOCK_BYTES);
+    while (offset > 0) {
+      offset = Math.max(0, offset - LOG_BLOCK_BYTES);
+      const { bytesRead } = await file.read(block, 0, LOG_BLOCK_BYTES, offset);
+      const first = block
+        .toString('utf8', 0, bytesRead)
+        .split('\n')
+        .map(entryTime)
+        .find(Number.isFinite);
+      if (first !== undefined && first < since - LOG_ORDER_SLACK_MS) break;
+    }
+    return offset;
+  } finally {
+    await file.close();
+  }
+}
+
 export async function countLogSignals(path, since, open = createReadStream) {
   const counts = { failed_move_writes: 0, cross_house_authz: 0 };
-  const lines = createInterface({ input: open(path), crlfDelay: Infinity });
+  const start = await logOffset(path, since);
+  const lines = createInterface({ input: open(path, { start }), crlfDelay: Infinity });
   for await (const line of lines) {
     let entry;
     try {
@@ -45,37 +82,40 @@ export async function countLogSignals(path, since, open = createReadStream) {
   return counts;
 }
 
-const databaseSql = `select json_build_object(
-  'outbox_age_seconds', coalesce((select extract(epoch from now()-min(created_at))
-    from outbox_events where sent_at is null and failed_at is null), 0),
-  'db_saturation', (select count(*)::numeric /
-    nullif(current_setting('max_connections')::numeric, 0)
-    from pg_stat_activity where datname = current_database())
-)::text`;
-
-export function queryDatabase() {
-  return new Promise((resolveQuery, reject) => {
-    const child = spawn('psql', ['-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', databaseSql], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 10_000,
-    });
+/** Run one SQL file with the PG* settings. A failure names the reason psql gave. */
+export function runPsqlFile(file, label) {
+  return new Promise((resolveOutput, reject) => {
+    const child = spawn(
+      'psql',
+      ['-X', '-A', '-t', '-F', '|', '-v', 'ON_ERROR_STOP=1', '-f', file],
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 },
+    );
     let output = '';
+    let problem = '';
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
       output += chunk;
     });
-    child.stderr.resume();
+    child.stderr.setEncoding('utf8').on('data', (chunk) => {
+      problem = (problem + chunk).slice(0, 1_000);
+    });
     child.on('error', reject);
-    child.on('close', (code) => {
-      if (code !== 0) reject(new Error('Pilot database signal query failed'));
+    child.on('close', (code, signal) => {
+      if (code === 0) resolveOutput(output.trim());
       else {
-        try {
-          resolveQuery(JSON.parse(output.trim()));
-        } catch {
-          reject(new Error('Pilot database signal output is invalid'));
-        }
+        const reason = signal === null ? problem.trim() : 'no answer within 10 seconds';
+        reject(new Error(`${label} failed: ${reason}`));
       }
     });
   });
+}
+
+export async function queryDatabase() {
+  const output = await runPsqlFile(signalsSql, 'Pilot database signal query');
+  try {
+    return JSON.parse(output);
+  } catch {
+    throw new Error('Pilot database signal output is invalid');
+  }
 }
 
 export function validateAlertConfig(env, testFire) {

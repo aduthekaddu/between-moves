@@ -6,10 +6,10 @@ import {
   type AuthenticatedViewer,
   type GamePosition,
 } from '@between-moves/domain';
-import type { RealtimeMetricStubs } from '@between-moves/observability';
+import type { RealtimeMetricStubs, StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
 import type { RealtimeTokenRateLimit } from '../kernel/realtime-token-rate-limit';
-import { problemResponse } from '../kernel/request';
+import { problemResponse, readRequestId } from '../kernel/request';
 import type { RealtimeNightFanout } from './realtime-fanout';
 
 const identifier = z.string().uuid();
@@ -32,6 +32,7 @@ export interface GameRealtimeDependencies {
     issuedAt: Date;
   }) => { readonly token: string; readonly expiresAt: Date; readonly channel: string };
   readonly fanout: RealtimeNightFanout;
+  readonly logger: StructuredLogger;
   readonly metrics: RealtimeMetricStubs;
   readonly clock: { now(): Date };
 }
@@ -47,6 +48,7 @@ function validIds(houseId: string, gameId: string): boolean {
 /** [BM-043] Issue a subscribe-only capability after the same House read as the board. */
 export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDependencies) {
   return async (request: Request, houseId: string, gameId: string): Promise<Response> => {
+    const startedAt = dependencies.clock.now();
     if (request.headers.get('origin') !== dependencies.expectedOrigin) {
       return problemResponse(
         request,
@@ -102,6 +104,18 @@ export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDepende
     }
     try {
       dependencies.metrics.incrementRealtimeTokenIssue();
+      dependencies.logger.log({
+        level: 'info',
+        requestId: readRequestId(request),
+        actorId: viewer.userId,
+        houseId,
+        gameId,
+        commandId: null,
+        event: 'realtime.token-issued',
+        outcome: 'success',
+        durationMs: Math.max(0, dependencies.clock.now().getTime() - startedAt.getTime()),
+        data: {},
+      });
     } catch {
       // Issuance remains successful when diagnostics are unavailable.
     }

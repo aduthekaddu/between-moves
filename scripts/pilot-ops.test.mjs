@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { Chess } from '../packages/adapters/node_modules/chess.js/dist/esm/chess.js';
 import {
   countLogSignals,
   evaluateAlerts,
+  queryDatabase,
   runAlerts,
   signalNames,
   validateAlertConfig,
@@ -248,6 +250,15 @@ test('normal alert poll combines database and central logs and rejects route fai
   assert.deepEqual(attempts, signalNames);
 });
 
+async function withDirectory(run) {
+  const directory = await mkdtemp('/tmp/bm052-pilot-test-');
+  try {
+    return await run(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 test('central log scan counts only recent, structured failure signals', async () => {
   const lines = [
     null,
@@ -266,10 +277,62 @@ test('central log scan counts only recent, structured failure signals', async ()
   ]
     .map(JSON.stringify)
     .join('\n');
-  const counts = await countLogSignals('unused', Date.parse('2026-09-28T11:55:00Z'), () =>
-    Readable.from([`${lines}\n`]),
-  );
-  assert.deepEqual(counts, { failed_move_writes: 1, cross_house_authz: 1 });
+  await withDirectory(async (directory) => {
+    const path = join(directory, 'central.jsonl');
+    await writeFile(path, `${lines}\n`);
+    const counts = await countLogSignals(path, Date.parse('2026-09-28T11:55:00Z'));
+    assert.deepEqual(counts, { failed_move_writes: 1, cross_house_authz: 1 });
+  });
+});
+
+test('central log scan starts near the window and still counts all of it', async () => {
+  const since = Date.parse('2026-09-28T11:55:00Z');
+  const hour = 3_600_000;
+  const entry = (at) =>
+    JSON.stringify({
+      ts: new Date(at).toISOString(),
+      event: 'game.move-write-failed',
+      outcome: 'error',
+      data: { padding: 'x'.repeat(1_000) },
+    });
+  const old = Array.from({ length: 9_000 }, (_, index) => entry(since - 9 * hour + index));
+  // One instance ships its lines a little late, so an entry in the window sits before older ones.
+  const recent = [
+    entry(since),
+    ...old.slice(0, 50).map((_, index) => entry(since - 60_000 + index)),
+  ];
+  const last = Array.from({ length: 2_500 }, (_, index) => entry(since + index));
+  await withDirectory(async (directory) => {
+    const path = join(directory, 'central.jsonl');
+    await writeFile(path, `${[...old, ...recent, ...last].join('\n')}\n`);
+    let read = 0;
+    const counts = await countLogSignals(path, since, (file, options) => {
+      const stream = createReadStream(file, options);
+      stream.on('data', (chunk) => (read += chunk.length));
+      return stream;
+    });
+    assert.equal(counts.failed_move_writes, 2_501);
+    assert.ok(read < 6_000_000, `read ${read} bytes of a 12 MB log`);
+  });
+});
+
+test('a failed psql query says why', async () => {
+  const path = process.env.PATH;
+  await withDirectory(async (directory) => {
+    await writeFile(
+      join(directory, 'psql'),
+      '#!/bin/sh\necho "psql: error: SSL connection is required" >&2\nexit 2\n',
+      { mode: 0o755 },
+    );
+    process.env.PATH = `${directory}${delimiter}${path}`;
+    try {
+      await assert.rejects(queryDatabase(), {
+        message: 'Pilot database signal query failed: psql: error: SSL connection is required',
+      });
+    } finally {
+      process.env.PATH = path;
+    }
+  });
 });
 
 test('dashboard renders six aggregate views without log identities', async () => {
@@ -284,12 +347,29 @@ test('dashboard renders six aggregate views without log identities', async () =>
     {
       ts: '2026-09-28T11:59:00Z',
       event: 'delivery.outbox-dispatch-complete',
-      data: { outbox_retry_total: 1, email_failure_rate: 0.1, realtime_publish_delay_ms: [12, 20] },
+      data: {
+        outbox_retry_total: 0,
+        email_send_total: { success: 0, failure: 0 },
+        realtime_publish_delay_ms: [],
+      },
     },
     {
       ts: '2026-09-28T11:58:00Z',
       event: 'delivery.outbox-dispatch-complete',
-      data: { outbox_retry_total: 99, email_failure_rate: 0.9, realtime_publish_delay_ms: [99] },
+      data: {
+        outbox_retry_total: 7,
+        email_send_total: { success: 2, failure: 1 },
+        realtime_publish_delay_ms: [12, 99],
+      },
+    },
+    {
+      ts: '2026-09-28T11:57:00Z',
+      event: 'delivery.outbox-dispatch-complete',
+      data: {
+        outbox_retry_total: 1,
+        email_send_total: { success: 1, failure: 0 },
+        realtime_publish_delay_ms: [20],
+      },
     },
   ]
     .map(JSON.stringify)
@@ -297,7 +377,8 @@ test('dashboard renders six aggregate views without log identities', async () =>
   const logs = await summarizeLogs('unused', Date.parse('2026-09-28T11:55:00Z'), () =>
     Readable.from([`${lines}\n`]),
   );
-  assert.equal(logs.delivery.outbox_retry_total, 1);
+  assert.deepEqual(logs.delivery, { retries: 8, emails_sent: 3, email_failures: 1 });
+  assert.deepEqual(logs.publish_delays, [12, 99, 20]);
   const input = {
     timestamp: '2026-09-28T12:00:00.000Z',
     signals: { outbox_age_seconds: 10, db_saturation: 0.2 },
@@ -309,6 +390,14 @@ test('dashboard renders six aggregate views without log identities', async () =>
     assert.ok(html.includes(`<h2>${title}</h2>`));
   }
   assert.ok(!html.includes('private-member-id'));
+  const shown = (label) => html.match(new RegExp(`<dt>${label}</dt><dd>([^<]*)</dd>`))?.[1];
+  assert.equal(shown('Worker retries in 28 days'), '8');
+  assert.equal(shown('Email failure rate in 28 days'), '0.25');
+  assert.equal(shown('p95 publish delay in 28 days \\(ms\\)'), '99');
+  const quiet = await summarizeLogs('unused', 0, () => Readable.from(['']));
+  const quietHtml = renderDashboard({ ...input, logs: quiet });
+  assert.match(quietHtml, /<dt>Worker retries in 28 days<\/dt><dd>n\/a<\/dd>/);
+  assert.match(quietHtml, /<dt>Email failure rate in 28 days<\/dt><dd>n\/a<\/dd>/);
   const directory = await mkdtemp('/tmp/bm052-dashboard-test-');
   const output = join(directory, 'pilot.html');
   await runDashboard({
