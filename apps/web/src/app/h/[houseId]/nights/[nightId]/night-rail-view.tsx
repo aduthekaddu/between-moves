@@ -132,8 +132,11 @@ export function NightRailView({
     setChat(next);
   };
 
+  // A board can outlast its Night, so an ended Night stays connected until its last Game ends.
+  const connected =
+    attachRealtime && (snapshot.state !== 'ended' || snapshot.activeBoards.length > 0);
   useEffect(() => {
-    if (!attachRealtime) return;
+    if (!connected) return;
     const nightId = snapshot.nightId;
     return startNightRailLive({
       connect: () => new EventSource(`/api/houses/${houseId}/nights/${nightId}/rail/live`),
@@ -148,7 +151,7 @@ export function NightRailView({
       applyChat: applyChatSnapshot,
       onLive: () => setLive(true),
     });
-  }, [attachRealtime, houseId, snapshot.nightId]);
+  }, [connected, houseId, snapshot.nightId]);
 
   return (
     <div className="night-rail">
@@ -160,8 +163,8 @@ export function NightRailView({
           <p className="night-rail__status" data-state={snapshot.state} role="status">
             {stateLabel(snapshot.state)} · {presenceLabel(snapshot.presenceCount)}
           </p>
-          <p className="night-rail__live" aria-live="polite" data-live={live}>
-            {live ? 'Live updates are on.' : 'Showing the last saved table.'}
+          <p className="night-rail__live" aria-live="polite" data-live={live && connected}>
+            {live && connected ? 'Live updates are on.' : 'Showing the last saved table.'}
           </p>
           {attendance === undefined ? null : (
             <AttendanceControl

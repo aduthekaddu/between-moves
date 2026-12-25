@@ -134,6 +134,26 @@ describe('BM-043 Game subscriptions', () => {
     await reader.cancel();
   });
 
+  it('gives no token and no stream for a finished Game (#174)', async () => {
+    const deps = setup();
+    const issued = await createGameRealtimeTokenHandler(deps)(tokenRequest(), houseId, gameId);
+    const { token } = (await issued.json()) as { token: string };
+    vi.mocked(deps.readPosition).mockResolvedValue({
+      ...position,
+      state: 'completed',
+      result: 'white_win',
+    });
+
+    const refused = await createGameRealtimeTokenHandler(deps)(tokenRequest(), houseId, gameId);
+    expect(refused.status).toBe(409);
+    const stream = await createGameRealtimeStreamHandler(deps)(
+      streamRequest(token),
+      houseId,
+      gameId,
+    );
+    expect(stream.status).toBe(409);
+  });
+
   it('denies cross-House reads and tokens for another Game or viewer', async () => {
     const deps = setup();
     const issued = deps.issueToken({

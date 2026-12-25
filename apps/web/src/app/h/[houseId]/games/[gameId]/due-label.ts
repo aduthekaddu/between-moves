@@ -25,7 +25,15 @@ function currentMinute(): number {
   return Math.floor(Date.now() / MINUTE) * MINUTE;
 }
 
-/** The browser's clock, ticking each minute; null while rendering on the server. */
-export function useMinuteClock(): number | null {
-  return useSyncExternalStore(subscribeToMinutes, currentMinute, () => null);
+function subscribeToNothing(): () => void {
+  return () => {};
+}
+
+/** The browser's clock, ticking each minute while needed; null while rendering on the server. */
+export function useMinuteClock(needed: boolean): number | null {
+  return useSyncExternalStore(
+    needed ? subscribeToMinutes : subscribeToNothing,
+    currentMinute,
+    () => null,
+  );
 }

@@ -5,9 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MoveEntry, UNDO_WINDOW_MS } from './move-entry';
 import type { MoveEntryPosition } from './move-entry-wire';
 import { requireFen } from './board-model';
+import { replayPositions } from './game-review';
 
 const refresh = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
+
+vi.mock('./game-review', async (original) => {
+  const actual = await original<typeof import('./game-review')>();
+  return { ...actual, replayPositions: vi.fn(actual.replayPositions) };
+});
 
 const played: string[] = [];
 vi.mock('../../../../_components/paper-sound', () => ({
@@ -243,6 +249,17 @@ describe('live move entry', () => {
     fetchMock.mockResolvedValue(json(initial));
     await click('.move-entry__banner button');
     expect(container.textContent).toContain('Your move');
+  });
+
+  it('reads the Game in place when the connection returns (#174)', async () => {
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    await mount(correspondence);
+    fetchMock.mockResolvedValue(
+      json({ ...correspondence, ...afterMove, mode: 'correspondence', liveClock: undefined }),
+    );
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(container.textContent).toContain('Move list (1)');
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it('sends a live move on the second tap and shows the accepted snapshot', async () => {
@@ -898,6 +915,50 @@ describe('live move entry', () => {
       const beforeOpen = readsOfTheGame();
       await act(async () => source.onopen?.());
       expect(readsOfTheGame()).toBe(beforeOpen + 1);
+    });
+
+    it('closes the stream and stops reading once the Game ends (#174)', async () => {
+      const source = await mountWithStream();
+      const ended = { ...initial, state: 'completed', result: 'black_win', version: 1 };
+      fetchMock.mockImplementation(async () => json(ended));
+      await advance(POLL_MS);
+      expect(container.textContent).toContain('Game complete');
+      expect(source.close).toHaveBeenCalledOnce();
+      const calls = fetchMock.mock.calls.length;
+      await advance(20 * 60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(calls);
+      expect(FakeEventSource.instances).toHaveLength(1);
+    });
+
+    it('opens no stream and reads nothing for a Game that had already ended (#174)', async () => {
+      vi.stubGlobal('EventSource', FakeEventSource);
+      await mount({ ...afterMove, state: 'completed', result: 'white_win' });
+      await act(async () => window.dispatchEvent(new Event('focus')));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(FakeEventSource.instances).toHaveLength(0);
+    });
+
+    it('keeps the clocks and the replayed Moves when a poll finds nothing new (#174)', async () => {
+      await mountWithStream();
+      fetchMock.mockImplementation(async (url: string) =>
+        json(url.endsWith('/realtime-token') ? token : afterMove),
+      );
+      await advance(POLL_MS);
+      const clock = container.querySelector('[data-testid="black-clock"]');
+      expect(clock?.textContent).toBe('2:00');
+      vi.mocked(replayPositions).mockClear();
+
+      fetchMock.mockImplementation(async (url: string) =>
+        json(
+          url.endsWith('/realtime-token')
+            ? token
+            : { ...afterMove, serverNow: '2026-09-24T12:00:07.000Z' },
+        ),
+      );
+      await advance(POLL_MS);
+      expect(container.querySelector('[data-testid="black-clock"]')).toBe(clock);
+      expect(clock?.textContent).toBe('1:55');
+      expect(replayPositions).not.toHaveBeenCalled();
     });
 
     it('still reads on focus while the stream is open', async () => {
