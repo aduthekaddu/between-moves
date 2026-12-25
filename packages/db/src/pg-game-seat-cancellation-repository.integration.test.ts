@@ -7,6 +7,7 @@ import { migrateDown, migrateUp } from './migrations';
 import { PgGameSeatAcceptanceRepository } from './pg-game-seat-acceptance-repository';
 import { PgGameSeatCancellationRepository } from './pg-game-seat-cancellation-repository';
 import { PgGameSeatRepository } from './pg-game-seat-repository';
+import { PgMembershipAdminRepository } from './pg-membership-admin-repository';
 import { PgOpenSeatReadRepository } from './pg-open-seat-read-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
@@ -134,6 +135,22 @@ describe('PostgreSQL Open seat cancellation', () => {
     ).resolves.toMatchObject({ cancelledBy: 'challenged', cancelledNow: true });
     await expect(states(id(1_420))).resolves.toEqual({ game: 'cancelled', seat: 'cancelled' });
     await expect(states(id(1_430))).resolves.toEqual({ game: 'waiting', seat: 'open' });
+  });
+
+  it('cancels a challenge to a departing Member and keeps unrelated seats and active Games', async () => {
+    await seats.create(as('ada'), seat(1_460, world.first.nonOwner.membershipId));
+    await seats.create(as('ada'), seat(1_470));
+    await seats.create(as('bea'), seat(1_480));
+    await acceptances.accept(as('ada'), { gameId: id(1_480), acceptedAt: now });
+
+    await new PgMembershipAdminRepository(database).leave(as('bea'), {
+      auditId: id(1_490),
+      leftAt: now,
+    });
+
+    await expect(states(id(1_460))).resolves.toEqual({ game: 'cancelled', seat: 'cancelled' });
+    await expect(states(id(1_470))).resolves.toEqual({ game: 'waiting', seat: 'open' });
+    await expect(states(id(1_480))).resolves.toEqual({ game: 'active', seat: 'accepted' });
   });
 
   it('[BM-022] [DR-SEC-01] keeps taken and other-House seats', async () => {

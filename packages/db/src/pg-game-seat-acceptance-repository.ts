@@ -10,7 +10,6 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { asRetryableTransactionError } from './pg-transaction-error';
 
 interface GameLockRow extends QueryResultRow {
-  readonly actor_membership_id: unknown;
   readonly game_state: unknown;
   readonly white_membership_id: unknown;
   readonly black_membership_id: unknown;
@@ -26,7 +25,12 @@ interface SeatLockRow extends QueryResultRow {
   readonly expires_at: unknown;
 }
 
-type AcceptanceRow = GameLockRow & SeatLockRow;
+interface ParticipantRow extends QueryResultRow {
+  readonly id: unknown;
+  readonly user_id: unknown;
+}
+
+type AcceptanceRow = GameLockRow & SeatLockRow & { readonly actor_membership_id: string };
 
 type TransactionResult = GameSeatAcceptanceResult | { readonly expired: true };
 
@@ -60,16 +64,51 @@ async function lockedAcceptanceRow(
   context: AuthorizationContext,
   gameId: string,
 ): Promise<AcceptanceRow> {
-  const gameResult = await client.query<GameLockRow>(
-    `select actor.id::text as actor_membership_id, g.state as game_state,
-            g.white_membership_id::text, g.black_membership_id::text, g.clock_policy,
-            g.mode, g.night_id::text
-       from games g
-       join memberships actor
-         on actor.house_id = g.house_id and actor.user_id = $3 and actor.status = 'active'
-      where g.house_id = $1 and g.id = $2
-      for update of g`,
+  const house = await client.query(
+    `select id from houses where id = $1 and status = 'active' for share`,
+    [context.houseId],
+  );
+  if (house.rowCount !== 1) throw new DomainError('not_found', 'Open seat is unavailable');
+
+  const participants = await client.query<ParticipantRow>(
+    `select m.id::text, m.user_id::text
+       from memberships m
+      where m.house_id = $1 and m.status = 'active'
+        and (m.user_id = $3 or m.id in (
+          select creator_membership_id from open_seats where house_id = $1 and game_id = $2
+        ))
+      order by m.id
+      for share`,
     [context.houseId, gameId, context.viewerId],
+  );
+  let actorMembershipId: string | undefined;
+  const activeMemberIds = new Set<string>();
+  for (const participant of participants.rows) {
+    const memberId = stringValue(participant.id, 'membership id');
+    activeMemberIds.add(memberId);
+    if (stringValue(participant.user_id, 'user id') === context.viewerId) {
+      actorMembershipId = memberId;
+    }
+  }
+  if (actorMembershipId === undefined) {
+    throw new DomainError('not_found', 'Open seat is unavailable');
+  }
+
+  const season = await client.query<{ id: unknown }>(
+    `select id::text from seasons where house_id = $1 and state = 'active' for share`,
+    [context.houseId],
+  );
+  const seasonRow = season.rows[0];
+  if (seasonRow === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
+  const seasonId = stringValue(seasonRow.id, 'Season id');
+
+  const gameResult = await client.query<GameLockRow>(
+    `select g.state as game_state, g.white_membership_id::text, g.black_membership_id::text,
+            g.clock_policy, g.mode, g.night_id::text
+       from games g
+      where g.house_id = $1 and g.id = $2 and g.season_id = $3
+      for update`,
+    [context.houseId, gameId, seasonId],
   );
   const gameRow = gameResult.rows[0];
   if (gameRow === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
@@ -86,18 +125,12 @@ async function lockedAcceptanceRow(
   );
   const seatRow = seatResult.rows[0];
   if (seatRow === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
+  const creatorMembershipId = stringValue(seatRow.creator_membership_id, 'creator membership id');
+  if (!activeMemberIds.has(creatorMembershipId)) {
+    throw new DomainError('not_found', 'Open seat is unavailable');
+  }
 
-  const actorMembershipId = stringValue(gameRow.actor_membership_id, 'actor membership id');
-  const actorResult = await client.query(
-    `select 1
-       from memberships
-      where id = $1 and house_id = $2 and status = 'active'
-      for update`,
-    [actorMembershipId, context.houseId],
-  );
-  if (actorResult.rowCount !== 1) throw new DomainError('not_found', 'Open seat is unavailable');
-
-  return { ...gameRow, ...seatRow };
+  return { ...gameRow, ...seatRow, actor_membership_id: actorMembershipId };
 }
 
 async function acceptInTransaction(

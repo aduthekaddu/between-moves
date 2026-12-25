@@ -7,7 +7,7 @@ import {
   type MembershipRemovalInput,
   type MembershipRemovalResult,
 } from '@between-moves/domain';
-import type { Pool, QueryResultRow } from 'pg';
+import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import {
   asMembershipAdminTransactionError,
   parseMembershipRole,
@@ -27,6 +27,59 @@ interface LeaveRow extends QueryResultRow {
   readonly membership_id: unknown;
   readonly role: unknown;
   readonly status: unknown;
+}
+
+export async function cancelDepartingMemberSeats(
+  client: PoolClient,
+  membershipIds: readonly string[],
+): Promise<void> {
+  if (membershipIds.length === 0) return;
+  const lockedGames = await client.query<{ id: string }>(
+    `select g.id::text as id
+       from games g
+      where g.state = 'waiting'
+        and exists (
+          select 1
+            from memberships m
+            join open_seats s
+              on s.house_id = m.house_id
+             and s.game_id = g.id
+             and m.id in (s.creator_membership_id, s.intended_membership_id)
+           where m.id = any($1::uuid[])
+             and s.house_id = g.house_id
+             and s.state = 'open'
+        )
+      order by g.id
+      for update of g`,
+    [membershipIds],
+  );
+  const gameIds = lockedGames.rows.map((row) => row.id);
+  if (gameIds.length === 0) return;
+
+  const lockedSeats = await client.query<{ id: string; game_id: string }>(
+    `select s.id::text as id, s.game_id::text as game_id
+       from open_seats s
+      where s.game_id = any($1::uuid[])
+        and s.state = 'open'
+        and (s.creator_membership_id = any($2::uuid[]) or s.intended_membership_id = any($2::uuid[]))
+      order by s.id
+      for update`,
+    [gameIds, membershipIds],
+  );
+  if (lockedSeats.rows.length === 0) return;
+
+  const seatIds = lockedSeats.rows.map((row) => row.id);
+  const cancelledGameIds = lockedSeats.rows.map((row) => row.game_id);
+  await client.query(
+    `update games set state = 'cancelled'
+      where id = any($1::uuid[]) and state = 'waiting'`,
+    [cancelledGameIds],
+  );
+  await client.query(
+    `update open_seats set state = 'cancelled'
+      where id = any($1::uuid[]) and state = 'open'`,
+    [seatIds],
+  );
 }
 
 /** Remove one unprotected active Member and append its audit. */
@@ -89,6 +142,7 @@ export async function removeMembershipInPostgres(
         where id = $1`,
       [input.targetMembershipId, input.removedAt],
     );
+    await cancelDepartingMemberSeats(client, [input.targetMembershipId]);
     await client.query(
       `insert into membership_audit
         (id, house_id, actor_membership_id, action, target_membership_id, metadata, created_at)
@@ -152,6 +206,7 @@ export async function leaveMembershipInPostgres(
         where id = $1`,
       [membershipId, input.leftAt],
     );
+    await cancelDepartingMemberSeats(client, [membershipId]);
     await client.query(
       `insert into membership_audit
         (id, house_id, actor_membership_id, action, target_membership_id, metadata, created_at)

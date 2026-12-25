@@ -158,6 +158,7 @@ function NightLifecycleControls({
   night,
   position,
   canEdit,
+  seasonActive,
   hostCandidates,
   onChanged,
   onError,
@@ -167,6 +168,7 @@ function NightLifecycleControls({
   readonly night: HouseNightView;
   readonly position: number;
   readonly canEdit: boolean;
+  readonly seasonActive: boolean;
   readonly hostCandidates: readonly NightHostCandidate[];
   readonly onChanged: (night: HouseNightView) => void;
   readonly onError: (message: string) => void;
@@ -174,7 +176,7 @@ function NightLifecycleControls({
   readonly manage?: ReactNode;
 }) {
   const [hostMembershipId, setHostMembershipId] = useState(night.hostMembershipId ?? '');
-  const canHost = canEdit || night.viewerIsHost;
+  const canHost = seasonActive && (canEdit || night.viewerIsHost);
   const open = night.state === 'scheduled' || night.state === 'live';
 
   async function rsvp(status: NightRsvpStatus) {
@@ -274,12 +276,14 @@ function NightLifecycleControls({
 export function NightSchedule({
   houseId,
   membershipRole,
+  seasonActive = true,
   timeZone,
   initialNights,
   hostCandidates = [],
 }: {
   readonly houseId: string;
   readonly membershipRole: MembershipRole;
+  readonly seasonActive?: boolean;
   readonly timeZone: string;
   readonly initialNights: readonly HouseNightView[];
   readonly hostCandidates?: readonly NightHostCandidate[];
@@ -287,7 +291,7 @@ export function NightSchedule({
   const [nights, setNights] = useState(initialNights);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const canEdit = membershipRole !== 'member';
+  const canEdit = seasonActive && membershipRole !== 'member';
   const replace = (changed: HouseNightView) =>
     setNights((current) =>
       current.map((night) => (night.nightId === changed.nightId ? changed : night)),
@@ -335,6 +339,7 @@ export function NightSchedule({
                 night={night}
                 position={index + 1}
                 canEdit={canEdit}
+                seasonActive={seasonActive}
                 hostCandidates={hostCandidates}
                 onChanged={replace}
                 onError={(message) => setError(message === '' ? null : message)}
