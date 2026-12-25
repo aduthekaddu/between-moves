@@ -144,6 +144,54 @@ describe('PostgreSQL Between Moves Night schedule', () => {
     ]);
   });
 
+  it.each(['closing', 'closed'])(
+    'keeps the schedule and audit intact in a %s Season',
+    async (state) => {
+      const owner = fakeAuthorizationContext({
+        viewerId: world.first.member.userId,
+        houseId: world.first.houseId,
+      });
+      await seasons.beginClosing(owner, {
+        seasonId,
+        closingEventId: '01941f29-7c00-7000-8000-000000000915',
+        closingAt: createdAt,
+      });
+      if (state === 'closed') await seasons.finalize(owner, { seasonId, closedAt: createdAt });
+
+      const input = {
+        nightId: nightIds[0],
+        auditId: '01941f29-7c00-7000-8000-000000000916',
+        changedAt: createdAt,
+      };
+      await expect(
+        nights.change(owner, {
+          ...input,
+          command: { kind: 'cancel' },
+        }),
+      ).rejects.toMatchObject({ code: 'not_found' });
+      await expect(
+        nights.change(owner, {
+          ...input,
+          command: {
+            kind: 'reschedule',
+            scheduledStart: new Date('2026-09-05T14:30:00.000Z'),
+            scheduledEnd: new Date('2026-09-05T16:30:00.000Z'),
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'not_found' });
+      const night = await database.query(
+        'select state, scheduled_start from house_nights where id=$1',
+        [nightIds[0]],
+      );
+      expect(night.rows).toEqual([
+        { state: 'scheduled', scheduled_start: new Date('2026-09-04T14:00:00.000Z') },
+      ]);
+      await expect(database.query('select action from night_audit')).resolves.toMatchObject({
+        rows: [],
+      });
+    },
+  );
+
   it('[BM-020] [DR-NIGHT-03] refuses a clashing start and a started Night, and audits only real changes', async () => {
     const owner = fakeAuthorizationContext({
       viewerId: world.first.member.userId,
@@ -358,5 +406,56 @@ describe('PostgreSQL Between Moves Night schedule', () => {
         ],
       ),
     ).rejects.toMatchObject({ code: '23503', constraint: 'night_audit_actor_house_fk' });
+  });
+
+  it('locks seasons before house_nights when changing the schedule', async () => {
+    const owner = fakeAuthorizationContext({
+      viewerId: world.first.member.userId,
+      houseId: world.first.houseId,
+    });
+    const blocker = await database.connect();
+    try {
+      const pidResult = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const blockerPid = pidResult.rows[0]!.pid;
+      await blocker.query('begin');
+      await blocker.query('select id from seasons where id = $1 for update', [seasonId]);
+
+      const changeOutcome = nights
+        .change(owner, {
+          nightId: nightIds[0],
+          auditId: '01941f29-7c00-7000-8000-000000000925',
+          command: { kind: 'cancel' },
+          changedAt: createdAt,
+        })
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+
+      let blocked = false;
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await database.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [blockerPid],
+        );
+        if (waiting.rowCount !== 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+
+      await blocker.query('select id from house_nights where id = $1 for update', [nightIds[0]]);
+      await blocker.query('commit');
+
+      expect(await changeOutcome).toMatchObject({
+        value: { changedNow: true, night: { state: 'cancelled' } },
+      });
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+    }
   });
 });

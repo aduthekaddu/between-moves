@@ -9,6 +9,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { PgHouseChatRepository } from './pg-house-chat-repository';
+import { PgSeasonRepository } from './pg-season-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
@@ -36,6 +37,17 @@ describe('PostgreSQL House chat repository', () => {
       `insert into seasons (id, house_id, title, state, created_at, updated_at)
        values ($1, $2, 'Chat season', 'draft', $3, $3)`,
       [seasonId, world.first.houseId, startedAt],
+    );
+    await database.query(
+      `insert into season_charters
+        (id, season_id, version, correspondence_pace_hours, night_recurrence, points_recipe, published_at)
+       values ($1, $2, 1, 48, '{}', '{}', $3)`,
+      [id(974), seasonId, startedAt],
+    );
+    await database.query(
+      `update seasons set state='active', starts_at=$2, ends_at=$3, published_charter_version=1
+        where id=$1`,
+      [seasonId, startedAt, new Date('2026-10-16T14:00:00.000Z')],
     );
     await database.query(
       `insert into house_nights
@@ -103,6 +115,34 @@ describe('PostgreSQL House chat repository', () => {
       canModerate: false,
       messages: [expect.objectContaining({ id: id(981), body: '<script>alert(1)</script>' })],
     });
+  });
+
+  it.each(['closing', 'closed'])('refuses posts to a live Night in a %s Season', async (state) => {
+    const owner = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.member.userId,
+    });
+    const at = new Date('2026-09-18T14:05:00.000Z');
+    const seasons = new PgSeasonRepository(database);
+    await seasons.beginClosing(owner, { seasonId, closingEventId: id(980), closingAt: at });
+    if (state === 'closed') await seasons.finalize(owner, { seasonId, closedAt: at });
+
+    await expect(
+      repository.post(owner, {
+        id: id(981),
+        eventId: id(982),
+        nightId,
+        body: 'Good game',
+        postedAt: at,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(repository.readRecent(owner, nightId)).resolves.toMatchObject({
+      chatSequence: 0n,
+      messages: [],
+    });
+    await expect(
+      database.query('select id from outbox_events where topic=$1', [NIGHT_CHAT_POSTED_TOPIC]),
+    ).resolves.toMatchObject({ rows: [] });
   });
 
   it('[BM-040] soft-deletes a message so reconnect no longer renders it', async () => {
@@ -291,5 +331,55 @@ describe('PostgreSQL House chat repository', () => {
         [id(990), world.first.houseId, nightId, world.first.member.membershipId, 'x'.repeat(2001)],
       ),
     ).rejects.toMatchObject({ code: '23514', constraint: 'house_messages_body_check' });
+  });
+
+  it('locks seasons before house_nights when posting House chat', async () => {
+    const owner = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.member.userId,
+    });
+    const blocker = await database.connect();
+    try {
+      const pidResult = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const blockerPid = pidResult.rows[0]!.pid;
+      await blocker.query('begin');
+      await blocker.query('select id from seasons where id = $1 for update', [seasonId]);
+
+      const postOutcome = repository
+        .post(owner, {
+          id: id(991),
+          eventId: id(992),
+          nightId,
+          body: 'Ordered lock check',
+          postedAt: new Date('2026-09-18T14:15:00.000Z'),
+        })
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+
+      let blocked = false;
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await database.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [blockerPid],
+        );
+        if (waiting.rowCount !== 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+
+      await blocker.query('select id from house_nights where id = $1 for update', [nightId]);
+      await blocker.query('commit');
+
+      expect(await postOutcome).toMatchObject({ value: { body: 'Ordered lock check' } });
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+    }
   });
 });

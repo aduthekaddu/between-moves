@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** [BM-052] Restore into a fresh, isolated staging database and record the result. */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { access, mkdir, open } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -89,38 +89,7 @@ const replaySql = `select coalesce(json_agg(games), '[]'::json)::text from (
   from games g order by g.id
 ) games`;
 
-const integritySql = `select json_build_object(
-  'move_sequence_gaps', (select count(*) from (
-    select g.id from games g left join moves m on m.game_id = g.id
-    group by g.id having count(m.id) <> g.current_ply
-      or coalesce(max(m.ply), 0) <> g.current_ply
-  ) bad),
-  'standings_mismatches', (select count(*) from season_final_standings f
-    where f.points <> coalesce((select sum(l.points) from season_score_ledger l
-      where l.season_id=f.season_id and l.membership_id=f.membership_id), 0)
-      or f.rank <> (select 1 + count(*) from
-        season_final_standings higher where higher.season_id=f.season_id
-        and higher.points > f.points)),
-  'missing_scored_standings', (select count(*) from (
-    select distinct l.season_id, l.membership_id
-      from season_score_ledger l join seasons s on s.id=l.season_id
-      where s.state='closed'
-    except select f.season_id, f.membership_id from season_final_standings f
-  ) missing),
-  'cross_house_rows', (
-    (select count(*) from games g join seasons s on s.id=g.season_id
-      where g.house_id <> s.house_id) +
-    (select count(*) from moves m join games g on g.id=m.game_id
-      join memberships member on member.id=m.actor_membership_id
-      where m.house_id <> g.house_id or m.house_id <> member.house_id) +
-    (select count(*) from season_score_ledger l join seasons s on s.id=l.season_id
-      join memberships member on member.id=l.membership_id
-      where l.house_id <> s.house_id or l.house_id <> member.house_id) +
-    (select count(*) from season_final_standings f join seasons s on s.id=f.season_id
-      join memberships member on member.id=f.membership_id
-      where f.house_id <> s.house_id or f.house_id <> member.house_id)
-  )
-)::text`;
+const integritySql = readFileSync(new URL('./restore-integrity.sql', import.meta.url), 'utf8');
 
 export async function runDrill(env = process.env, run = command) {
   const config = validateConfig(env);
@@ -172,16 +141,14 @@ export async function runDrill(env = process.env, run = command) {
     if (env.PGPORT) databaseUrl.port = env.PGPORT;
     databaseUrl.searchParams.set('sslmode', 'require');
     drillEnv.DATABASE_URL = databaseUrl.toString();
-    await run(
-      'pnpm',
-      ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), 'down'],
-      { env: drillEnv },
-    );
-    await run(
-      'pnpm',
-      ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), 'up'],
-      { env: drillEnv },
-    );
+    // An older backup can end at 0028, whose reversal requires an issuer on every account.
+    for (const direction of ['up', 'down', 'up']) {
+      await run(
+        'pnpm',
+        ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), direction],
+        { env: drillEnv },
+      );
+    }
     const integrity = JSON.parse(
       await run('psql', [
         '-X',

@@ -52,6 +52,7 @@ describe('Move Shelf view', () => {
     expect(html).toContain('Waiting on Grace');
     expect(html).toContain('Draw');
     expect(html).toContain(`/h/${houseId}/games/needs-overdue`);
+    expect(html).toContain(`href="/h/${houseId}/games/recent"`);
     expect(html).toContain('<time');
   });
 

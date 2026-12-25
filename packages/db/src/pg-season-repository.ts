@@ -17,6 +17,7 @@ import {
   type SeasonPublishResult,
   type SeasonReadRepository,
   type SeasonRepository,
+  type SeasonState,
   type NightRecurrence,
 } from '@between-moves/domain';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
@@ -26,7 +27,7 @@ import {
   readLatestClosedSeason,
   snapshotAndEnqueueClosing,
 } from './pg-season-closing';
-import { parseHouseSeasonRow, type HouseSeasonRow } from './season-row-parser';
+import { parseHouseSeasonRow, parseSeasonState, type HouseSeasonRow } from './season-row-parser';
 
 interface SeasonRow extends QueryResultRow {
   readonly state: unknown;
@@ -96,7 +97,7 @@ async function authorizedHouse(client: PoolClient, context: AuthorizationContext
         and m.status = 'active'
         and m.role in ('owner', 'steward')
       where h.id = $1 and h.status = 'active'
-      for update of h`,
+      for no key update of h`,
     [context.houseId, context.viewerId],
   );
   if (result.rowCount !== 1) throw new DomainError('not_found', 'Season is unavailable');
@@ -274,6 +275,22 @@ export class PgSeasonRepository
     );
     const row = result.rows[0];
     return row === undefined ? null : parseHouseSeasonRow(row);
+  }
+
+  async readState(context: AuthorizationContext, seasonId: string): Promise<SeasonState | null> {
+    const result = await this.database.query<{ state: unknown }>(
+      `select s.state
+         from seasons s
+         join houses h on h.id = s.house_id and h.status = 'active'
+         join memberships m
+           on m.house_id = s.house_id
+          and m.user_id = $3
+          and m.status = 'active'
+        where s.id = $1 and s.house_id = $2`,
+      [seasonId, context.houseId, context.viewerId],
+    );
+    const state = result.rows[0]?.state;
+    return state === undefined ? null : parseSeasonState(state);
   }
 
   async draft(context: AuthorizationContext, input: SeasonDraftInput): Promise<SeasonDraftResult> {
