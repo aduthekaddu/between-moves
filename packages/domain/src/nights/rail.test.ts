@@ -7,6 +7,7 @@ import {
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
   nightSequenceForState,
+  type NightRailResult,
   type NightRailSnapshot,
 } from './rail';
 
@@ -341,5 +342,40 @@ describe('Night rail read order', () => {
         snapshot({ activeBoards: [{ ...board, sequence: 12n }, newGame] }),
       ),
     ).toBe('older');
+  });
+
+  it('[BM-038] calls a read older when it only lacks a Game the rail on screen holds', () => {
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    const shown = snapshot({ activeBoards: [{ ...board, sequence: 9n }, newGame] });
+    expect(compareNightRailReads(at(9n), shown)).toBe('older');
+    expect(compareNightRailReads(at(10n), shown)).toBe('mixed');
+  });
+
+  describe('when newer results fill the list', () => {
+    const result = (index: number): NightRailResult => ({
+      gameId: `result-${index}`,
+      sequence: 20n,
+      result: 'draw',
+      resultReason: null,
+      completedAt: new Date(Date.UTC(2026, 8, 4, 15, index)),
+      white: board.white,
+      black: board.black,
+    });
+    const results = (newest: number, oldest: number) =>
+      Array.from({ length: newest - oldest + 1 }, (_, index) => result(newest - index));
+
+    it('[BM-038] takes a read whose newest result pushed the oldest one out', () => {
+      const before = snapshot({ recentResults: results(8, 1) });
+      const after = snapshot({ recentResults: results(9, 2) });
+      expect(compareNightRailReads(after, before)).toBe('same-or-newer');
+      expect(compareNightRailReads(before, after)).toBe('older');
+    });
+
+    it('[BM-038] takes a read after a board finished and eight later results pushed it out', () => {
+      const before = snapshot({ recentResults: results(3, 1) });
+      const after = snapshot({ activeBoards: [], recentResults: results(12, 5) });
+      expect(compareNightRailReads(after, before)).toBe('same-or-newer');
+      expect(compareNightRailReads(before, after)).toBe('older');
+    });
   });
 });

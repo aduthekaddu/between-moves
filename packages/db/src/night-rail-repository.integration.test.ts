@@ -231,4 +231,54 @@ describe('PostgreSQL Night rail snapshot', () => {
       ),
     ).resolves.toBeNull();
   });
+
+  it('[BM-038] shows a Game once when it finishes while the rail is read', async () => {
+    let gameReads = 0;
+    // Finish the active Game after the first of the two Game reads and before the second.
+    const finishBetweenReads = async (text: unknown, read: () => Promise<unknown>) => {
+      if (!String(text).includes('from games g')) return read();
+      gameReads += 1;
+      if (gameReads === 1) {
+        const rows = read();
+        finished = rows.then(() =>
+          database.query(
+            `update games
+                set state = 'completed', result = 'white_win', result_reason = 'resign',
+                    completed_at = $2, outbox_sequence = 2
+              where id = $1`,
+            [activeGameId, startedAt],
+          ),
+        );
+        return rows;
+      }
+      await finished;
+      return read();
+    };
+    let finished: Promise<unknown> = Promise.resolve();
+    const intercept = <T extends Pick<Pool, 'query'>>(target: T): T =>
+      new Proxy(target, {
+        get(object, key) {
+          const value: unknown = Reflect.get(object, key);
+          if (typeof value !== 'function') return value;
+          if (key === 'query') {
+            return (...input: unknown[]) =>
+              finishBetweenReads(input[0], () => value.apply(object, input) as Promise<unknown>);
+          }
+          if (key === 'connect') return async () => intercept(await value.apply(object));
+          return value.bind(object) as unknown;
+        },
+      });
+
+    const rail = await new PgNightRailRepository(intercept(database)).read(
+      fakeAuthorizationContext({
+        viewerId: world.first.member.userId,
+        houseId: world.first.houseId,
+      }),
+      nightIds[0],
+    );
+
+    expect(gameReads).toBe(2);
+    expect(rail?.activeBoards.map((board) => board.gameId)).toEqual([activeGameId]);
+    expect(rail?.recentResults.map((result) => result.gameId)).toEqual([completedGameId]);
+  });
 });

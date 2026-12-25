@@ -100,6 +100,7 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
   const close = vi.fn();
   const source: NightRailLiveSource = {
     onopen: null,
+    onerror: null,
     onmessage: null,
     addEventListener: (_type, listener) => presenceListeners.add(listener),
     removeEventListener: (_type, listener) => presenceListeners.delete(listener),
@@ -117,7 +118,7 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
     refetchRail: vi.fn(async (): Promise<NightRailSnapshotResponse> => rail),
   };
   const connect = vi.fn(() => source);
-  const onLive = vi.fn();
+  const setLive = vi.fn();
   let snapshot = rail;
   let currentChat = initialChat;
   const stop = startNightRailLive({
@@ -137,14 +138,14 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
     applyChat: (incoming) => {
       currentChat = retainNewerChatSnapshot(incoming, currentChat ?? incoming);
     },
-    onLive,
+    setLive,
   });
   return {
     stop,
     connect,
     close,
     requests,
-    onLive,
+    setLive,
     get snapshot() {
       return snapshot;
     },
@@ -153,6 +154,9 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
     },
     open() {
       source.onopen?.(new Event('open'));
+    },
+    interrupt() {
+      source.onerror?.(new Event('error'));
     },
     message(data: string) {
       source.onmessage?.(new MessageEvent<string>('message', { data }));
@@ -310,8 +314,49 @@ describe('Night rail live session', () => {
 
     session.open();
 
-    expect(session.onLive).toHaveBeenCalledOnce();
+    expect(session.setLive.mock.calls).toEqual([[true]]);
     expect(session.requests.refetchChat).not.toHaveBeenCalled();
+    session.stop();
+  });
+
+  it('[BM-038] reads the rail again when the stream reopens after an interruption', async () => {
+    const session = liveSession();
+    const opponentMoved = {
+      ...rail,
+      activeBoards: rail.activeBoards.map((board) => ({ ...board, sequence: '2', lastSan: 'e5' })),
+    };
+    session.requests.refetchRail.mockResolvedValue(opponentMoved);
+
+    session.open();
+    await settle();
+    expect(session.requests.refetchRail).not.toHaveBeenCalled();
+
+    session.interrupt();
+    session.open();
+    await settle();
+    expect(session.requests.refetchRail).toHaveBeenCalledOnce();
+    expect(session.snapshot.activeBoards[0]?.lastSan).toBe('e5');
+    session.stop();
+  });
+
+  it('[BM-038] stops claiming live updates while the stream is interrupted', async () => {
+    const session = liveSession(chat);
+    let landChat: ((value: HouseChatSnapshotResponse) => void) | undefined;
+    session.requests.refetchChat.mockReturnValueOnce(
+      new Promise((resolve) => {
+        landChat = resolve;
+      }),
+    );
+
+    session.open();
+    session.interrupt();
+    landChat?.(durableChat);
+    await settle();
+    expect(session.setLive.mock.calls).toEqual([[false]]);
+
+    session.open();
+    await settle();
+    expect(session.setLive.mock.calls).toEqual([[false], [true]]);
     session.stop();
   });
 
@@ -319,12 +364,12 @@ describe('Night rail live session', () => {
     const session = liveSession(chat);
 
     session.open();
-    expect(session.onLive).not.toHaveBeenCalled();
+    expect(session.setLive).not.toHaveBeenCalled();
     await settle();
 
     expect(session.requests.refetchChat).toHaveBeenCalledOnce();
     expect(session.chat).toEqual(durableChat);
-    expect(session.onLive).toHaveBeenCalledOnce();
+    expect(session.setLive.mock.calls).toEqual([[true]]);
     session.stop();
   });
 
@@ -345,7 +390,7 @@ describe('Night rail live session', () => {
       session.stop();
       await vi.advanceTimersByTimeAsync(120_000);
       expect(session.requests.refetchChat).toHaveBeenCalledTimes(2);
-      expect(session.onLive).not.toHaveBeenCalled();
+      expect(session.setLive).not.toHaveBeenCalled();
       expect(session.chat).toEqual(chat);
     } finally {
       vi.useRealTimers();
@@ -533,12 +578,12 @@ describe('Night rail live session', () => {
       session.open();
       await vi.advanceTimersByTimeAsync(0);
       expect(session.chat).toEqual(chat);
-      expect(session.onLive).not.toHaveBeenCalled();
+      expect(session.setLive).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(30_000);
 
       expect(session.requests.refetchChat).toHaveBeenCalledTimes(2);
       expect(session.chat?.chatSequence).toBe('3');
-      expect(session.onLive).toHaveBeenCalledOnce();
+      expect(session.setLive.mock.calls).toEqual([[true]]);
       session.stop();
     } finally {
       vi.useRealTimers();

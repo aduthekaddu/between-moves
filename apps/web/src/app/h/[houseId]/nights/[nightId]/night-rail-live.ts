@@ -163,6 +163,7 @@ function durableRead<T>(read: () => Promise<T>, apply: (value: T) => void) {
 
 export interface NightRailLiveSource extends NightPresenceSource {
   onopen: ((event: Event) => void) | null;
+  onerror: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent<string>) => void) | null;
   close(): void;
 }
@@ -177,7 +178,8 @@ export interface NightRailLiveOptions {
   ) => void;
   readonly readChat: () => HouseChatSnapshotResponse | undefined;
   readonly applyChat: (incoming: HouseChatSnapshotResponse) => void;
-  readonly onLive: () => void;
+  /** Whether the stream is open and the page has caught up with it. */
+  readonly setLive: (live: boolean) => void;
 }
 
 /** [BM-038] [BM-040] One stream carries rail, chat and presence events until the returned stop runs. */
@@ -185,10 +187,11 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const { requests } = options;
   let cancelled = false;
   let presenceRevision = 0;
+  let stream: 'connecting' | 'open' | 'interrupted' = 'connecting';
   const source = options.connect();
   const durableChat = durableRead(requests.refetchChat, (incoming) => {
     options.applyChat(incoming);
-    options.onLive();
+    if (stream === 'open') options.setLive(true);
   });
   const writeRail = (incoming: NightRailSnapshotResponse, presenceRevisionAtStart: number) => {
     if (cancelled) return;
@@ -207,11 +210,18 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     (read) => writeRail(read.snapshot, read.presenceRevisionAtStart),
   );
   source.onopen = () => {
+    // Events sent during an interruption are lost, so read what they would have changed.
+    if (stream === 'interrupted') durableRail.request();
+    stream = 'open';
     if (options.readChat() === undefined) {
-      options.onLive();
+      options.setLive(true);
       return;
     }
     durableChat.request();
+  };
+  source.onerror = () => {
+    stream = 'interrupted';
+    options.setLive(false);
   };
   source.onmessage = (event) => {
     const incoming = wireEvent(event.data);
@@ -253,6 +263,7 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     durableRail.stop();
     stopPresence();
     source.onopen = null;
+    source.onerror = null;
     source.close();
   };
 }
