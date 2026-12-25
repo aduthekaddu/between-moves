@@ -21,7 +21,7 @@ Each rule is an invariant or property in `BoardState.tla`. The harm says what a 
 | `OneCurrentRead`       | At most one read of the Game is current, and the reducer waits on it. An answer to an earlier read applies only when it is newer.     | Two reads race and the older one decides the board.                                                          |
 | `FreshHasNoAhead`      | An up-to-date board has no Move answer newer than its snapshot.                                                                       | The board unlocks while it still shows a half-known position.                                                |
 | `MoveNotLost`          | A staged Move leaves only by Undo or by being sent; a sending Move leaves only by its answer.                                         | A Move vanishes with no message.                                                                             |
-| `EventNotDropped`      | A poll, focus or realtime event that finds a read out leaves the board a read that starts after it. The model's `owed` flag holds it. | A Move that commits right after a read was answered stays hidden until the next poll, up to 15 s (#137).     |
+| `EventNotDropped`      | A poll, focus or realtime event that finds a read out leaves the board a read that starts after it. The model's `owed` flag holds it. | A Move that commits right after a read was answered stays hidden until the next poll (#137).                 |
 | `NoRetryAtTakenPly`    | Try again is offered only while the snapshot is not past the ply of the unsent Move.                                                  | Try again sends a Move for a ply another Move already holds, and the server refuses it (#143).               |
 | `Settles`              | Once the server and the network go quiet, the board ends up to date, matching the server, with no Move waiting.                       | The board stays on "Refreshing the board" for good. A reducer that does nothing would pass every other rule. |
 
@@ -45,9 +45,9 @@ Each action in `BoardState.tla` names, in a comment above it, the reducer case o
 - `board-machine.ts`: `transition` and every case it calls, `liveBoard`, `shownPosition`, `canMove`.
 - `board-store.ts`: each effect becomes one request (`readGame`, `sendMove`) or one timer (`startUndoTimer`). Both requests share one deadline, and a send that hits it comes back as timed out.
 - `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then reads the Game and keeps the command retryable only while the snapshot is not past the command's ply, so a read that already brought any Move at that ply drops it (an unreachable send does the same). Like every read, that read drops the retry only when the Game moved on.
-- `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls, realtime messages and an accepted flag claim send `reconcileWanted`. With a read out it asks for one more background read (`again`), which Refresh board upgrades to a foreground one. Refresh board, a settled draw or resign, and a connection that returns while the Game is in play send `refreshRequested`. Leaving the page sends `pageHidden`.
+- `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls, realtime messages and an accepted flag claim (`live/flag-claim.ts`) send `reconcileWanted`. With a read out it asks for one more background read (`again`), which Refresh board upgrades to a foreground one. Refresh board, a settled draw or resign, and a connection that returns while the Game is in play send `refreshRequested`. Leaving the page sends `pageHidden`.
 
-Synced at commit 61b2fc6. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
+Synced at: the commit that last changed this file. Last confirmed: 2026-12-25, when the board began to claim the flag (#160) and a finished Game stopped its live work (#174). Squash merges rewrite commit ids, so this file marks the sync point. After a change to the covered files, move the date forward only once the checks below pass and you have read their diff since that commit against the model's actions.
 
 ## What it leaves out
 
@@ -91,4 +91,4 @@ Done means all three pass.
 2. A new reducer event needs a model action, and a step in `clientSteps` in `board-machine.conformance.test.ts`. A new server or network behavior needs a model action and a step in `environmentSteps`.
 3. Run `node tooling/board-conformance.mjs --write`, then the three checks above.
 4. A new rule that guards a past bug gets a `BoardState.bug-<slug>.cfg` that fails on the old code.
-5. Move the sync commit.
+5. Move the sync date.

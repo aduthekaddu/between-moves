@@ -6,6 +6,7 @@ import type { MoveEntryPosition } from '../move-entry-wire';
 import { remainingTime } from './countdown';
 
 const RETRY_MS = 10_000;
+const SOONEST_AFTER_REFUSAL_MS = 1_000;
 
 /**
  * [BM-041] A seated Member's board reports the running clock when it reaches zero, so a player who
@@ -39,7 +40,7 @@ export function useFlagClaim(
       if (status === 409) {
         const known = await readGame(url);
         if (stopped) return;
-        if (known !== null) return claimAtZero(known, RETRY_MS);
+        if (known !== null) return claimAtZero(known, SOONEST_AFTER_REFUSAL_MS);
       } else if (status !== 0 && status !== 429 && status < 500) return;
       timer = window.setTimeout(claim, RETRY_MS, body);
     }
