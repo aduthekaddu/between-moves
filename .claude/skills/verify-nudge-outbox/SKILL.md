@@ -20,7 +20,7 @@ The model is `architecture/models/nudge-outbox/NudgeOutbox.tla`. It defines four
 
 ## Does the change touch the model?
 
-Synced at: the commit that last changed this file. Last confirmed: 2026-11-22, when the Nudge delivery gate replaced `PgNudgeEmailReader` (#62). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
+Synced at: the commit that last changed this file. Last confirmed: 2026-12-25, when a permanent Resend refusal and a malformed event began to fail on the first attempt (#165). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
 
 ```sh
 sync=$(git log -1 --format=%H -- .claude/skills/verify-nudge-outbox/SKILL.md)
@@ -43,7 +43,7 @@ Each action in the spec has the code path beside it. A change to a file above th
 pnpm formal:check
 ```
 
-It needs Java 17 or newer on `PATH` (`mise exec java@21 -- pnpm formal:check` works) or Docker. Each config finishes inside a 1 GB heap. `NudgeOutbox.cfg` explores 175,924 states in about 5 seconds, and `NudgeOutboxLive.cfg` 43,772 states in about 16 seconds, on one TLC worker. Each bug config stops at its first counterexample within seconds and under 10,000 states.
+It needs Java 17 or newer on `PATH` (`mise exec java@21 -- pnpm formal:check` works) or Docker. `NudgeOutbox.cfg` explores 158,128 states with two workers. `NudgeOutboxLive.cfg` explores 43,772 states with one worker. Each bug config must stop at a counterexample.
 
 | Config                                        | Reader                            | Must                     |
 | --------------------------------------------- | --------------------------------- | ------------------------ |
@@ -59,7 +59,7 @@ Read every TLC result with `/statechart`. It tells a counterexample as its short
 
 Two workers for the invariants and one for liveness, plies 0 and 1, time 0 to 3 ticks, two attempts per event, one fault per run (a Resend failure, a timeout after Resend accepted, a worker crash, or a lease lost by a live worker). The first deadline is tick 2 and a reply sets the next deadline 2 ticks out. `DeadlineMoves` lets the first deadline move once by one tick at the same ply. No product code does that today; the integration test "the deadline moved at the same ply" does it by SQL.
 
-A tick is the scale of the deadlines. The lease (30 s), the retry backoff (up to 5 minutes) and the Resend timeout are shorter than a tick, so time does not pass while a worker is mid-attempt or while an event is ready to claim. A retry lands in the same tick or the next one. Only the order of the long windows matters: the 24-hour advance window and the 23-hour retry cutoff are 2 ticks, and the Resend idempotency window (24 hours) is 3 ticks, longer than the cutoff.
+A tick is the scale of the deadlines. The lease (45 s), the retry backoff (up to 5 minutes) and the Resend timeout are shorter than a tick, so time does not pass while a worker is mid-attempt or while an event is ready to claim. A retry lands in the same tick or the next one. Only the order of the long windows matters: the 24-hour advance window and the 23-hour retry cutoff are 2 ticks, and the Resend idempotency window (24 hours) is 3 ticks, longer than the cutoff.
 
 `accountActive` stands for the House, the recipient's membership and the recipient's account together, which `dueNudgesAt` checks together.
 
@@ -70,6 +70,8 @@ Map each step of the trace to the code path beside its action. If the code can t
 It is a modeling error when a step does something the code cannot, such as time passing during one Resend call, a step that spans two transactions, or a value the database constraints forbid. Fix the model and keep its comment paths true.
 
 The model does not claim "still due when Resend accepts". The gate holds no lock across the network call, so a reply, a game end or an account change between the gate read and Resend can still let one email out for a turn that just closed. An action property `[][\A w \in Workers : (worker[w].pc = "passed" /\ Len(emails') > Len(emails)) => StillDue(outbox[worker[w].event])]_vars` breaks in five steps: queue, claim, gate passes, the player replies, Resend accepts. That window is accepted, not a finding.
+
+The model does not contain permanent failures: a malformed event, or a 4xx from Resend other than 408, 409 and 429. Such an event settles as failed on its first attempt with no email sent, so it keeps both invariants and `EventsSettle`. It breaks `DueNudgeSent` on purpose, since no retry can send that email.
 
 Out of scope: the email text, Resend webhooks, the Nudge dispatcher's batch limit and order, and isolation levels beyond "one action is one transaction or one statement".
 

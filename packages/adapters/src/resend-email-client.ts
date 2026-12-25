@@ -1,6 +1,19 @@
-import { RetriableOutboxError, type EmailMetrics } from '@between-moves/domain';
+import {
+  PermanentOutboxError,
+  RetriableOutboxError,
+  type EmailMetrics,
+} from '@between-moves/domain';
 
 const RESEND_REQUEST_TIMEOUT_MS = 30_000;
+
+/** Client errors a retry can fix: a timeout, the same key still in progress, and a rate limit. */
+const RETRIABLE_CLIENT_ERRORS: ReadonlySet<number> = new Set([408, 409, 429]);
+
+function refusal(status: number): PermanentOutboxError | RetriableOutboxError {
+  const message = `Resend email request failed (${status})`;
+  const permanent = status >= 400 && status < 500 && !RETRIABLE_CLIENT_ERRORS.has(status);
+  return permanent ? new PermanentOutboxError(message) : new RetriableOutboxError(message);
+}
 
 export interface ResendEmailClientOptions {
   readonly apiKey: string;
@@ -40,9 +53,7 @@ export class ResendEmailClient {
         }),
         signal: AbortSignal.timeout(RESEND_REQUEST_TIMEOUT_MS),
       });
-      if (!response.ok) {
-        throw new RetriableOutboxError(`Resend email request failed (${response.status})`);
-      }
+      if (!response.ok) throw refusal(response.status);
       const payload: unknown = await response.json();
       const providerId =
         payload && typeof payload === 'object' ? (payload as Record<string, unknown>).id : null;
@@ -52,7 +63,9 @@ export class ResendEmailClient {
       this.options.metrics.incrementEmailSend('success');
     } catch (error) {
       this.options.metrics.incrementEmailSend('failure');
-      if (error instanceof RetriableOutboxError) throw error;
+      if (error instanceof PermanentOutboxError || error instanceof RetriableOutboxError) {
+        throw error;
+      }
       throw new RetriableOutboxError('Resend email request failed', { cause: error });
     }
   }

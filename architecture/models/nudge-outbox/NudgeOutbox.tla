@@ -94,6 +94,7 @@ Accept(w) ==
        /\ emails' = Append(emails, [event |-> i, dueAtGate |-> worker[w].dueAtGate])
 
 \* packages/application/src/delivery/dispatcher.ts dispatchOne: attempts >= maxAttempts
+\* A fault here is one a retry can fix. A PermanentOutboxError settles as "failed" on any attempt, like the last one here.
 AfterFailure(w) == IF worker[w].attempt >= MaxAttempts THEN "failed" ELSE "retry"
 
 \* packages/adapters/src/nudge-email.ts ResendNudgeEmailSender.sendNudge; packages/adapters/src/resend-email-client.ts RESEND_REQUEST_TIMEOUT_MS
@@ -117,7 +118,7 @@ Settle(w) ==
   /\ worker[w].pc = "settling"
   /\ LET i == worker[w].event
          o == worker[w].outcome IN
-       IF outbox[i].settled # "no"
+       IF outbox[i].settled # "no" \/ outbox[i].attempts # worker[w].attempt
        THEN UNCHANGED outbox
        ELSE CASE o = "processed" -> outbox' = [outbox EXCEPT ![i].settled = "sent", ![i].leased = FALSE]
               [] o = "failed" -> outbox' = [outbox EXCEPT ![i].settled = "failed", ![i].leased = FALSE]
