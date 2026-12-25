@@ -206,6 +206,8 @@ export const nonHouseWriteExports = Object.freeze([
   'readHouseRoster',
   'readPendingInvitations',
   'readGamePosition',
+  'readGameStatus',
+  'readHeadToHead',
   'readMoveShelf',
   'readOpenSeats',
   'readScheduledNights',
