@@ -25,6 +25,9 @@ export const DEMO_GAME: readonly DemoMove[] = [
   { uci: 'c3d5', san: '7. Nd5#', caption: 'Mate in seven. Kabir wants a rematch.', mate: true },
 ];
 
+/** The still of the table (`hero-poster.webp`) shows the board after 3… Bg4. */
+export const STILL_MOVE_INDEX = 5;
+
 export type PieceKind = 'king' | 'queen' | 'rook' | 'bishop' | 'knight' | 'pawn';
 export type PieceColor = 'white' | 'black';
 
