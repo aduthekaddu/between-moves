@@ -163,8 +163,8 @@ export function createSubmitMoveHandler(dependencies: SubmitMoveHandlerDependenc
       if (result.clock.kind === 'live') {
         dependencies.metrics.observeLiveMoveLatency(durationMs);
       }
-      if (result.flagged) dependencies.metrics.incrementLiveFlagFall();
-      else dependencies.metrics.observeMoveAcceptLatency(durationMs);
+      if (!result.flagged) dependencies.metrics.observeMoveAcceptLatency(durationMs);
+      else if (result.completedNow) dependencies.metrics.incrementLiveFlagFall();
       try {
         dependencies.logger.log({
           level: 'info',

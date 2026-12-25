@@ -1,4 +1,5 @@
 import type {
+  ClaimFlagRequest,
   DrawGameRequest,
   GameCompletionDependencies,
   GameLifecycleResult,
@@ -7,7 +8,7 @@ import type {
 import { retryTransaction } from '../shared/retry-transaction';
 
 async function authorizedInput(
-  request: ResignGameRequest,
+  request: ResignGameRequest | ClaimFlagRequest,
   dependencies: GameCompletionDependencies,
 ) {
   const context = await dependencies.authorizeHouseAction(
@@ -33,6 +34,14 @@ export async function resignGame(
 ): Promise<GameLifecycleResult> {
   const { context, input } = await authorizedInput(request, dependencies);
   return retryTransaction(() => dependencies.completions.resign(context, input));
+}
+
+export async function claimFlag(
+  request: ClaimFlagRequest,
+  dependencies: GameCompletionDependencies,
+): Promise<GameLifecycleResult> {
+  const { context, input } = await authorizedInput(request, dependencies);
+  return retryTransaction(() => dependencies.completions.claimFlag(context, input));
 }
 
 export async function handleDraw(

@@ -314,6 +314,67 @@ describe('live move entry', () => {
     expect(marks()).toEqual({ check: 'e8', lastMove: ['a8', 'a1'] });
   });
 
+  describe('when the running clock reaches zero', () => {
+    const claims = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/flag'));
+
+    const turn = () => container.querySelector('[data-testid="turn-status"]')?.textContent;
+
+    /** Answers like the server: White's minute runs on its time, and an accepted flag ends the Game. */
+    async function mountAgainstClock(
+      viewerColor: MoveEntryPosition['viewerColor'],
+      answerClaim: () => Response = () => json({ state: 'completed' }),
+    ) {
+      vi.useFakeTimers({ now: Date.parse('2026-09-24T12:00:00.000Z') });
+      let ended = false;
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/flag')) {
+          const response = answerClaim();
+          ended ||= response.ok;
+          return response;
+        }
+        return json({
+          ...initial,
+          viewerColor,
+          serverNow: new Date().toISOString(),
+          ...(ended ? { state: 'completed', result: 'black_win' } : {}),
+        });
+      });
+      await mount({ ...initial, viewerColor });
+    }
+    const pass = (seconds: number) => act(async () => vi.advanceTimersByTimeAsync(seconds * 1_000));
+
+    it.each(['white', 'black'] as const)(
+      '[BM-041] reports the flag once from the %s board and shows the result',
+      async (viewerColor) => {
+        await mountAgainstClock(viewerColor);
+        await pass(59);
+        expect(claims()).toHaveLength(0);
+        await pass(2);
+        expect(claims()).toHaveLength(1);
+        expect(turn()).toBe('Game complete');
+        await pass(30);
+        expect(claims()).toHaveLength(1);
+      },
+    );
+
+    it('[BM-041] reports again after the next read when the server refuses', async () => {
+      const answers = [json({ code: 'game_conflict' }, 409), json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      expect(turn()).toBe('White to move');
+      await pass(3);
+      expect(claims()).toHaveLength(2);
+      expect(turn()).toBe('Game complete');
+    });
+
+    it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
+      await mountAgainstClock(null);
+      await pass(65);
+      expect(claims()).toHaveLength(0);
+    });
+  });
+
   it('confirms flag fall from the server before ending the game', async () => {
     await mount();
     fetchMock.mockImplementation((_url: string, options?: RequestInit) =>

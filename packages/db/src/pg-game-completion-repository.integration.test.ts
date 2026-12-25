@@ -230,6 +230,76 @@ describe('PostgreSQL Game completion repository', () => {
     ]);
   });
 
+  describe('claiming a flag', () => {
+    async function startLiveClock() {
+      await database.query(
+        `update games set mode='live', clock_policy=$2, white_clock_ms=3000,
+          black_clock_ms=300000, turn_started_at=$3, move_due_at=null where id=$1`,
+        [gameId, { kind: 'live', initialMs: 300_000, incrementMs: 2_000 }, completedAt],
+      );
+    }
+
+    it('[BM-041] ends the Game for the opponent of a player who ran out of time', async () => {
+      await startLiveClock();
+      const claim = () => repository.claimFlag(context(world, 'black'), input(3));
+
+      const flagged = { state: 'completed', result: 'black_win', resultReason: 'flag' };
+      await expect(claim()).resolves.toMatchObject({ ...flagged, completedNow: true });
+      await expect(claim()).resolves.toMatchObject({ ...flagged, replayed: true });
+      expect(
+        (
+          await database.query(
+            'select state, white_clock_ms, black_clock_ms, turn_started_at from games where id=$1',
+            [gameId],
+          )
+        ).rows,
+      ).toEqual([
+        {
+          state: 'completed',
+          white_clock_ms: 0,
+          black_clock_ms: 300_000,
+          turn_started_at: null,
+        },
+      ]);
+      expect((await events(database)).rows).toMatchObject([
+        { topic: 'game.completed', payload: { result: 'black_win', resultReason: 'flag' } },
+        { topic: 'game.analysis-requested' },
+      ]);
+    });
+
+    it('[BM-041] refuses a claim while the clock still has time', async () => {
+      await startLiveClock();
+      await expect(repository.claimFlag(context(world, 'black'), input(2))).rejects.toMatchObject({
+        code: 'conflict',
+      });
+      expect(
+        (await database.query('select state, white_clock_ms from games where id=$1', [gameId]))
+          .rows,
+      ).toEqual([{ state: 'active', white_clock_ms: 3_000 }]);
+      expect((await events(database)).rows).toEqual([]);
+    });
+
+    it('[BM-041] ends the Game once when both boards claim the same flag', async () => {
+      await startLiveClock();
+      const claims = await Promise.allSettled([
+        repository.claimFlag(context(world, 'white'), input(3)),
+        repository.claimFlag(context(world, 'black'), input(4)),
+      ]);
+      expect(claims.map((claim) => claim.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect((await events(database)).rows).toHaveLength(2);
+    });
+
+    it('[BM-041] takes no claim from a spectator or on a correspondence Game', async () => {
+      await expect(repository.claimFlag(context(world, 'black'), input(3))).rejects.toMatchObject({
+        code: 'conflict',
+      });
+      await startLiveClock();
+      await expect(
+        repository.claimFlag(context(world, 'spectator'), input(4)),
+      ).rejects.toMatchObject({ code: 'authorization_denied' });
+    });
+  });
+
   it('[BM-034] serializes concurrent Game completions into a durable Season order', async () => {
     const secondGameId = id(704);
     await database.query(

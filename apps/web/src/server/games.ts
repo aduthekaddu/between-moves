@@ -7,6 +7,7 @@ import {
 import {
   acceptGameSeat,
   cancelGameSeat,
+  claimFlag,
   createAuthorizeHouseAction,
   createGameSeat,
   handleDraw,
@@ -193,7 +194,7 @@ export function submitMoveHandlerDependencies(request: Request): SubmitMoveHandl
   };
 }
 
-/** [BM-028] Web composition for resignation and draw completion commands. */
+/** [BM-028] Web composition for resignation, draw and flag commands. */
 export function gameCompletionHandlerDependencies(
   request: Request,
 ): GameCompletionHandlerDependencies {
@@ -203,6 +204,7 @@ export function gameCompletionHandlerDependencies(
     requireViewer,
     resignGame: (command) => resignGame(command, dependencies),
     handleDraw: (command) => handleDraw(command, dependencies),
+    claimFlag: (command) => claimFlag(command, dependencies),
     logger: getLogger(),
     clock,
   };

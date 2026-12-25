@@ -12,7 +12,7 @@ export interface GameCompletionObservation {
   readonly houseId: string;
   readonly gameId: string;
   readonly commandId: string;
-  readonly source: 'move' | 'resign' | 'draw';
+  readonly source: 'move' | 'resign' | 'draw' | 'flag';
   readonly startedAt: Date;
 }
 

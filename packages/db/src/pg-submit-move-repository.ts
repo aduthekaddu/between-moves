@@ -21,6 +21,7 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { enqueueOutboxEvent } from './enqueue-outbox-event';
 import { enqueueGameCompletionEvents } from './game-completion-events';
 import { allocateGameCompletionSequence } from './game-completion-sequence';
+import { gameResult, recordCommand } from './pg-game-completion-state';
 
 interface LockedGameRow extends QueryResultRow {
   readonly actor_membership_id: unknown;
@@ -39,6 +40,7 @@ interface LockedGameRow extends QueryResultRow {
   readonly white_clock_ms: unknown;
   readonly black_clock_ms: unknown;
   readonly turn_started_at: unknown;
+  readonly result: unknown;
 }
 
 interface StoredMoveRow extends QueryResultRow {
@@ -114,7 +116,7 @@ async function loadGame(
             g.white_membership_id::text, g.black_membership_id::text,
             g.initial_fen, g.current_fen, g.current_ply, g.side_to_move, g.version,
             g.outbox_sequence::text,
-            g.clock_policy, g.white_clock_ms, g.black_clock_ms, g.turn_started_at
+            g.clock_policy, g.white_clock_ms, g.black_clock_ms, g.turn_started_at, g.result
        from games g
        join memberships actor
          on actor.house_id = g.house_id and actor.user_id = $3 and actor.status = 'active'
@@ -244,6 +246,44 @@ async function replay(
   };
 }
 
+/** A Move that arrived after the flag changed no position, so the finished Game still holds its result. */
+async function replayFlagFall(
+  client: PoolClient,
+  context: AuthorizationContext,
+  input: SubmitMoveInput,
+  game: LockedGameRow,
+): Promise<FlagFallResult | null> {
+  const stored = await client.query<{ readonly actor_membership_id: unknown }>(
+    `select actor_membership_id::text from game_lifecycle_commands
+      where game_id=$1 and house_id=$2 and client_command_id=$3 and action='flag'`,
+    [input.gameId, context.houseId, input.clientCommandId],
+  );
+  const row = stored.rows[0];
+  if (row === undefined) return null;
+  if (row.actor_membership_id !== game.actor_membership_id) {
+    throw new AuthorizationDeniedError('A Move command can only be replayed by its seated actor');
+  }
+  const result = gameResult(game.result);
+  if (result === null) throw new Error('Flagged Game has no result');
+  return {
+    flagged: true,
+    gameId: input.gameId,
+    houseId: context.houseId,
+    ply: integer(game.current_ply, 'current ply'),
+    sideToMove: side(game.side_to_move),
+    version: integer(game.version, 'version'),
+    result,
+    clock: {
+      kind: 'live',
+      whiteMs: integer(game.white_clock_ms, 'white clock'),
+      blackMs: integer(game.black_clock_ms, 'black clock'),
+      turnStartedAt: null,
+    },
+    completedNow: false,
+    replayed: true,
+  };
+}
+
 function completion(reason: MoveTerminalReason | null, sideToMove: SideToMove) {
   if (reason === null) return { state: 'active', result: null, resultReason: null } as const;
   if (reason === 'checkmate') {
@@ -318,6 +358,15 @@ async function flagFall(
     },
     client,
   );
+  await recordCommand(
+    client,
+    context,
+    { ...input, completedAt: input.receivedAt },
+    text(game.actor_membership_id, 'actor membership id'),
+    'flag',
+    currentPly,
+    { state: 'completed', result, resultReason: 'flag', completedAt, pendingDrawOffer: null },
+  );
   return {
     flagged: true,
     gameId: input.gameId,
@@ -352,7 +401,9 @@ async function submitInTransaction(
   if (actorMembershipId !== whiteMembershipId && actorMembershipId !== blackMembershipId) {
     throw new NonSeatedMoveError();
   }
-  const repeated = await replay(client, context, input, game, clockPolicy);
+  const repeated =
+    (await replay(client, context, input, game, clockPolicy)) ??
+    (await replayFlagFall(client, context, input, game));
   if (repeated !== null) return repeated;
 
   if (
