@@ -47,7 +47,7 @@ Each action in `BoardState.tla` names, in a comment above it, the reducer case o
 - `move-entry-wire.ts`: `moveAnswer`, which sorts a send's answer into accepted, flag fall, taken (a 2xx the client cannot read), conflict, rejected or unreachable. The model makes a taken answer by garbling an accepted or flag answer, which counts as its one network failure. A timed-out send is a post or an answer replaced by `timeout`, which also counts as that failure. The reducer then reads the Game and keeps the command retryable only while the snapshot is not past the command's ply, so a read that already brought any Move at that ply drops it (an unreachable send does the same). Like every read, that read drops the retry only when the Game moved on.
 - `move-entry.tsx`: which page events dispatch which reducer events. Focus, visibility, polls and realtime messages send `reconcileWanted`. With a read out it asks for one more background read (`again`), which Refresh board upgrades to a foreground one. Refresh board and a settled draw or resign send `refreshRequested`. Leaving the page sends `pageHidden`.
 
-Synced at commit c904dd9. The model describes those files as of that commit. After a change to them, move this commit forward only once the checks below pass and you have read the diff of the covered files against the model's actions.
+Synced at: the commit that last changed this file. Last confirmed: 2026-12-25. Squash merges rewrite commit ids, so this file marks the sync point. After a change to the covered files, move the date forward only once the checks below pass and you have read their diff since that commit against the model's actions.
 
 ## What it leaves out
 
@@ -91,4 +91,4 @@ Done means all three pass.
 2. A new reducer event needs a model action, and a step in `clientSteps` in `board-machine.conformance.test.ts`. A new server or network behavior needs a model action and a step in `environmentSteps`.
 3. Run `node tooling/board-conformance.mjs --write`, then the three checks above.
 4. A new rule that guards a past bug gets a `BoardState.bug-<slug>.cfg` that fails on the old code.
-5. Move the sync commit.
+5. Move the sync date.
