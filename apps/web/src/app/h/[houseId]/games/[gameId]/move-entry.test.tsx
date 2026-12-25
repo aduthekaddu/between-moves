@@ -394,6 +394,26 @@ describe('live move entry', () => {
       expect(turn()).toBe('Game complete');
     });
 
+    it('[BM-041] sends the same report again from a background tab after the connection drops', async () => {
+      const answers: (() => Response)[] = [
+        () => {
+          throw new TypeError('Failed to fetch');
+        },
+        () => json({ code: 'unavailable' }, 503),
+        () => json({ state: 'completed' }),
+      ];
+      await mountAgainstClock('black', () => answers.shift()!());
+      // A hidden board reads nothing, so no fresh position starts the wait again.
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      await pass(10);
+      expect(claims()).toHaveLength(3);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+      await pass(30);
+      expect(claims()).toHaveLength(3);
+    });
+
     it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
       await mountAgainstClock(null);
       await pass(65);

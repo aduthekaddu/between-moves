@@ -5,10 +5,13 @@ import { generateClientCommandId } from '../client-command-id';
 import type { MoveEntryPosition } from '../move-entry-wire';
 import { remainingTime } from './countdown';
 
+const RETRY_MS = 3_000;
+
 /**
  * [BM-041] A seated Member's board reports the running clock when it reaches zero, so a player who
  * stops moving still loses on time. The server decides. It refuses a claim that comes too early,
- * and the next board read starts this wait again.
+ * and the next board read starts this wait again. A claim that got no answer is sent again from
+ * here, because a board in a background tab reads nothing.
  */
 export function useFlagClaim(
   houseId: string,
@@ -20,13 +23,20 @@ export function useFlagClaim(
     if (position.viewerColor === null || position.state !== 'active') return;
     const remaining = remainingTime(position, 0);
     if (remaining === null) return;
-    const timer = window.setTimeout(async () => {
-      const outcome = await postHouseCommand(
-        `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}/flag`,
-        { body: { clientCommandId: generateClientCommandId() } },
-      );
+    const url = `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}/flag`;
+    const body = { clientCommandId: generateClientCommandId() };
+    let stopped = false;
+    let timer = window.setTimeout(claim, remaining[position.sideToMove]);
+    async function claim() {
+      const outcome = await postHouseCommand(url, { body });
       if (outcome.ok) dispatch({ type: 'reconcileWanted', background: true });
-    }, remaining[position.sideToMove]);
-    return () => window.clearTimeout(timer);
+      else if (!stopped && (outcome.status === 0 || outcome.status >= 500)) {
+        timer = window.setTimeout(claim, RETRY_MS);
+      }
+    }
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
   }, [dispatch, gameId, houseId, position]);
 }
