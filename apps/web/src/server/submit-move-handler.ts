@@ -160,11 +160,15 @@ export function createSubmitMoveHandler(dependencies: SubmitMoveHandlerDependenc
     try {
       const result = await dependencies.submitMove(command);
       const durationMs = Math.max(0, dependencies.clock.now().getTime() - startedAt.getTime());
-      if (result.clock.kind === 'live') {
-        dependencies.metrics.observeLiveMoveLatency(durationMs);
+      try {
+        if (result.clock.kind === 'live') {
+          dependencies.metrics.observeLiveMoveLatency(durationMs);
+        }
+        if (!result.flagged) dependencies.metrics.observeMoveAcceptLatency(durationMs);
+        else if (result.completedNow) dependencies.metrics.incrementLiveFlagFall();
+      } catch {
+        // A committed Move remains successful when metrics are unavailable.
       }
-      if (!result.flagged) dependencies.metrics.observeMoveAcceptLatency(durationMs);
-      else if (result.completedNow) dependencies.metrics.incrementLiveFlagFall();
       try {
         dependencies.logger.log({
           level: 'info',

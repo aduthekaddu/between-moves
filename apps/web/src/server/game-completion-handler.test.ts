@@ -159,6 +159,25 @@ describe('BM-028 Game completion HTTP boundaries', () => {
     expect(resigned.metrics.incrementLiveFlagFall).not.toHaveBeenCalled();
   });
 
+  it('[BM-041] still returns the ended Game when the flag count fails', async () => {
+    const deps = dependencies({
+      metrics: {
+        incrementLiveFlagFall: vi.fn(() => {
+          throw new Error('metrics are down');
+        }),
+      },
+    });
+    const response = await createClaimFlagHandler(deps)(
+      request('flag', { clientCommandId }),
+      houseId,
+      gameId,
+    );
+    expect(response.status).toBe(200);
+    expect(deps.logger.log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'game.completed' }),
+    );
+  });
+
   it('[BM-028] submits draw offers and returns the canonical pending offer', async () => {
     const deps = dependencies();
     const response = await createDrawGameHandler(deps)(
