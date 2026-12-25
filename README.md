@@ -31,7 +31,7 @@ Between Moves is a private chess house for a small group of people who already k
 | pnpm                  | 11.24.0 (`packageManager` in `package.json`). Activate it through Corepack, not a standalone binary.               |
 | Docker & `openssl`    | Starts a disposable TLS PostgreSQL 16.10 container (`pnpm db:test:up`) for the quickstart and database tests.      |
 | PostgreSQL (optional) | Bring your own PostgreSQL 16+ instance instead of Docker; `DATABASE_URL` must include `sslmode=require`.           |
-| Trigger.dev CLI       | 4.5.6, needed only when running or deploying `apps/worker` (see [ops/deploy.md](ops/deploy.md)).                   |
+| Trigger.dev CLI       | 4.9.10, needed only when running or deploying `apps/worker` (see [ops/deploy.md](ops/deploy.md)).                  |
 
 ## Local quickstart
 

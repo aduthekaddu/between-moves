@@ -45,8 +45,8 @@
   },
   "devDependencies": {
     "@types/node": "24.13.3",
-    "@typescript-eslint/parser": "8.68.0",
-    "@vitest/coverage-v8": "4.1.11",
+    "@typescript-eslint/parser": "8.77.0",
+    "@vitest/coverage-v8": "4.1.12",
     "eslint": "9.39.5",
     "prettier": "3.9.6",
     "turbo": "2.10.12"
