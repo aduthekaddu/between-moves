@@ -79,6 +79,7 @@ function ActiveSeason({
       <NightSchedule
         houseId={houseId}
         membershipRole={membershipRole}
+        seasonActive={season.state === 'active'}
         timeZone={timeZone}
         initialNights={nights}
         hostCandidates={hostCandidates}
