@@ -3,6 +3,7 @@ import type { AuthorizeHouseAction, IdGenerator } from '../houses';
 import type { AuthorizationContext } from '../shared/authorization-context';
 import type { Clock } from '../shared/clock';
 import { AuthorizationDeniedError, DomainError } from '../shared/errors';
+import type { CompletedGameResult } from './complete';
 import type { ChessMoveProposal, RulesAdapter, SideToMove } from './rules-adapter';
 
 export interface SubmitMoveRequest {
@@ -60,7 +61,7 @@ export interface FlagFallResult {
   readonly ply: number;
   readonly sideToMove: SideToMove;
   readonly version: number;
-  readonly result: 'white_win' | 'black_win';
+  readonly result: CompletedGameResult;
   readonly clock: {
     readonly kind: 'live';
     readonly whiteMs: number;

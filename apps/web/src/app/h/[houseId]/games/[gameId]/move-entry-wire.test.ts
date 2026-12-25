@@ -112,9 +112,10 @@ describe('Move-entry wire responses', () => {
     const flag = { state: 'completed', resultReason: 'flag', result: 'black_win' };
     expect(moveAnswer(201, move).kind).toBe('accepted');
     expect(moveAnswer(200, flag).kind).toBe('flagFall');
+    expect(moveAnswer(200, { ...flag, result: 'draw' }).kind).toBe('flagFall');
     for (const body of [
       { ...move, fenAfter: 'not a board' },
-      { ...flag, result: 'draw' },
+      { ...flag, result: 'aborted' },
       {},
       undefined,
     ]) {

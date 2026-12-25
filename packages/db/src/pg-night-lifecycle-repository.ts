@@ -55,19 +55,17 @@ async function lockAuthorizedNight(
     : `(m.role in ('owner', 'steward') or n.host_membership_id = m.id)`;
   const result = await client.query<NightRow>(
     `select ${nightViewColumns}, m.id::text as actor_membership_id
-       from house_nights n
+       from seasons s
+       join house_nights n on n.season_id = s.id and n.house_id = s.house_id
        join houses h on h.id = n.house_id and h.status = 'active'
-       join seasons s
-         on s.id = n.season_id and s.house_id = n.house_id
-        and s.state in ('active', 'closing')
        join memberships m
          on m.house_id = n.house_id
         and m.user_id = $3
         and m.status = 'active'
         and ${rolePredicate}
        ${nightRsvpJoin}
-      where n.id = $1 and n.house_id = $2
-      for update of n`,
+      where n.id = $1 and n.house_id = $2 and s.state = 'active'
+      for share of s for update of n`,
     [nightId, context.houseId, context.viewerId],
   );
   const row = result.rows[0];
@@ -88,7 +86,10 @@ async function applyLifecycle(
   const endedAt = event === 'end' ? input.at : previous.endedAt;
   const updated = await client.query<NightRow>(
     `update house_nights
-        set state = $3, started_at = $4, ended_at = $5, updated_at = $6
+        set state = $3,
+            started_at = $4,
+            ended_at = case when $3 = 'ended' then greatest($5::timestamptz, started_at) else $5 end,
+            updated_at = case when $3 = 'ended' then greatest($6::timestamptz, started_at) else $6 end
       where id = $1 and house_id = $2
     returning id::text, house_id::text, season_id::text, scheduled_start, scheduled_end,
               state, host_membership_id::text, started_at, ended_at`,
@@ -99,12 +100,13 @@ async function applyLifecycle(
     viewer_is_host: previous.viewerIsHost,
     viewer_rsvp: previous.viewerRsvp,
   });
+  const effectiveAt = event === 'end' && night.endedAt !== null ? night.endedAt : input.at;
   if (event === 'end' && 'settlementIds' in input) {
     // [BM-036] nobody stays at the table after the Night: close every open interval now
     await settleNightAttendance(client, {
       houseId: context.houseId,
       nightId: input.nightId,
-      endedAt: input.at,
+      endedAt: effectiveAt,
       ids: input.settlementIds,
     });
   }
@@ -115,9 +117,9 @@ async function applyLifecycle(
       aggregateId: input.nightId,
       sequence: event === 'start' ? 1n : 2n,
       houseId: context.houseId,
-      payload: { nightId: input.nightId, at: input.at.toISOString() },
-      availableAt: input.at,
-      occurredAt: input.at,
+      payload: { nightId: input.nightId, at: effectiveAt.toISOString() },
+      availableAt: effectiveAt,
+      occurredAt: effectiveAt,
     },
     client,
   );
@@ -137,7 +139,18 @@ export class PgNightLifecycleRepository
   }
 
   async end(context: AuthorizationContext, input: NightEndInput): Promise<NightLifecycleResult> {
-    return transaction(this.database, (client) => applyLifecycle(client, context, input, 'end'));
+    return transaction(this.database, async (client) => {
+      // Keep new joins out while locking the open intervals' Members in scoring order.
+      await client.query('select id from houses where id=$1 for no key update', [context.houseId]);
+      await client.query(
+        `select m.id from memberships m
+           join night_attendance a on a.membership_id=m.id and a.house_id=m.house_id
+          where a.house_id=$1 and a.night_id=$2 and a.current_joined_at is not null
+          order by m.id for share of m`,
+        [context.houseId, input.nightId],
+      );
+      return applyLifecycle(client, context, input, 'end');
+    });
   }
 
   async assignHost(
@@ -145,17 +158,17 @@ export class PgNightLifecycleRepository
     input: AssignNightHostInput,
   ): Promise<NightLifecycleResult> {
     return transaction(this.database, async (client) => {
+      const host = await client.query<{ id: unknown }>(
+        `select id::text
+           from memberships
+          where id = $1 and house_id = $2 and status = 'active' for share`,
+        [input.hostMembershipId, context.houseId],
+      );
       const row = await lockAuthorizedNight(client, context, input.nightId, true);
       const previous = parseNight(row);
       if (previous.state === 'cancelled' || previous.state === 'ended') {
         throw new DomainError('conflict', 'Only a scheduled or live Night can receive a host');
       }
-      const host = await client.query<{ id: unknown }>(
-        `select id::text
-           from memberships
-          where id = $1 and house_id = $2 and status = 'active'`,
-        [input.hostMembershipId, context.houseId],
-      );
       if (host.rows[0] === undefined) {
         throw new DomainError('validation_failed', 'Night host must be an active House Member');
       }

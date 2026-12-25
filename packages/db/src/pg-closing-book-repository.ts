@@ -348,7 +348,7 @@ export class PgClosingBookRepository
   }): Promise<boolean> {
     const published = await this.database.query(
       `update closing_books
-          set state = 'published', published_at = $3
+          set state = 'published', published_at = greatest($3::timestamptz, generated_at)
         where id = $1 and house_id = $2 and state = 'generated'`,
       [input.bookId, input.houseId, input.publishedAt],
     );

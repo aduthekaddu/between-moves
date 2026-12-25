@@ -106,11 +106,11 @@ To change the schema:
    ```bash
    TEST_URL="$(grep '^TEST_DATABASE_URL=' .test-database/env | cut -d= -f2-)"
    DATABASE_URL="$TEST_URL" pnpm db:migrate
-   DATABASE_URL="$TEST_URL" pnpm db:migrate:down
+   APP_ENV=local DATABASE_URL="$TEST_URL" pnpm db:migrate:down
    DATABASE_URL="$TEST_URL" pnpm db:migrate
    ```
 
-`pnpm db:migrate:down` reverses only the latest applied migration and throws `Production migrations are forward-only` when `APP_ENV=production` (`packages/db/src/migrate-cli.ts`).
+`pnpm db:migrate:down` reverses only the latest applied migration on an isolated copy. Set `APP_ENV=local` or `APP_ENV=staging`. The CLI refuses to reverse a migration if `VERCEL_ENV=production`, even if `APP_ENV` says otherwise.
 
 ## Security traceability (BM-051)
 

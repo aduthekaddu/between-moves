@@ -726,4 +726,22 @@ describe('BM-048 PostgreSQL Closing Book', () => {
       'Invalid Closing Book payload',
     );
   });
+
+  it('[BM-048] clamps published_at when publishing with a skewed earlier clock', async () => {
+    await closeSeasonWithStory();
+    await generate();
+    const skewedPublishedAt = new Date(generatedAt.getTime() - 1_000);
+
+    await expect(
+      books.publish({ houseId: world.first.houseId, bookId, publishedAt: skewedPublishedAt }),
+    ).resolves.toBe(true);
+
+    const rows = await database.query(
+      'select state, generated_at, published_at from closing_books where id = $1',
+      [bookId],
+    );
+    expect(rows.rows).toEqual([
+      { state: 'published', generated_at: generatedAt, published_at: generatedAt },
+    ]);
+  });
 });

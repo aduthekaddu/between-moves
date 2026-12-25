@@ -229,6 +229,9 @@ export async function resetTwoHousesWithMembers(database: Pool): Promise<void> {
     await client.query('delete from analysis_jobs where house_id = any($1::uuid[])', [houseIds]);
     await client.query('delete from outbox_events where house_id = any($1::uuid[])', [houseIds]);
     await client.query('delete from moves where house_id = any($1::uuid[])', [houseIds]);
+    await client.query('delete from game_lifecycle_commands where house_id = any($1::uuid[])', [
+      houseIds,
+    ]);
     await client.query('delete from games where house_id = any($1::uuid[])', [houseIds]);
     await client.query('delete from seasons where house_id = any($1::uuid[])', [houseIds]);
     await client.query('delete from membership_audit where house_id = any($1::uuid[])', [houseIds]);

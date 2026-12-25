@@ -9,11 +9,17 @@ const direction = process.argv[2];
 if (direction !== 'up' && direction !== 'down') {
   throw new Error('Migration direction must be "up" or "down"');
 }
-if (direction === 'down' && process.env.APP_ENV === 'production') {
-  throw new Error('Production migrations are forward-only');
+if (
+  direction === 'down' &&
+  (process.env.VERCEL_ENV === 'production' ||
+    (process.env.APP_ENV !== 'local' && process.env.APP_ENV !== 'staging'))
+) {
+  throw new Error(
+    'Production migrations are forward-only. Set APP_ENV to local or staging for an isolated copy.',
+  );
 }
 
-const database = createDatabase(connectionString);
+const database = createDatabase(connectionString, { workload: 'migration' });
 const migrationsDirectory = fileURLToPath(new URL('../migrations', import.meta.url));
 
 try {
