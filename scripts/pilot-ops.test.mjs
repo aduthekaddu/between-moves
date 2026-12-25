@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createReadStream, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { createRequire } from 'node:module';
+import { delimiter, dirname, join, relative } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { Chess } from '../packages/adapters/node_modules/chess.js/dist/esm/chess.js';
@@ -33,6 +34,18 @@ test('restore drill refuses non-staging and a pre-existing naming pattern', () =
   assert.throws(() => validateConfig({ ...env, PGHOST: 'localhost' }), /staging database host/);
   assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '127.0.0.1' }).rto, 900);
   assert.throws(() => validateConfig({ ...env, APP_ENV: 'local' }), /Local rehearsal/);
+  assert.throws(() => validateConfig({ ...env, PGHOST: '::1' }), /staging database host/);
+  assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '::1' }).rto, 900);
+  assert.throws(
+    () => validateConfig({ ...env, PGHOST: '::ffff:127.0.0.1' }),
+    /staging database host/,
+  );
+  assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '::ffff:127.0.0.1' }).rto, 900);
+  assert.throws(() => validateConfig({ ...env, PGHOST: '127.0.0.2' }), /staging database host/);
+  assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '127.0.0.2' }).rto, 900);
+  assert.equal(validateConfig({ ...env, PGHOST: '::ffff:192.0.2.1' }).rto, 900);
+  assert.throws(() => validateConfig({ ...env, APP_ENV: 'local', PGHOST: '[::1]' }), /bracketed/);
+  assert.throws(() => validateConfig({ ...env, PGHOST: 'db.staging.test/other' }), /bare host/);
 });
 
 test('replay checks each canonical move and final snapshot', () => {
@@ -130,6 +143,51 @@ const cleanIntegrity = {
   missing_scored_standings: 0,
   cross_house_rows: 0,
 };
+
+test('restore tools and migrations use the supplied database connection and root certificate', async () => {
+  const fixture = await drillFixture(60);
+  const directory = dirname(fixture.BACKUP_FILE);
+  try {
+    const certFile = join(directory, 'pilot & test.crt');
+    await writeFile(certFile, 'synthetic-ca');
+    const relativeCert = relative(process.cwd(), certFile);
+    const env = {
+      ...fixture,
+      PGHOST: '2001:db8::42',
+      PGPORT: '55432',
+      PGUSER: 'drill%20user',
+      PGPASSWORD: 'p@ss%20:w/ord#1',
+      PGSSLROOTCERT: relativeCert,
+    };
+    const { Client } = createRequire(new URL('../packages/db/package.json', import.meta.url))('pg');
+    const runner = drillRunner(cleanIntegrity);
+    const calls = [];
+    await runDrill(env, async (binary, args, options) => {
+      calls.push({ binary, connection: options?.env });
+      return runner(binary, args);
+    });
+    for (const { binary, connection } of calls) {
+      assert.equal(connection?.PGHOST, env.PGHOST, binary);
+      assert.equal(connection.PGSSLROOTCERT, certFile, binary);
+      if (binary === 'pnpm') {
+        const url = new URL(connection.DATABASE_URL);
+        assert.equal(url.host, '[2001:db8::42]:55432');
+        assert.equal(url.pathname, '/bm_restore_test');
+        assert.equal(url.searchParams.get('sslmode'), 'require');
+        assert.equal(url.searchParams.get('sslrootcert'), certFile);
+        const client = new Client({ connectionString: connection.DATABASE_URL });
+        assert.equal(client.host, '2001:db8::42');
+        assert.equal(client.port, 55432);
+        assert.equal(client.user, env.PGUSER);
+        assert.equal(client.password, env.PGPASSWORD);
+        assert.equal(client.database, 'bm_restore_test');
+        assert.equal(client.ssl?.ca, 'synthetic-ca');
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('restore drill fails and explains a clean restore that exceeds the RTO', async () => {
   const env = await drillFixture(1);
