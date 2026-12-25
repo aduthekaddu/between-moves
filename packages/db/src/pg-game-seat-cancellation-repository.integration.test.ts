@@ -116,7 +116,11 @@ describe('PostgreSQL Open seat cancellation', () => {
     ).resolves.toMatchObject({ cancelledNow: false });
     await expect(listings.listOpenSeats(as('bea'), now)).resolves.toEqual([]);
     await expect(
-      acceptances.accept(as('bea'), { gameId: id(1_410), acceptedAt: now }),
+      acceptances.accept(as('bea'), {
+        gameId: id(1_410),
+        acceptedAt: now,
+        startedEventId: id(1_499),
+      }),
     ).rejects.toMatchObject({ code: 'conflict' });
   });
 
@@ -141,7 +145,11 @@ describe('PostgreSQL Open seat cancellation', () => {
     await seats.create(as('ada'), seat(1_460, world.first.nonOwner.membershipId));
     await seats.create(as('ada'), seat(1_470));
     await seats.create(as('bea'), seat(1_480));
-    await acceptances.accept(as('ada'), { gameId: id(1_480), acceptedAt: now });
+    await acceptances.accept(as('ada'), {
+      gameId: id(1_480),
+      acceptedAt: now,
+      startedEventId: id(1_499),
+    });
 
     await new PgMembershipAdminRepository(database).leave(as('bea'), {
       auditId: id(1_490),
@@ -155,7 +163,11 @@ describe('PostgreSQL Open seat cancellation', () => {
 
   it('[BM-022] [DR-SEC-01] keeps taken and other-House seats', async () => {
     await seats.create(as('ada'), seat(1_440));
-    await acceptances.accept(as('bea'), { gameId: id(1_440), acceptedAt: now });
+    await acceptances.accept(as('bea'), {
+      gameId: id(1_440),
+      acceptedAt: now,
+      startedEventId: id(1_499),
+    });
 
     await expect(
       cancellations.cancel(as('ada'), { gameId: id(1_440), cancelledAt: now }),
@@ -184,7 +196,11 @@ describe('PostgreSQL Open seat cancellation', () => {
     await expect(states(id(1_460))).resolves.toEqual({ game: 'waiting', seat: 'expired' });
 
     await expect(
-      acceptances.accept(as('bea'), { gameId: id(1_470), acceptedAt: afterExpiry }),
+      acceptances.accept(as('bea'), {
+        gameId: id(1_470),
+        acceptedAt: afterExpiry,
+        startedEventId: id(1_499),
+      }),
     ).rejects.toMatchObject({ code: 'not_found', message: 'Open seat has expired' });
     await expect(
       cancellations.cancel(as('ada'), { gameId: id(1_470), cancelledAt: afterExpiry }),
@@ -242,7 +258,11 @@ describe('PostgreSQL Open seat cancellation', () => {
     await seats.create(as('ada'), seat(1_490));
 
     const outcomes = await Promise.allSettled([
-      acceptances.accept(as('bea'), { gameId: id(1_490), acceptedAt: now }),
+      acceptances.accept(as('bea'), {
+        gameId: id(1_490),
+        acceptedAt: now,
+        startedEventId: id(1_499),
+      }),
       cancellations.cancel(as('ada'), { gameId: id(1_490), cancelledAt: now }),
     ]);
 

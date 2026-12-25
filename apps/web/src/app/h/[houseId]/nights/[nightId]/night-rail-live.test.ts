@@ -412,6 +412,27 @@ describe('Night rail live session', () => {
     session.stop();
   });
 
+  it('[BM-038] shows a board as soon as its Game starts, before the first Move (#213)', async () => {
+    const session = liveSession();
+    await settle();
+    const started = { ...newBoard, sequence: '0', currentPly: 0, lastSan: null };
+    session.requests.refetchRail.mockResolvedValueOnce({
+      ...rail,
+      activeBoards: [...rail.activeBoards, started],
+    });
+    session.event('game.started', started.gameId, '0', { nightId: rail.nightId });
+    await settle();
+    expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([
+      boardId,
+      started.gameId,
+    ]);
+
+    session.event('game.started', started.gameId, '0', { nightId: rail.nightId });
+    await settle();
+    expect(session.requests.refetchRail).toHaveBeenCalledOnce();
+    session.stop();
+  });
+
   it('[BM-038] stops claiming live updates while the stream is interrupted', async () => {
     const session = liveSession(chat);
     let landChat: ((value: HouseChatSnapshotResponse) => void) | undefined;

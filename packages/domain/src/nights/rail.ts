@@ -8,6 +8,8 @@ import type { SignedRealtimePresence } from './realtime-token';
 
 export const RAIL_RECENT_RESULT_LIMIT = 8;
 
+/** A live Game got its second player. It is event 0 of the Game; the first Move is event 1. */
+export const GAME_STARTED_TOPIC = 'game.started';
 export const GAME_MOVE_ACCEPTED_TOPIC = 'game.move-accepted';
 export const GAME_COMPLETED_TOPIC = 'game.completed';
 /** [DR-DRAW-02] A draw offer was made or declined; the board itself is unchanged. */
@@ -15,6 +17,7 @@ export const GAME_DRAW_OFFER_CHANGED_TOPIC = 'game.draw-offer-changed';
 
 /** Every Game aggregate event delivered to a Game's realtime channel, in one place. */
 export const GAME_REALTIME_TOPICS = [
+  GAME_STARTED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
   GAME_COMPLETED_TOPIC,
   GAME_DRAW_OFFER_CHANGED_TOPIC,
@@ -279,6 +282,9 @@ export function applyRailRealtimeEvent(
   event: RailRealtimeEvent,
 ): ApplyRailRealtimeEventResult {
   if (!isRealtimePublishTopic(event.topic)) return { kind: 'ignored' };
+  if (event.topic === GAME_STARTED_TOPIC) {
+    return { kind: boardById(snapshot, event.aggregateId) === undefined ? 'gap' : 'ignored' };
+  }
   if (event.topic === GAME_MOVE_ACCEPTED_TOPIC) return applyMove(snapshot, event);
   if (event.topic === GAME_COMPLETED_TOPIC) return applyCompleted(snapshot, event);
   if (event.topic === GAME_DRAW_OFFER_CHANGED_TOPIC) return applyDrawOfferChanged(snapshot, event);

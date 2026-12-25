@@ -20,6 +20,7 @@ const gameId = '01941f29-7c00-7000-8000-000000000703';
 const openSeatId = '01941f29-7c00-7000-8000-000000000704';
 const closingEventId = '01941f29-7c00-7000-8000-000000000707';
 const nightId = '01941f29-7c00-7000-8000-000000000705';
+const startedEventId = '01941f29-7c00-7000-8000-000000000708';
 const createdAt = new Date('2026-09-02T08:00:00.000Z');
 const acceptedAt = new Date('2026-09-02T09:00:00.000Z');
 
@@ -81,6 +82,14 @@ describe('PostgreSQL Game seat acceptance repository', () => {
   const acceptance = new PgGameSeatAcceptanceRepository(database);
   let world: TwoHousesWithMembers;
 
+  async function startedEvents(): Promise<unknown[]> {
+    const events = await database.query(
+      `select id::text, topic, aggregate_id::text, sequence::text, house_id::text, payload, created_at
+         from outbox_events order by created_at, sequence`,
+    );
+    return events.rows;
+  }
+
   beforeEach(async () => {
     await migrateDown(database, { migrationsDirectory, all: true });
     await migrateUp(database, { migrationsDirectory });
@@ -97,7 +106,7 @@ describe('PostgreSQL Game seat acceptance repository', () => {
     await creation.create(context(world, 'creator'), creationInput());
 
     await expect(
-      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }),
+      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt, startedEventId }),
     ).resolves.toEqual({
       gameId,
       houseId: world.first.houseId,
@@ -123,11 +132,13 @@ describe('PostgreSQL Game seat acceptance repository', () => {
         seat_state: 'accepted',
       },
     ]);
+    // A correspondence Game is on no Night rail, so nobody waits for its start.
+    await expect(startedEvents()).resolves.toEqual([]);
   });
 
   async function expectSeatUnavailable(game: string, seat: string) {
     await expect(
-      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }),
+      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt, startedEventId }),
     ).rejects.toMatchObject({ code: 'not_found' });
     const persisted = await database.query(
       `select g.state as game, s.state as seat, g.white_membership_id, g.move_due_at
@@ -200,13 +211,13 @@ describe('PostgreSQL Game seat acceptance repository', () => {
     );
 
     await expect(
-      acceptance.accept(context(world, 'creator'), { gameId, acceptedAt }),
+      acceptance.accept(context(world, 'creator'), { gameId, acceptedAt, startedEventId }),
     ).rejects.toMatchObject({ code: 'authorization_denied' });
     await expect(
-      acceptance.accept(context(world, 'switching'), { gameId, acceptedAt }),
+      acceptance.accept(context(world, 'switching'), { gameId, acceptedAt, startedEventId }),
     ).rejects.toMatchObject({ code: 'authorization_denied' });
     await expect(
-      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }),
+      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt, startedEventId }),
     ).resolves.toMatchObject({ state: 'active' });
   });
 
@@ -220,6 +231,7 @@ describe('PostgreSQL Game seat acceptance repository', () => {
       acceptance.accept(context(world, 'owner'), {
         gameId,
         acceptedAt: new Date('2026-09-03T08:00:00.001Z'),
+        startedEventId,
       }),
     ).rejects.toMatchObject({ code: 'not_found' });
     await expect(
@@ -235,8 +247,8 @@ describe('PostgreSQL Game seat acceptance repository', () => {
     await creation.create(context(world, 'creator'), creationInput());
 
     const outcomes = await Promise.allSettled([
-      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }),
-      acceptance.accept(context(world, 'switching'), { gameId, acceptedAt }),
+      acceptance.accept(context(world, 'owner'), { gameId, acceptedAt, startedEventId }),
+      acceptance.accept(context(world, 'switching'), { gameId, acceptedAt, startedEventId }),
     ]);
     expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
     const rejected = outcomes.filter(
@@ -262,7 +274,7 @@ describe('PostgreSQL Game seat acceptance repository', () => {
     });
 
     await expect(
-      acceptance.accept(otherHouseContext, { gameId, acceptedAt }),
+      acceptance.accept(otherHouseContext, { gameId, acceptedAt, startedEventId }),
     ).rejects.toMatchObject({ code: 'not_found' });
     await expect(
       database.query(
@@ -290,6 +302,7 @@ describe('PostgreSQL Game seat acceptance repository', () => {
       acceptance.accept(context(world, 'owner'), {
         gameId,
         acceptedAt,
+        startedEventId,
         startLiveClockAt: () => activatedAt,
       }),
     ).resolves.toMatchObject({ moveDueAt: null, turnStartedAt: activatedAt });
@@ -301,6 +314,18 @@ describe('PostgreSQL Game seat acceptance repository', () => {
     ).resolves.toMatchObject({
       rows: [{ turn_started_at: activatedAt, white_clock_ms: 300_000, black_clock_ms: 300_000 }],
     });
+    // The Night rail learns about the board from this event, before the first Move (#213).
+    await expect(startedEvents()).resolves.toEqual([
+      {
+        id: startedEventId,
+        topic: 'game.started',
+        aggregate_id: gameId,
+        sequence: '0',
+        house_id: world.first.houseId,
+        payload: { nightId },
+        created_at: activatedAt,
+      },
+    ]);
   });
 
   it('[BM-023] locks games before open_seats on accept', async () => {
@@ -312,10 +337,12 @@ describe('PostgreSQL Game seat acceptance repository', () => {
       await blocker.query('begin');
       await blocker.query('select id from games where id = $1 for update', [gameId]);
 
-      const acceptOutcome = acceptance.accept(context(world, 'owner'), { gameId, acceptedAt }).then(
-        (value) => ({ value }),
-        (error: unknown) => ({ error }),
-      );
+      const acceptOutcome = acceptance
+        .accept(context(world, 'owner'), { gameId, acceptedAt, startedEventId })
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
 
       let blocked = false;
       const deadline = Date.now() + 5_000;

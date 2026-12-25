@@ -1,12 +1,14 @@
 import {
   AuthorizationDeniedError,
   DomainError,
+  GAME_STARTED_TOPIC,
   type AuthorizationContext,
   type GameSeatAcceptanceInput,
   type GameSeatAcceptanceRepository,
   type GameSeatAcceptanceResult,
 } from '@between-moves/domain';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { enqueueOutboxEvent } from './enqueue-outbox-event';
 import { asRetryableTransactionError } from './pg-transaction-error';
 
 interface GameLockRow extends QueryResultRow {
@@ -208,6 +210,21 @@ async function acceptInTransaction(
       where game_id = $1 and house_id = $2 and state = 'open'`,
     [input.gameId, context.houseId],
   );
+  if (turnStartedAt !== null) {
+    await enqueueOutboxEvent(
+      {
+        id: input.startedEventId,
+        topic: GAME_STARTED_TOPIC,
+        aggregateId: input.gameId,
+        sequence: 0n,
+        houseId: context.houseId,
+        payload: { nightId: row.night_id },
+        availableAt: turnStartedAt,
+        occurredAt: turnStartedAt,
+      },
+      client,
+    );
+  }
   return {
     gameId: input.gameId,
     houseId: context.houseId,
