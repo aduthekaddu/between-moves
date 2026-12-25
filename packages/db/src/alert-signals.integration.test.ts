@@ -41,6 +41,31 @@ describe('[BM-052] alert signals', () => {
     }
   });
 
+  it('counts the sessions of other roles for a monitoring role that cannot see their details', async () => {
+    const clients = await Promise.all(Array.from({ length: 5 }, () => otherDatabase.connect()));
+    const monitor = await database.connect();
+    try {
+      // The role lasts for this transaction only.
+      await monitor.query(`begin;
+        create role alert_signals_monitor;
+        grant select on outbox_events to alert_signals_monitor;
+        set local role alert_signals_monitor`);
+      const hidden = await monitor.query<{ hidden: number; connections: number }>(
+        `select count(*) filter (where backend_type is null)::integer as hidden,
+                current_setting('max_connections')::integer as connections
+           from pg_stat_activity`,
+      );
+      expect(hidden.rows[0]!.hidden).toBeGreaterThanOrEqual(5);
+      const result = await monitor.query<{ signals: string }>(await readFile(queryFile, 'utf8'));
+      const signals = JSON.parse(result.rows[0]!.signals) as { db_saturation: number };
+      expect(signals.db_saturation * hidden.rows[0]!.connections).toBeGreaterThanOrEqual(6);
+    } finally {
+      await monitor.query('rollback');
+      monitor.release();
+      for (const client of clients) client.release();
+    }
+  });
+
   it('leaves out server workers, which use no connection slot', async () => {
     const client = await otherDatabase.connect();
     try {
