@@ -29,7 +29,7 @@ function readEnvironment(): Environment {
   };
 }
 
-async function readGame(url: string): Promise<MoveEntryPosition | null> {
+export async function readGame(url: string): Promise<MoveEntryPosition | null> {
   try {
     const response = await fetch(url, {
       cache: 'no-store',
