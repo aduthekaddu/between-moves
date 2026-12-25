@@ -15,6 +15,20 @@ function refusal(status: number): PermanentOutboxError | RetriableOutboxError {
   return permanent ? new PermanentOutboxError(message) : new RetriableOutboxError(message);
 }
 
+/**
+ * Resend already sent an email for this key, with another text. An earlier attempt sent it and lost
+ * the answer, and the text changed since, such as the hours left in a Nudge.
+ */
+async function alreadySent(response: Response): Promise<boolean> {
+  if (response.status !== 409) return false;
+  const problem: unknown = await response.json().catch(() => null);
+  return (
+    problem !== null &&
+    typeof problem === 'object' &&
+    (problem as Record<string, unknown>).name === 'invalid_idempotent_request'
+  );
+}
+
 export interface ResendEmailClientOptions {
   readonly apiKey: string;
   readonly from: string;
@@ -36,7 +50,7 @@ export class ResendEmailClient {
     this.request = options.fetch ?? globalThis.fetch;
   }
 
-  async send(message: ResendEmailMessage, idempotencyKey: string): Promise<void> {
+  async send(message: ResendEmailMessage, idempotencyKey: string): Promise<'sent' | 'duplicate'> {
     try {
       const response = await this.request('https://api.resend.com/emails', {
         method: 'POST',
@@ -53,6 +67,10 @@ export class ResendEmailClient {
         }),
         signal: AbortSignal.timeout(RESEND_REQUEST_TIMEOUT_MS),
       });
+      if (await alreadySent(response)) {
+        this.options.metrics.incrementEmailSend('success');
+        return 'duplicate';
+      }
       if (!response.ok) throw refusal(response.status);
       const payload: unknown = await response.json();
       const providerId =
@@ -61,6 +79,7 @@ export class ResendEmailClient {
         throw new RetriableOutboxError('Invalid Resend email response');
       }
       this.options.metrics.incrementEmailSend('success');
+      return 'sent';
     } catch (error) {
       this.options.metrics.incrementEmailSend('failure');
       if (error instanceof PermanentOutboxError || error instanceof RetriableOutboxError) {
