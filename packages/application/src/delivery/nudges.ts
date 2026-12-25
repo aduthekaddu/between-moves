@@ -59,23 +59,28 @@ export function createNudgeDispatcher(options: NudgeDispatcherOptions): NudgeDis
   return {
     async dispatch() {
       const now = options.clock.now();
-      const due = await options.repository.findDue({
+      const scan = {
         now,
         advanceCutoff: new Date(now.getTime() + advanceWindowMs),
         limit: batchSize,
-      });
+      };
       let enqueued = 0;
       let duplicate = 0;
-      for (const nudge of due) {
-        const inserted = await options.repository.enqueue(
-          nudge,
-          eventFor(nudge, options.generateId(), now),
-        );
-        options.metrics.incrementNudgeEnqueue(nudge.stage, inserted ? 'enqueued' : 'duplicate');
-        if (inserted) enqueued += 1;
-        else duplicate += 1;
+      for (;;) {
+        const due = await options.repository.findDue(scan);
+        const before = enqueued;
+        for (const nudge of due) {
+          const inserted = await options.repository.enqueue(
+            nudge,
+            eventFor(nudge, options.generateId(), now),
+          );
+          options.metrics.incrementNudgeEnqueue(nudge.stage, inserted ? 'enqueued' : 'duplicate');
+          if (inserted) enqueued += 1;
+          else duplicate += 1;
+        }
+        if (due.length < batchSize || enqueued === before) break;
       }
-      return { scanned: due.length, enqueued, duplicate };
+      return { scanned: enqueued + duplicate, enqueued, duplicate };
     },
   };
 }
