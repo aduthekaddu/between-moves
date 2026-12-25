@@ -289,6 +289,39 @@ describe('PostgreSQL Game completion repository', () => {
       expect((await events(database)).rows).toHaveLength(2);
     });
 
+    it('[BM-041] keeps the result when the flag migration is rolled back and applied again', async () => {
+      await startLiveClock();
+      await repository.claimFlag(context(world, 'black'), input(3));
+
+      let reverted: string[] = [];
+      while (!reverted.includes('0031_flag_command')) {
+        reverted = await migrateDown(database, { migrationsDirectory });
+        expect(reverted).toHaveLength(1);
+      }
+      expect((await database.query('select action from game_lifecycle_commands')).rows).toEqual([]);
+      const recordFlag = () =>
+        database.query(
+          `insert into game_lifecycle_commands
+            (client_command_id, game_id, house_id, actor_membership_id, action, command_ply,
+             outcome, created_at)
+           values ($1,$2,$3,$4,'flag',0,'{}',$5)`,
+          [id(890), gameId, world.first.houseId, world.first.nonOwner.membershipId, completedAt],
+        );
+      await expect(recordFlag()).rejects.toMatchObject({
+        constraint: 'game_lifecycle_commands_action_check',
+      });
+
+      await migrateUp(database, { migrationsDirectory });
+      await expect(recordFlag()).resolves.toMatchObject({ rowCount: 1 });
+      expect(
+        (
+          await database.query('select state, result, result_reason from games where id=$1', [
+            gameId,
+          ])
+        ).rows,
+      ).toEqual([{ state: 'completed', result: 'black_win', result_reason: 'flag' }]);
+    });
+
     it('[BM-041] takes no claim from a spectator or on a correspondence Game', async () => {
       await expect(repository.claimFlag(context(world, 'black'), input(3))).rejects.toMatchObject({
         code: 'conflict',
