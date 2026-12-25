@@ -65,8 +65,9 @@ test('replay checks each canonical move and final snapshot', () => {
   );
 });
 
-test('restore orchestration records a passing RTO and migration round trip', async () => {
+test('restore orchestration records a passing RTO and migration round trip', async (t) => {
   const directory = await mkdtemp('/tmp/bm052-restore-test-');
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const backup = join(directory, 'backup.dump');
   const recordPath = join(directory, 'record.json');
   await writeFile(backup, 'test fixture');
@@ -105,8 +106,9 @@ test('restore orchestration records a passing RTO and migration round trip', asy
   );
 });
 
-async function drillFixture(rto) {
+async function drillFixture(t, rto) {
   const directory = await mkdtemp('/tmp/bm052-restore-test-');
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const backup = join(directory, 'backup.dump');
   await writeFile(backup, 'test fixture');
   return {
@@ -142,8 +144,8 @@ const cleanIntegrity = {
   cross_house_rows: 0,
 };
 
-test('restore tools and migrations use the supplied database connection and root certificate', async () => {
-  const fixture = await drillFixture(60);
+test('restore tools and migrations use the supplied database connection and root certificate', async (t) => {
+  const fixture = await drillFixture(t, 60);
   const directory = dirname(fixture.BACKUP_FILE);
   try {
     const certFile = join(directory, 'pilot & test.crt');
@@ -187,8 +189,8 @@ test('restore tools and migrations use the supplied database connection and root
   }
 });
 
-test('restore drill fails and explains a clean restore that exceeds the RTO', async () => {
-  const env = await drillFixture(1);
+test('restore drill fails and explains a clean restore that exceeds the RTO', async (t) => {
+  const env = await drillFixture(t, 1);
   await assert.rejects(runDrill(env, drillRunner(cleanIntegrity, 1_100)), /Restore drill failed/);
   const record = JSON.parse(await readFile(env.RESTORE_RECORD_PATH, 'utf8'));
   assert.equal(record.status, 'failed');
@@ -197,8 +199,8 @@ test('restore drill fails and explains a clean restore that exceeds the RTO', as
   assert.match(record.error, /over the 1s RTO target/);
 });
 
-test('restore drill records an integrity failure without an RTO message', async () => {
-  const env = await drillFixture(60);
+test('restore drill records an integrity failure without an RTO message', async (t) => {
+  const env = await drillFixture(t, 60);
   await assert.rejects(
     runDrill(env, drillRunner({ ...cleanIntegrity, cross_house_rows: 1 })),
     /Restore drill failed/,
