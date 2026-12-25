@@ -1,5 +1,5 @@
 import type { AuthenticatedViewer, DomainError, GameLifecycleResult } from '@between-moves/domain';
-import type { StructuredLogger } from '@between-moves/observability';
+import type { MoveMetricStubs, StructuredLogger } from '@between-moves/observability';
 
 interface ObservationDependencies {
   readonly logger: StructuredLogger;
@@ -18,11 +18,18 @@ export interface GameCompletionObservation {
 
 /** [BM-028] Record completion without making diagnostics part of command success. */
 export function recordGameCompleted(
-  dependencies: ObservationDependencies,
+  dependencies: ObservationDependencies & {
+    readonly metrics: Pick<MoveMetricStubs, 'incrementLiveFlagFall'>;
+  },
   observation: GameCompletionObservation,
   result: GameLifecycleResult,
 ): void {
   if (!result.completedNow) return;
+  try {
+    if (result.resultReason === 'flag') dependencies.metrics.incrementLiveFlagFall();
+  } catch {
+    // A committed completion remains successful when metrics are unavailable.
+  }
   try {
     dependencies.logger.log({
       level: 'info',
