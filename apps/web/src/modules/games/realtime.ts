@@ -1,9 +1,9 @@
 import { HmacRealtimeTokenIssuer, SystemClock } from '@between-moves/adapters';
 import { getConfig } from '../../config';
 import { getGamePosition } from './game-position';
-import { getLogger } from '../../server/logger';
 import { getRealtimeNightFanout } from '../../server/realtime-fanout';
 import { getRealtimeMetrics, getRealtimeTokenRateLimit } from '../../server/rate-limit';
+import { getLogger } from '../../server/logger';
 import { requireViewer } from '../../server/viewer';
 import type { GameRealtimeDependencies } from '../../server/game-realtime-handler';
 
