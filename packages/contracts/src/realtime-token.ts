@@ -45,6 +45,12 @@ const ROOT_KEY_FIELDS = /serverKey|rootKey|REALTIME_SERVER_KEY/i;
 
 /** [BM-037] Client payloads must never mention or embed the provider root key. */
 export function realtimeTokenHidesRootKey(payload: unknown, rootKey: string): boolean {
-  const serialized = JSON.stringify(payload);
-  return !serialized.includes(rootKey) && !ROOT_KEY_FIELDS.test(serialized);
+  if (typeof payload === 'string') return !payload.includes(rootKey);
+  if (payload === null || typeof payload !== 'object') return true;
+  return Object.entries(payload).every(
+    ([field, value]) =>
+      !ROOT_KEY_FIELDS.test(field) &&
+      !field.includes(rootKey) &&
+      realtimeTokenHidesRootKey(value, rootKey),
+  );
 }

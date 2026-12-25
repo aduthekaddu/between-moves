@@ -22,6 +22,11 @@ function isSeasonState(value: unknown): value is SeasonState {
   return value === 'draft' || value === 'active' || value === 'closing' || value === 'closed';
 }
 
+export function parseSeasonState(value: unknown): SeasonState {
+  if (!isSeasonState(value)) throw new Error('Invalid Season state');
+  return value;
+}
+
 function parseDate(value: unknown, nullable: boolean): Date | null {
   if (value === null && nullable) return null;
   if (!(value instanceof Date) || Number.isNaN(value.getTime()))

@@ -7,20 +7,30 @@ import {
   type GameSeatAcceptanceResult,
 } from '@between-moves/domain';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { asRetryableTransactionError } from './pg-transaction-error';
 
-interface AcceptanceRow extends QueryResultRow {
-  readonly actor_membership_id: unknown;
+interface GameLockRow extends QueryResultRow {
   readonly game_state: unknown;
   readonly white_membership_id: unknown;
   readonly black_membership_id: unknown;
   readonly clock_policy: unknown;
   readonly mode: unknown;
   readonly night_id: unknown;
+}
+
+interface SeatLockRow extends QueryResultRow {
   readonly seat_state: unknown;
   readonly creator_membership_id: unknown;
   readonly intended_membership_id: unknown;
   readonly expires_at: unknown;
 }
+
+interface ParticipantRow extends QueryResultRow {
+  readonly id: unknown;
+  readonly user_id: unknown;
+}
+
+type AcceptanceRow = GameLockRow & SeatLockRow & { readonly actor_membership_id: string };
 
 type TransactionResult = GameSeatAcceptanceResult | { readonly expired: true };
 
@@ -54,25 +64,73 @@ async function lockedAcceptanceRow(
   context: AuthorizationContext,
   gameId: string,
 ): Promise<AcceptanceRow> {
-  const result = await client.query<AcceptanceRow>(
-    `select actor.id::text as actor_membership_id, g.state as game_state,
-            g.white_membership_id::text, g.black_membership_id::text, g.clock_policy,
-            g.mode, g.night_id::text,
-            s.state as seat_state, s.creator_membership_id::text,
-            s.intended_membership_id::text, s.expires_at
-       from games g
-       join open_seats s on s.game_id = g.id and s.house_id = g.house_id
-       join memberships actor
-         on actor.house_id = g.house_id and actor.user_id = $3 and actor.status = 'active'
-      where g.house_id = $1 and g.id = $2
-      order by s.created_at desc
-      limit 1
-      for update of g, s, actor`,
+  const house = await client.query(
+    `select id from houses where id = $1 and status = 'active' for share`,
+    [context.houseId],
+  );
+  if (house.rowCount !== 1) throw new DomainError('not_found', 'Open seat is unavailable');
+
+  const participants = await client.query<ParticipantRow>(
+    `select m.id::text, m.user_id::text
+       from memberships m
+      where m.house_id = $1 and m.status = 'active'
+        and (m.user_id = $3 or m.id in (
+          select creator_membership_id from open_seats where house_id = $1 and game_id = $2
+        ))
+      order by m.id
+      for share`,
     [context.houseId, gameId, context.viewerId],
   );
-  const row = result.rows[0];
-  if (row === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
-  return row;
+  let actorMembershipId: string | undefined;
+  const activeMemberIds = new Set<string>();
+  for (const participant of participants.rows) {
+    const memberId = stringValue(participant.id, 'membership id');
+    activeMemberIds.add(memberId);
+    if (stringValue(participant.user_id, 'user id') === context.viewerId) {
+      actorMembershipId = memberId;
+    }
+  }
+  if (actorMembershipId === undefined) {
+    throw new DomainError('not_found', 'Open seat is unavailable');
+  }
+
+  const season = await client.query<{ id: unknown }>(
+    `select id::text from seasons where house_id = $1 and state = 'active' for share`,
+    [context.houseId],
+  );
+  const seasonRow = season.rows[0];
+  if (seasonRow === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
+  const seasonId = stringValue(seasonRow.id, 'Season id');
+
+  const gameResult = await client.query<GameLockRow>(
+    `select g.state as game_state, g.white_membership_id::text, g.black_membership_id::text,
+            g.clock_policy, g.mode, g.night_id::text
+       from games g
+      where g.house_id = $1 and g.id = $2 and g.season_id = $3
+      for update`,
+    [context.houseId, gameId, seasonId],
+  );
+  const gameRow = gameResult.rows[0];
+  if (gameRow === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
+
+  const seatResult = await client.query<SeatLockRow>(
+    `select s.state as seat_state, s.creator_membership_id::text,
+            s.intended_membership_id::text, s.expires_at
+       from open_seats s
+      where s.house_id = $1 and s.game_id = $2
+      order by s.created_at desc
+      limit 1
+      for update`,
+    [context.houseId, gameId],
+  );
+  const seatRow = seatResult.rows[0];
+  if (seatRow === undefined) throw new DomainError('not_found', 'Open seat is unavailable');
+  const creatorMembershipId = stringValue(seatRow.creator_membership_id, 'creator membership id');
+  if (!activeMemberIds.has(creatorMembershipId)) {
+    throw new DomainError('not_found', 'Open seat is unavailable');
+  }
+
+  return { ...gameRow, ...seatRow, actor_membership_id: actorMembershipId };
 }
 
 async function acceptInTransaction(
@@ -177,7 +235,7 @@ export class PgGameSeatAcceptanceRepository implements GameSeatAcceptanceReposit
       await client.query('commit');
     } catch (error) {
       await client.query('rollback').catch(() => undefined);
-      throw error;
+      throw asRetryableTransactionError(error, 'Game seat acceptance transaction must be retried');
     } finally {
       client.release();
     }

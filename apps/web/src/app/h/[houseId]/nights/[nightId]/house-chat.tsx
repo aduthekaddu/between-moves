@@ -26,6 +26,7 @@ export function HouseChat({
   nightId,
   snapshot,
   nightState = 'live',
+  seasonActive = true,
   acceptsMessages,
   onPosted,
   onDeleted,
@@ -34,6 +35,7 @@ export function HouseChat({
   readonly nightId: string;
   readonly snapshot: HouseChatSnapshotResponse;
   readonly nightState?: 'scheduled' | 'live' | 'ended';
+  readonly seasonActive?: boolean;
   readonly acceptsMessages: boolean;
   readonly onPosted: (message: HouseChatSnapshotResponse['messages'][number]) => void;
   readonly onDeleted: (messageId: string) => void;
@@ -43,6 +45,7 @@ export function HouseChat({
   const [status, setStatus] = useState('');
   const [fieldError, setFieldError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [closedByServer, setClosedByServer] = useState(false);
   const bodyLength = codePointLength(body);
   const visibleFieldError =
     fieldError || (bodyLength > 2_000 ? 'House chat must be 1–2000 characters.' : '');
@@ -57,7 +60,9 @@ export function HouseChat({
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (pending || !acceptsMessages || bodyLength < 1 || bodyLength > 2_000) return;
+    if (pending || !acceptsMessages || closedByServer || bodyLength < 1 || bodyLength > 2_000) {
+      return;
+    }
     setPending(true);
     setStatus('Sending your message.');
     setFieldError('');
@@ -72,6 +77,11 @@ export function HouseChat({
         },
       );
       if (!response.ok) {
+        if (response.status === 404) {
+          setStatus('');
+          setClosedByServer(true);
+          return;
+        }
         const failure: unknown = await response.json().catch(() => null);
         const problem =
           typeof failure === 'object' && failure !== null
@@ -155,7 +165,7 @@ export function HouseChat({
           ))
         )}
       </div>
-      {acceptsMessages ? (
+      {acceptsMessages && !closedByServer ? (
         <form className="house-chat__form" onSubmit={(event) => void submit(event)}>
           <label htmlFor="house-chat-body">Your message</label>
           <textarea
@@ -195,9 +205,13 @@ export function HouseChat({
         </form>
       ) : (
         <p>
-          {nightState === 'ended'
-            ? 'Chat closed when this Night ended.'
-            : 'Chat opens when the Night goes live.'}
+          {!seasonActive
+            ? 'Chat closed when this Season started closing.'
+            : closedByServer
+              ? 'Chat is closed for this Night.'
+              : nightState === 'ended'
+                ? 'Chat closed when this Night ended.'
+                : 'Chat opens when the Night goes live.'}
         </p>
       )}
     </section>

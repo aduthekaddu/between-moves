@@ -348,7 +348,7 @@ export class PgClosingBookRepository
   }): Promise<boolean> {
     const published = await this.database.query(
       `update closing_books
-          set state = 'published', published_at = $3
+          set state = 'published', published_at = greatest($3::timestamptz, generated_at)
         where id = $1 and house_id = $2 and state = 'generated'`,
       [input.bookId, input.houseId, input.publishedAt],
     );
@@ -375,7 +375,9 @@ export class PgClosingBookRepository
            on s.id = e.aggregate_id and s.house_id = e.house_id
           and s.state in ('closing', 'closed')
         where e.topic = $1 and e.sent_at is not null
+          and e.attempts > 0 and e.payload ->> 'seasonId' = e.aggregate_id::text
           and e.payload ->> 'closingAt' ~ $3
+          and pg_input_is_valid(e.payload ->> 'closingAt', 'timestamp with time zone')
           and not exists (
             select 1 from closing_books b where b.season_id = s.id and b.state = 'published'
           )

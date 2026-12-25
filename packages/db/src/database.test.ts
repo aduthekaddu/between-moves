@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { assertTlsDatabaseUrl } from './database';
+import { describe, expect, it, vi } from 'vitest';
+import { assertTlsDatabaseUrl, createDatabase } from './database';
 
 describe('database connection configuration', () => {
   it('[BM-004] accepts a PostgreSQL URL that requires TLS', () => {
@@ -26,6 +26,26 @@ describe('database connection configuration', () => {
         'DATABASE_URL must be a PostgreSQL URL with sslmode=require',
       );
       expect(JSON.stringify(error)).not.toContain('do-not-log');
+    }
+  });
+
+  it('logs an idle disconnection without throwing or exposing the connection string', async () => {
+    const url = 'postgresql://localhost/example?sslmode=require';
+    const database = createDatabase(url);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const error = Object.assign(new Error(url), { code: 'ECONNRESET' });
+      expect(() => database.pool.emit('error', error)).not.toThrow();
+      expect(log).toHaveBeenCalledOnce();
+      const line = log.mock.calls[0]?.[0];
+      expect(JSON.parse(line)).toMatchObject({
+        event: 'db.connection-failed',
+        error_code: 'ECONNRESET',
+      });
+      expect(line).not.toContain(url);
+    } finally {
+      log.mockRestore();
+      await database.close();
     }
   });
 });

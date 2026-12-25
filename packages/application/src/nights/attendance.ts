@@ -9,6 +9,7 @@ import {
   type NightJoinLeaveObservation,
   type ReadNightAttendanceDependencies,
 } from '@between-moves/domain';
+import { retryTransaction } from '../shared/retry-transaction';
 
 async function authorize(
   request: NightAttendanceRequest,
@@ -107,17 +108,17 @@ export async function joinNight(
   dependencies: NightAttendanceDependencies,
 ): Promise<NightAttendanceJoinResult> {
   const context = await authorize(request, dependencies);
+  const input = {
+    attendanceId: dependencies.ids.generate(),
+    eventId: dependencies.ids.generate(),
+    nightId: request.nightId,
+    joinedAt: dependencies.clock.now(),
+  };
   return observeJoinLeave(
     request,
     'join',
     dependencies,
-    () =>
-      dependencies.attendance.join(context, {
-        attendanceId: dependencies.ids.generate(),
-        eventId: dependencies.ids.generate(),
-        nightId: request.nightId,
-        joinedAt: dependencies.clock.now(),
-      }),
+    () => retryTransaction(() => dependencies.attendance.join(context, input)),
     (result) => (result.joinedNow ? result : null),
   );
 }
@@ -128,17 +129,17 @@ export async function leaveNight(
   dependencies: NightAttendanceDependencies,
 ): Promise<NightAttendanceLeaveResult | null> {
   const context = await authorize(request, dependencies);
+  const input = {
+    nightId: request.nightId,
+    eventId: dependencies.ids.generate(),
+    scoringEventId: dependencies.ids.generate(),
+    leftAt: dependencies.clock.now(),
+  };
   const result = await observeJoinLeave(
     request,
     'leave',
     dependencies,
-    () =>
-      dependencies.attendance.leave(context, {
-        nightId: request.nightId,
-        eventId: dependencies.ids.generate(),
-        scoringEventId: dependencies.ids.generate(),
-        leftAt: dependencies.clock.now(),
-      }),
+    () => retryTransaction(() => dependencies.attendance.leave(context, input)),
     (leave) => (leave?.leftNow === true ? leave : null),
   );
   if (result !== null) recordQualification(request, result, dependencies);
