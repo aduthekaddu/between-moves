@@ -10,6 +10,17 @@ import { fileURLToPath } from 'node:url';
 
 const requireAdapter = createRequire(new URL('../packages/adapters/package.json', import.meta.url));
 
+function isLoopbackHost(hostname) {
+  const normalized = hostname.replace(/\.$/, '');
+  return (
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost') ||
+    /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(hostname) ||
+    hostname === '[::1]' ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(hostname)
+  );
+}
+
 export function validateConfig(env) {
   if (env.APP_ENV !== 'staging' && env.APP_ENV !== 'local') {
     throw new Error('APP_ENV must be staging or local');
@@ -38,7 +49,7 @@ export function validateConfig(env) {
   ) {
     throw new Error('PGHOST must be a bare host name or IP address');
   }
-  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(databaseUrl.hostname);
+  const localHost = isLoopbackHost(databaseUrl.hostname);
   if (env.APP_ENV === 'staging' && localHost) {
     throw new Error('Use the explicit staging database host, not localhost');
   }

@@ -34,6 +34,14 @@ test('restore drill refuses non-staging and a pre-existing naming pattern', () =
   assert.throws(() => validateConfig({ ...env, APP_ENV: 'local' }), /Local rehearsal/);
   assert.throws(() => validateConfig({ ...env, PGHOST: '::1' }), /staging database host/);
   assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '::1' }).rto, 900);
+  assert.throws(
+    () => validateConfig({ ...env, PGHOST: '::ffff:127.0.0.1' }),
+    /staging database host/,
+  );
+  assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '::ffff:127.0.0.1' }).rto, 900);
+  assert.throws(() => validateConfig({ ...env, PGHOST: '127.0.0.2' }), /staging database host/);
+  assert.equal(validateConfig({ ...env, APP_ENV: 'local', PGHOST: '127.0.0.2' }).rto, 900);
+  assert.equal(validateConfig({ ...env, PGHOST: '::ffff:192.0.2.1' }).rto, 900);
   assert.throws(() => validateConfig({ ...env, APP_ENV: 'local', PGHOST: '[::1]' }), /bracketed/);
   assert.throws(() => validateConfig({ ...env, PGHOST: 'db.staging.test/other' }), /bare host/);
 });
