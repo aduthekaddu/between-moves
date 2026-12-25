@@ -14,7 +14,7 @@ import {
   type GameLifecycleResult,
   type ResignGameRequest,
 } from '@between-moves/domain';
-import type { StructuredLogger } from '@between-moves/observability';
+import type { MoveMetricStubs, StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
 import type { CompletionRateLimit } from '../kernel/completion-rate-limit';
 import { problemResponse as problem, readJsonBody, readRequestId } from '../kernel/request';
@@ -35,6 +35,7 @@ export interface GameCompletionHandlerDependencies {
   readonly handleDraw: (request: DrawGameRequest) => Promise<GameLifecycleResult>;
   readonly claimFlag: (request: ClaimFlagRequest) => Promise<GameLifecycleResult>;
   readonly logger: StructuredLogger;
+  readonly metrics: Pick<MoveMetricStubs, 'incrementLiveFlagFall'>;
   readonly clock: { now(): Date };
 }
 
@@ -172,6 +173,9 @@ function createCompletionHandler<Body extends { readonly clientCommandId: string
     };
     try {
       const result = await complete({ ...parsed.data, houseId, gameId, viewer });
+      if (result.completedNow && result.resultReason === 'flag') {
+        dependencies.metrics.incrementLiveFlagFall();
+      }
       recordGameCompleted(dependencies, observation, result);
       return response(result);
     } catch (error) {
