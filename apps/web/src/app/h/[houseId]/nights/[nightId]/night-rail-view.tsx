@@ -117,6 +117,7 @@ export function NightRailView({
   const [live, setLive] = useState(false);
   const snapshotRef = useRef(snapshot);
   const chatRef = useRef(chat);
+  const streamed = useRef(false);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -137,6 +138,7 @@ export function NightRailView({
     attachRealtime && (snapshot.state !== 'ended' || snapshot.activeBoards.length > 0);
   useEffect(() => {
     if (!connected) return;
+    streamed.current = true;
     const nightId = snapshot.nightId;
     return startNightRailLive({
       connect: () => new EventSource(`/api/houses/${houseId}/nights/${nightId}/rail/live`),
@@ -153,7 +155,8 @@ export function NightRailView({
     });
   }, [connected, houseId, snapshot.nightId]);
 
-  // Chat can still lose a message after the last event, so read it when the reader comes back.
+  // The stream can close before the last chat events arrive, and a message can still be removed
+  // later, so read the chat once after the stream and again when the reader comes back.
   const readsChatOnReturn = attachRealtime && !connected && initialChat !== undefined;
   useEffect(() => {
     if (!readsChatOnReturn) return;
@@ -163,6 +166,7 @@ export function NightRailView({
         .then(applyChatSnapshot)
         .catch(() => undefined);
     };
+    if (streamed.current) read();
     window.addEventListener('focus', read);
     document.addEventListener('visibilitychange', read);
     return () => {
