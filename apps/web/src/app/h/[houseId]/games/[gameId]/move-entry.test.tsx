@@ -262,6 +262,15 @@ describe('live move entry', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('leaves a finished Game alone when the connection returns (#174)', async () => {
+    await mount({ ...afterMove, state: 'completed', result: 'white_win' });
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(json({}, 503));
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Could not sync the Game.');
+  });
+
   it('sends a live move on the second tap and shows the accepted snapshot', async () => {
     await mount();
     fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
