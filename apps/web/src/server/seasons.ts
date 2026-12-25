@@ -8,11 +8,13 @@ import {
   readLastClosedSeason as readLastClosedSeasonUseCase,
 } from '@between-moves/application';
 import { PgHouseAuthorizationMembershipRepository, PgSeasonRepository } from '@between-moves/db';
-import type {
-  ClosedSeasonView,
-  HouseSeasonView,
-  ReadHouseSeasonRequest,
-  SeasonDependencies,
+import {
+  HouseAuthorizationDeniedError,
+  type ClosedSeasonView,
+  type HouseSeasonView,
+  type ReadHouseSeasonRequest,
+  type SeasonDependencies,
+  type SeasonState,
 } from '@between-moves/domain';
 import {
   createHouseAuthorizationMetricStubs,
@@ -96,4 +98,24 @@ export async function getLastClosedSeason(
       seasons: new PgSeasonRepository(getDatabase().pool),
     },
   );
+}
+
+/** Member-scoped state lookup for one Season without reading or validating Charter JSON. */
+export async function getHouseSeasonState(
+  request: Request,
+  houseId: string,
+  seasonId: string,
+): Promise<SeasonState | null> {
+  const dependencies = seasonDependencies(readRequestId(request));
+  try {
+    const context = await dependencies.authorizeHouseAction(
+      { kind: 'view_house_content' },
+      houseId,
+      await getViewer(request),
+    );
+    return await new PgSeasonRepository(getDatabase().pool).readState(context, seasonId);
+  } catch (error) {
+    if (error instanceof HouseAuthorizationDeniedError) return null;
+    throw error;
+  }
 }
