@@ -221,24 +221,68 @@ describe('Night rail view', () => {
     await act(async () => root.unmount());
   });
 
-  it('[BM-040] drops a removed message when the reader comes back to an ended Night (#174)', async () => {
-    const chat: HouseChatSnapshotResponse = {
-      houseId: snapshot.houseId,
-      nightId: snapshot.nightId,
-      chatSequence: '4',
-      currentMembershipId: '01941f29-7c00-7000-8000-000000000621',
-      canModerate: false,
-      messages: [
-        {
-          id: '01941f29-7c00-7000-8000-000000000501',
-          membershipId: '01941f29-7c00-7000-8000-000000000623',
-          authorDisplayName: 'Bea',
-          body: 'See you Thursday',
-          sequence: '4',
-          createdAt: '2026-09-04T15:59:00.000Z',
-        },
-      ],
+  const chat: HouseChatSnapshotResponse = {
+    houseId: snapshot.houseId,
+    nightId: snapshot.nightId,
+    chatSequence: '4',
+    currentMembershipId: '01941f29-7c00-7000-8000-000000000621',
+    canModerate: false,
+    messages: [
+      {
+        id: '01941f29-7c00-7000-8000-000000000501',
+        membershipId: '01941f29-7c00-7000-8000-000000000623',
+        authorDisplayName: 'Bea',
+        body: 'See you Thursday',
+        sequence: '4',
+        createdAt: '2026-09-04T15:59:00.000Z',
+      },
+    ],
+  };
+
+  it('[BM-040] shows the last message when the Night ends before its event arrives (#174)', async () => {
+    const last = {
+      ...chat.messages[0]!,
+      id: chat.currentMembershipId,
+      body: 'Good games',
+      sequence: '5',
     };
+    let saved = chat;
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(url.includes('/chat') ? saved : { presence: [], presenceCount: 0 }),
+      ),
+    );
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <NightRailView
+          houseId={snapshot.houseId}
+          initial={{ ...snapshot, activeBoards: [] }}
+          initialChat={chat}
+        />,
+      ),
+    );
+    await act(async () => streams[0]?.onopen?.());
+
+    saved = { ...chat, chatSequence: '5', messages: [...chat.messages, last] };
+    const ended = {
+      name: 'night.ended',
+      sequence: '2',
+      data: { aggregateId: snapshot.nightId, at: '2026-09-04T16:00:00.000Z' },
+    };
+    await act(async () =>
+      streams[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify(ended) })),
+    );
+    expect(streams.map((stream) => stream.closed)).toEqual([true]);
+    expect(container.textContent).toContain('Good games');
+    await act(async () => root.unmount());
+  });
+
+  it('[BM-040] drops a removed message when the reader comes back to an ended Night (#174)', async () => {
     const read = vi.fn(async () => Response.json({ ...chat, chatSequence: '5', messages: [] }));
     vi.stubGlobal('fetch', read);
     vi.stubGlobal('EventSource', FakeEventSource);
