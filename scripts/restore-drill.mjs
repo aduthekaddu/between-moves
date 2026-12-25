@@ -141,16 +141,14 @@ export async function runDrill(env = process.env, run = command) {
     if (env.PGPORT) databaseUrl.port = env.PGPORT;
     databaseUrl.searchParams.set('sslmode', 'require');
     drillEnv.DATABASE_URL = databaseUrl.toString();
-    await run(
-      'pnpm',
-      ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), 'down'],
-      { env: drillEnv },
-    );
-    await run(
-      'pnpm',
-      ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), 'up'],
-      { env: drillEnv },
-    );
+    // An older backup can end at 0028, whose reversal requires an issuer on every account.
+    for (const direction of ['up', 'down', 'up']) {
+      await run(
+        'pnpm',
+        ['--filter', '@between-moves/db', 'exec', 'tsx', fileURLToPath(migrationTool), direction],
+        { env: drillEnv },
+      );
+    }
     const integrity = JSON.parse(
       await run('psql', [
         '-X',
