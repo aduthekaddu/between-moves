@@ -339,6 +339,38 @@ describe('Night rail live session', () => {
     session.stop();
   });
 
+  it('[BM-038] drops a finished board whose result sorts below a full results list', async () => {
+    const session = liveSession();
+    const fullList = Array.from({ length: 8 }, (_, index) => ({
+      gameId: `01941f29-7c00-7000-8000-00000000085${index}`,
+      sequence: '9',
+      result: 'draw' as const,
+      resultReason: null,
+      completedAt: `2026-09-04T15:0${8 - index}:00.000Z`,
+      white: rail.activeBoards[0]!.white,
+      black: rail.activeBoards[0]!.black,
+    }));
+    session.requests.refetchRail.mockResolvedValueOnce({ ...rail, recentResults: fullList });
+    session.open();
+    session.interrupt();
+    session.open();
+    await settle();
+    expect(session.snapshot.recentResults).toHaveLength(8);
+    expect(session.snapshot.activeBoards).toHaveLength(1);
+
+    // The board ended while the stream was down, a moment before the results already on screen.
+    session.requests.refetchRail.mockResolvedValueOnce({
+      ...rail,
+      activeBoards: [],
+      recentResults: fullList,
+    });
+    session.interrupt();
+    session.open();
+    await settle();
+    expect(session.snapshot.activeBoards).toEqual([]);
+    session.stop();
+  });
+
   it('[BM-038] stops claiming live updates while the stream is interrupted', async () => {
     const session = liveSession(chat);
     let landChat: ((value: HouseChatSnapshotResponse) => void) | undefined;
@@ -642,24 +674,32 @@ describe('Night rail live session', () => {
     vi.useFakeTimers();
     try {
       const repair = pending<NightRailSnapshotResponse>();
-      const mixed = { ...railAt('1', '2'), state: 'ended' as const };
+      const secondRead = pending<NightRailSnapshotResponse>();
+      const endedAt = (sequence: string) => ({
+        ...railAt(sequence, '2'),
+        state: 'ended' as const,
+      });
       const session = liveSession();
       await vi.advanceTimersByTimeAsync(0);
       session.requests.refetchRail
         .mockImplementationOnce(() => repair.promise)
-        .mockResolvedValueOnce(mixed)
-        .mockResolvedValue({ ...railAt('2', '2'), state: 'ended' });
+        .mockImplementationOnce(() => secondRead.promise)
+        .mockResolvedValue(endedAt('3'));
 
       session.event('night.ended', rail.nightId, '3', { at: '2026-09-04T16:00:00.000Z' });
       await vi.advanceTimersByTimeAsync(0);
       moveEvent(session, '2');
       await vi.advanceTimersByTimeAsync(0);
       expect(session.snapshot.activeBoards[0]?.sequence).toBe('2');
-      repair.resolve(mixed);
+      repair.resolve(endedAt('1'));
       await vi.advanceTimersByTimeAsync(0);
-
       expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
-      expect(session.snapshot.activeBoards[0]?.sequence).toBe('2');
+
+      moveEvent(session, '3');
+      await vi.advanceTimersByTimeAsync(0);
+      secondRead.resolve(endedAt('2'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('3');
       expect(session.snapshot.nightSequence).toBe('1');
       await vi.advanceTimersByTimeAsync(29_999);
       expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
@@ -667,7 +707,7 @@ describe('Night rail live session', () => {
 
       expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
       expect(session.snapshot.nightSequence).toBe('2');
-      expect(session.snapshot.activeBoards[0]?.sequence).toBe('2');
+      expect(session.snapshot.activeBoards[0]?.sequence).toBe('3');
       session.stop();
     } finally {
       vi.useRealTimers();

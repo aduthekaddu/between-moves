@@ -187,27 +187,36 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const { requests } = options;
   let cancelled = false;
   let presenceRevision = 0;
+  let railRevision = 0;
+  const revisions = () => ({ presence: presenceRevision, rail: railRevision });
   let stream: 'connecting' | 'open' | 'interrupted' = 'connecting';
   const source = options.connect();
   const durableChat = durableRead(requests.refetchChat, (incoming) => {
     options.applyChat(incoming);
     if (stream === 'open') options.setLive(true);
   });
-  const writeRail = (incoming: NightRailSnapshotResponse, presenceRevisionAtStart: number) => {
+  const writeRail = (
+    incoming: NightRailSnapshotResponse,
+    atStart: ReturnType<typeof revisions>,
+  ) => {
     if (cancelled) return;
     const current = options.readSnapshot();
     const order = compareNightRailSnapshots(incoming, current);
-    if (order === 'older') return;
-    if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
-    const next = retainNewerPresence(incoming, current, presenceRevisionAtStart, presenceRevision);
+    // A read that started after the last change on screen cannot be behind it, whatever is missing.
+    if (atStart.rail !== railRevision) {
+      if (order === 'older') return;
+      if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
+    }
+    const next = retainNewerPresence(incoming, current, atStart.presence, presenceRevision);
+    railRevision += 1;
     options.updateSnapshot(() => next);
   };
   const durableRail = durableRead(
     async () => {
-      const presenceRevisionAtStart = presenceRevision;
-      return { snapshot: await requests.refetchRail(), presenceRevisionAtStart };
+      const atStart = revisions();
+      return { snapshot: await requests.refetchRail(), atStart };
     },
-    (read) => writeRail(read.snapshot, read.presenceRevisionAtStart),
+    (read) => writeRail(read.snapshot, read.atStart),
   );
   source.onopen = () => {
     // Events sent during an interruption are lost, so read what they would have changed.
@@ -236,9 +245,9 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
         .catch(() => durableChat.request());
       return;
     }
-    const presenceRevisionAtStart = presenceRevision;
+    const atStart = revisions();
     void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail)
-      .then((result) => writeRail(result.snapshot, presenceRevisionAtStart))
+      .then((result) => writeRail(result.snapshot, atStart))
       .catch(() => durableRail.request());
   };
   const applyPresence = (presence: NightPresenceResponse) => {
