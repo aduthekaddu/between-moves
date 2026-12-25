@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
+import { PgGameCompletionRepository } from './pg-game-completion-repository';
+import { PgNightLifecycleRepository } from './pg-night-lifecycle-repository';
 import { PgSeasonRepository } from './pg-season-repository';
 import { PgSeasonScoringRepository } from './pg-season-scoring-repository';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
@@ -135,6 +137,87 @@ describe('BM-047 PostgreSQL Season closing', () => {
   afterAll(async () => {
     await migrateDown(database, { migrationsDirectory, all: true });
     await database.end();
+  });
+
+  it.each(['night.attendance-qualified', 'puzzle.published'])(
+    'keeps the Season open until a pending %s is settled',
+    async (topic) => {
+      await database.query(
+        `insert into outbox_events (id, topic, aggregate_id, sequence, house_id, payload, available_at, created_at)
+         values ($1,$2,$3,1,$4,$5,$6,$7)`,
+        [id(nextId++), topic, id(nextId++), world.first.houseId, { seasonId }, closedAt, closingAt],
+      );
+      await expect(close(owner)).rejects.toMatchObject({ code: 'conflict' });
+      await expect(seasonRow(seasonId)).resolves.toMatchObject({ state: 'active' });
+      await expect(closingEvents()).resolves.toEqual([]);
+      await database.query('update outbox_events set failed_at=$1 where topic=$2', [
+        closedAt,
+        topic,
+      ]);
+      await expect(close(owner)).rejects.toMatchObject({ code: 'conflict' });
+      await database.query('update outbox_events set failed_at=null, sent_at=$1 where topic=$2', [
+        closedAt,
+        topic,
+      ]);
+      await expect(close(owner)).resolves.toMatchObject({ state: 'closed' });
+    },
+  );
+
+  it('rejects a Night start after the Season freezes', async () => {
+    const nights = await database.query('select id from house_nights where season_id=$1', [
+      seasonId,
+    ]);
+    await repository.beginClosing(owner, { seasonId, closingEventId, closingAt });
+    await expect(
+      new PgNightLifecycleRepository(database).start(owner, {
+        nightId: nights.rows[0].id,
+        eventId: id(nextId++),
+        at: closedAt,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('keeps a game that finishes after the freeze out of the snapshot even at the same timestamp', async () => {
+    const gameId = id(nextId++);
+    await database.query(
+      `insert into games
+         (id, house_id, season_id, mode, state, white_membership_id, black_membership_id,
+          clock_policy, created_at)
+       values ($1,$2,$3,'correspondence','active',$4,$5,
+               '{"kind":"correspondence","perMoveHours":24}',$6)`,
+      [
+        gameId,
+        world.first.houseId,
+        seasonId,
+        world.first.member.membershipId,
+        world.first.nonOwner.membershipId,
+        startsAt,
+      ],
+    );
+    await repository.beginClosing(owner, { seasonId, closingEventId, closingAt });
+    const command = {
+      gameId,
+      clientCommandId: id(nextId++),
+      completedEventId: id(nextId++),
+      analysisEventId: id(nextId++),
+      completedAt: closingAt,
+    };
+    const games = new PgGameCompletionRepository(database);
+    const result = await games.resign(owner, command);
+    const completion = await database.query(
+      `select g.completed_at, e.created_at from games g
+         join outbox_events e on e.aggregate_id=g.id and e.topic='game.completed'
+        where g.id=$1`,
+      [gameId],
+    );
+    expect(result.completedAt?.getTime()).toBeGreaterThan(closingAt.getTime());
+    expect(completion.rows).toEqual([
+      { completed_at: result.completedAt, created_at: result.completedAt },
+    ]);
+    await expect(games.resign(owner, command)).resolves.toMatchObject({
+      replayed: true,
+      completedAt: result.completedAt,
+    });
   });
 
   it('[BM-047] moves an active Season through closing to closed with finalized standings', async () => {

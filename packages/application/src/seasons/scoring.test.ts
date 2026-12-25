@@ -1,7 +1,8 @@
-import type {
-  ClaimedOutboxEvent,
-  SeasonScoreAppendResult,
-  SeasonScoringRepository,
+import {
+  RetryableTransactionError,
+  type ClaimedOutboxEvent,
+  type SeasonScoreAppendResult,
+  type SeasonScoringRepository,
 } from '@between-moves/domain';
 import { fakeAuthorizationContext } from '@between-moves/domain/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -179,6 +180,15 @@ describe('BM-034 Season scoring consumer', () => {
         outcome: 'failed',
       }),
     );
+  });
+
+  it('[BM-034] retries ledger append once on a retryable transaction error', async () => {
+    const deps = dependencies();
+    vi.mocked(deps.scoring.append).mockRejectedValueOnce(new RetryableTransactionError());
+    const consumer = createSeasonScoringConsumer(deps);
+
+    await expect(consumer.consume(event('game.completed', {}))).resolves.toBe('processed');
+    expect(deps.scoring.append).toHaveBeenCalledTimes(2);
   });
 });
 

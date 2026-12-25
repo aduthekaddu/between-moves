@@ -47,20 +47,24 @@ async function inTransaction(client: PoolClient, operation: () => Promise<void>)
     await operation();
     await client.query('commit');
   } catch (error) {
-    await client.query('rollback');
+    await client.query('rollback').catch(() => undefined);
     throw error;
   }
 }
 
 async function withMigrationLock<T>(pool: Pool, operation: (client: PoolClient) => Promise<T>) {
   const client = await pool.connect();
+  let discard = true;
   try {
     await client.query('select pg_advisory_lock($1)', [LOCK_KEY]);
     await ensureMigrationTable(client);
-    return await operation(client);
-  } finally {
+    const result = await operation(client);
     await client.query('select pg_advisory_unlock($1)', [LOCK_KEY]);
-    client.release();
+    discard = false;
+    return result;
+  } finally {
+    // A connection that might still hold the session lock must never return to the pool.
+    client.release(discard);
   }
 }
 
