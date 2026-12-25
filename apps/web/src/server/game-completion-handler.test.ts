@@ -77,6 +77,7 @@ function dependencies(
       replayed: false,
     })),
     logger: { log: vi.fn() } satisfies StructuredLogger,
+    metrics: { incrementLiveFlagFall: vi.fn() },
     clock: { now: vi.fn(() => completedAt) },
     ...overrides,
   };
@@ -133,6 +134,29 @@ describe('BM-028 Game completion HTTP boundaries', () => {
       }),
     );
     expect(refused.status).toBe(409);
+  });
+
+  it('[BM-041] counts a claimed flag once, when the claim ends the Game', async () => {
+    const claim = (deps: GameCompletionHandlerDependencies) =>
+      createClaimFlagHandler(deps)(request('flag', { clientCommandId }), houseId, gameId);
+    const deps = dependencies();
+    await claim(deps);
+    expect(deps.metrics.incrementLiveFlagFall).toHaveBeenCalledOnce();
+
+    const ended = await deps.claimFlag({ houseId, gameId, clientCommandId, viewer });
+    const replayed = dependencies({
+      claimFlag: vi.fn(async () => ({ ...ended, completedNow: false, replayed: true })),
+    });
+    expect((await claim(replayed)).status).toBe(200);
+    expect(replayed.metrics.incrementLiveFlagFall).not.toHaveBeenCalled();
+
+    const resigned = dependencies();
+    await createResignGameHandler(resigned)(
+      request('resign', { clientCommandId }),
+      houseId,
+      gameId,
+    );
+    expect(resigned.metrics.incrementLiveFlagFall).not.toHaveBeenCalled();
   });
 
   it('[BM-028] submits draw offers and returns the canonical pending offer', async () => {

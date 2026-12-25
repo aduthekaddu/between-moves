@@ -206,6 +206,7 @@ export function gameCompletionHandlerDependencies(
     handleDraw: (command) => handleDraw(command, dependencies),
     claimFlag: (command) => claimFlag(command, dependencies),
     logger: getLogger(),
+    metrics: getMoveMetrics(),
     clock,
   };
 }
