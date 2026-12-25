@@ -339,6 +339,47 @@ describe('Night rail live session', () => {
     session.stop();
   });
 
+  it('[BM-038] turns live on again only after the rail read that follows a reopen lands', async () => {
+    const session = liveSession();
+    session.open();
+    expect(session.setLive).toHaveBeenLastCalledWith(true);
+    const rereading = pending<NightRailSnapshotResponse>();
+    session.requests.refetchRail.mockImplementationOnce(() => rereading.promise);
+
+    session.interrupt();
+    session.open();
+    await settle();
+    expect(session.setLive).toHaveBeenLastCalledWith(false);
+
+    rereading.resolve(rail);
+    await settle();
+    expect(session.setLive).toHaveBeenLastCalledWith(true);
+    session.stop();
+  });
+
+  it('[BM-040] does not count a chat read from before the reopen as caught up', async () => {
+    const beforeDrop = pending<HouseChatSnapshotResponse>();
+    const afterReopen = pending<HouseChatSnapshotResponse>();
+    const session = liveSession(chat);
+    session.requests.refetchChat
+      .mockImplementationOnce(() => beforeDrop.promise)
+      .mockImplementationOnce(() => afterReopen.promise);
+    session.open();
+    session.interrupt();
+    session.open();
+    await settle();
+
+    beforeDrop.resolve(chat);
+    await settle();
+    expect(session.setLive).not.toHaveBeenCalledWith(true);
+
+    afterReopen.resolve(durableChat);
+    await settle();
+    expect(session.setLive).toHaveBeenLastCalledWith(true);
+    expect(session.chat).toEqual(durableChat);
+    session.stop();
+  });
+
   it('[BM-038] drops a finished board whose result sorts below a full results list', async () => {
     const session = liveSession();
     const fullList = Array.from({ length: 8 }, (_, index) => ({

@@ -182,6 +182,12 @@ export interface NightRailLiveOptions {
   readonly setLive: (live: boolean) => void;
 }
 
+/** An open stream is live once every read in `waitingFor` lands; those reads cover what it missed. */
+type StreamState =
+  | { readonly kind: 'connecting' }
+  | { readonly kind: 'open'; readonly waitingFor: ReadonlySet<'rail' | 'chat'> }
+  | { readonly kind: 'interrupted' };
+
 /** [BM-038] [BM-040] One stream carries rail, chat and presence events until the returned stop runs. */
 export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const { requests } = options;
@@ -189,12 +195,27 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   let presenceRevision = 0;
   let railRevision = 0;
   const revisions = () => ({ presence: presenceRevision, rail: railRevision });
-  let stream: 'connecting' | 'open' | 'interrupted' = 'connecting';
+  let stream: StreamState = { kind: 'connecting' };
+  let connection = 0;
+  const caughtUp = (part: 'rail' | 'chat', readOn: number) => {
+    // A read that started before this connection opened can miss events sent in between.
+    if (stream.kind !== 'open' || readOn !== connection) return;
+    const waitingFor = new Set(stream.waitingFor);
+    waitingFor.delete(part);
+    stream = { kind: 'open', waitingFor };
+    if (waitingFor.size === 0) options.setLive(true);
+  };
   const source = options.connect();
-  const durableChat = durableRead(requests.refetchChat, (incoming) => {
-    options.applyChat(incoming);
-    if (stream === 'open') options.setLive(true);
-  });
+  const durableChat = durableRead(
+    async () => {
+      const readOn = connection;
+      return { chat: await requests.refetchChat(), readOn };
+    },
+    (read) => {
+      options.applyChat(read.chat);
+      caughtUp('chat', read.readOn);
+    },
+  );
   const writeRail = (
     incoming: NightRailSnapshotResponse,
     atStart: ReturnType<typeof revisions>,
@@ -214,22 +235,27 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const durableRail = durableRead(
     async () => {
       const atStart = revisions();
-      return { snapshot: await requests.refetchRail(), atStart };
+      const readOn = connection;
+      return { snapshot: await requests.refetchRail(), atStart, readOn };
     },
-    (read) => writeRail(read.snapshot, read.atStart),
+    (read) => {
+      writeRail(read.snapshot, read.atStart);
+      caughtUp('rail', read.readOn);
+    },
   );
   source.onopen = () => {
+    const waitingFor = new Set<'rail' | 'chat'>();
     // Events sent during an interruption are lost, so read what they would have changed.
-    if (stream === 'interrupted') durableRail.request();
-    stream = 'open';
-    if (options.readChat() === undefined) {
-      options.setLive(true);
-      return;
-    }
-    durableChat.request();
+    if (stream.kind === 'interrupted') waitingFor.add('rail');
+    if (options.readChat() !== undefined) waitingFor.add('chat');
+    connection += 1;
+    stream = { kind: 'open', waitingFor };
+    if (waitingFor.size === 0) options.setLive(true);
+    if (waitingFor.has('rail')) durableRail.request();
+    if (waitingFor.has('chat')) durableChat.request();
   };
   source.onerror = () => {
-    stream = 'interrupted';
+    stream = { kind: 'interrupted' };
     options.setLive(false);
   };
   source.onmessage = (event) => {
