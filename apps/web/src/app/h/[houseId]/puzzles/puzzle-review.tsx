@@ -74,7 +74,9 @@ export function PuzzleReview({
               {candidates.map((candidate) => (
                 <article className="puzzle-card" key={candidate.id}>
                   <div>
-                    <p className="house-home__eyebrow">Game moment · move {candidate.sourcePly}</p>
+                    <p className="house-home__eyebrow">
+                      Game moment · move {Math.ceil(candidate.sourcePly / 2)}
+                    </p>
                     <h3>Review this position</h3>
                     <p>Position before the move. The House will see this exact board.</p>
                     <PositionBoard fen={candidate.positionFen} />

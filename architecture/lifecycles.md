@@ -9,6 +9,8 @@ This reference documents the state machines and invariants enforced across `pack
 - `draft` locks the House before it checks for a current Season. A retry with the same key and title returns the current draft. A different request conflicts while a draft, active, or closing Season exists. Replaying a published draft also returns a conflict.
 - Older versions allowed competing drafts. A draft that predates the last close stays in the database but cannot appear on the Season page or be published. A new draft starts no earlier than the previous close, even if the web clock runs behind.
 - `beginClosing` freezes `season_final_standings` and enqueues `season.closing` in one transaction.
+- While a game, attendance, or puzzle score earned by the cutoff remains in the outbox, `beginClosing` returns a conflict. The Season stays active. Retry once the worker has processed the event.
+- A Game that finishes after the snapshot still scores in its original Season. Its completion time must fall after the snapshot cutoff, even when the commands share a timestamp. The Closing Book and restore check both use the cutoff.
 - `finalize` marks the Season `closed` in a second transaction without waiting for Closing Book generation (documented on `TRANSITIONS` in `packages/domain/src/seasons/index.ts`).
 - A following Season is a new row; `transitionSeasonState` throws when called on `closed`. (Note: a direct SQL update could move a `closed` row back to `active` if it also cleared `closed_at` while no other Season was active or closing, because the table check constraint allows that pair of column values.)
 
@@ -47,7 +49,7 @@ Per-member caps are enforced by `PgSeasonScoringRepository`: up to `8` games (by
 
 - Every Night must fit inside its Season's `starts_at`..`ends_at` window (`nightFitsSeason` in `packages/domain/src/nights/schedule.ts`). `materializeNightSchedule` rejects a Season window that cannot hold four weekly Nights and names the nearest start date that fits; `PgNightRepository.change` rejects out-of-window reschedules.
 - Owners, Stewards, and the assigned Night host can press **Start Night** and **End Night** (`canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` matches `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts`).
-- Only an Owner or Steward can cancel a Night, and only while it is `scheduled`. Lifecycle writes require the parent Season to be `active` or `closing`.
+- Only an Owner or Steward can cancel a Night, and only while it is `scheduled`. Starting or ending a Night and assigning its host require an `active` Season. Ending a Night can award attendance points.
 - Repeating Start on a `live` Night, End on an `ended` Night, Cancel on a `cancelled` Night, or rescheduling a `scheduled` Night are idempotent self-loops omitted from the chart.
 
 ```mermaid
@@ -94,7 +96,7 @@ stateDiagram-v2
 `open_seats.state` in `packages/db/migrations/0010_games_schema/up.sql` allows `open`, `accepted`, `expired`, and `cancelled` (distinct from `games.state`).
 
 - The seat creator — or the intended member on a direct challenge — can cancel an `open` seat; everyone else is denied. Creators cannot accept their own seat.
-- Accepting after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
+- Accepting or cancelling after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
 - `packages/db/src/pg-open-seat-read-repository.ts` lists only `open`, unexpired seats.
 
 ```mermaid
@@ -109,7 +111,7 @@ stateDiagram-v2
   [*] --> s0
   s0 --> s1: a member accepts in time
   s0 --> s2: the seat is called off
-  s0 --> s3: a member accepts after it expires
+  s0 --> s3: a member accepts or cancels after it expires
 ```
 
 ## Game board client state

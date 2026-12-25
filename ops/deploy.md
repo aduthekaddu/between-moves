@@ -68,7 +68,11 @@ Follow this order for initial bring-up and for any release that includes new SQL
 - Provision a TLS-enabled PostgreSQL database (Neon in hosted environments; CI tests against PostgreSQL 16.10).
 - Maintain two roles: a schema-owner role for running migrations (`pnpm db:migrate`), and a least-privilege runtime role for `apps/web` and `apps/worker` (`CONNECT`, `USAGE` on `public`, `SELECT/INSERT/UPDATE/DELETE` on tables, and no `CREATE` on `public` — the same grant shape `scripts/test-database.sh` creates for `between_moves_app`).
 
+PostgreSQL stops a web or worker statement after 30 seconds. The migration CLI allows up to five minutes per statement, including the wait for the migration lock, so a slow index build can finish. In both cases the client waits five seconds longer for PostgreSQL to report a timeout. PostgreSQL closes connections idle in a transaction after 60 seconds.
+
 ### 2. Apply SQL migrations first
+
+Migration `0029_account_provider_unique` requires a unique `(provider_id, account_id)` pair for every account. If duplicates exist, the migration stops without changing any accounts. Resolve ambiguous links with the account holders before retrying.
 
 Run migrations before deploying application or worker code that expects the new schema. `pnpm db:migrate` acquires PostgreSQL advisory lock `724004`, checks `between_moves_migrations`, and applies each pending numbered directory in `packages/db/migrations/` inside its own transaction (`packages/db/src/migrations.ts`).
 
@@ -143,11 +147,11 @@ Copy the webhook signing secret (`whsec_...`) into `RESEND_WEBHOOK_SECRET` on Ve
 
 ### Database rollback
 
-- **Production is forward-only.** `packages/db/src/migrate-cli.ts` explicitly throws `Production migrations are forward-only` if `pnpm db:migrate:down` runs with `APP_ENV=production`. Never run `db:migrate:down` against production. To undo a production schema problem, ship a reviewed forward corrective migration (`up.sql`), or restore from a verified backup if data recovery is required.
-- **Local and staging only:** `pnpm db:migrate:down` reverses only the single most recently applied migration recorded in `between_moves_migrations` (provided `APP_ENV` is not `production`):
+- **Production is forward-only.** `packages/db/src/migrate-cli.ts` explicitly throws `Production migrations are forward-only` if `APP_ENV=production` or `VERCEL_ENV=production`. Never run `db:migrate:down` against production. To undo a production schema problem, ship a reviewed forward corrective migration (`up.sql`), or restore from a verified backup if data recovery is required.
+- On an isolated copy, set `APP_ENV=local` or `APP_ENV=staging` explicitly. The command reverses only the latest migration in `between_moves_migrations`.
 
   ```bash
-  APP_ENV=staging DATABASE_URL="<staging-admin-url>" pnpm db:migrate:down
+  APP_ENV=local DATABASE_URL="<isolated-copy-url>" pnpm db:migrate:down
   ```
 
 Rehearse backup restore and down/up of the latest migration on an isolated staging copy via `pnpm pilot:restore-drill` (see [pilot-runbook.md](pilot-runbook.md)).

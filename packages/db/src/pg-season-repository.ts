@@ -106,7 +106,7 @@ async function authorizedHouse(client: PoolClient, context: AuthorizationContext
         and m.status = 'active'
         and m.role in ('owner', 'steward')
       where h.id = $1 and h.status = 'active'
-      for update of h`,
+      for no key update of h`,
     [context.houseId, context.viewerId],
   );
   if (result.rowCount !== 1) throw new DomainError('not_found', 'Season is unavailable');

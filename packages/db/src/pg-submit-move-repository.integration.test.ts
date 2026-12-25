@@ -463,6 +463,32 @@ describe('PostgreSQL durable Move repository', () => {
     });
   });
 
+  it('[BM-041] records a draw when the player with time left has only a king', async () => {
+    await database.query(
+      `update games set mode='live', clock_policy=$2, white_clock_ms=3000,
+        black_clock_ms=300000, turn_started_at=$3, move_due_at=null, current_fen=$4, initial_fen=$4 where id=$1`,
+      [
+        gameId,
+        { kind: 'live', initialMs: 300_000, incrementMs: 2_000 },
+        receivedAt,
+        '7k/8/8/8/8/8/P7/7K w - - 0 1',
+      ],
+    );
+    const result = await repository.submit(context(world, 'white'), {
+      ...input(63, 0, { from: 'a2', to: 'a3' }),
+      receivedAt: new Date(receivedAt.getTime() + 3000),
+    });
+    expect(result).toMatchObject({ flagged: true, result: 'draw' });
+    const events = await database.query(
+      'select payload from outbox_events where aggregate_id=$1 order by sequence',
+      [gameId],
+    );
+    expect(events.rows).toMatchObject([
+      { payload: { result: 'draw', resultReason: 'flag' } },
+      { payload: { result: 'draw', resultReason: 'flag' } },
+    ]);
+  });
+
   it('[BM-041] flags at zero without recording or incrementing a late Move', async () => {
     const clock = new FakeClock(receivedAt);
     await database.query(

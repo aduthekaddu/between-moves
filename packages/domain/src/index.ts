@@ -276,6 +276,7 @@ export type {
 } from './games';
 export {
   advanceLiveClock,
+  flagResult,
   creatorColorForOffer,
   MoveConflictError,
   NonSeatedMoveError,

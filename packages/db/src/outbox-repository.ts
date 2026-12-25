@@ -116,7 +116,7 @@ export class PgOutboxRepository implements OutboxRepository {
 
   async oldestUnsentCreatedAt(): Promise<Date | null> {
     const result = await this.database.query<{ oldest: Date | null }>(
-      'select min(created_at) as oldest from outbox_events where sent_at is null',
+      'select min(created_at) as oldest from outbox_events where sent_at is null and failed_at is null',
     );
     const oldest = result.rows[0]?.oldest ?? null;
     if (oldest !== null && !(oldest instanceof Date)) throw new Error('Invalid outbox age row');

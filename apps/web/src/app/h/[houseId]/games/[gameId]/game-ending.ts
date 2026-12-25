@@ -8,7 +8,12 @@ interface Ending {
 const endings: Readonly<Record<GameCompletionReason, Ending>> = {
   checkmate: { headline: (winner) => `${winner} won by checkmate` },
   resign: { headline: (winner, loser) => `${loser} resigned. ${winner} won` },
-  flag: { headline: (winner, loser) => `${loser} ran out of time. ${winner} won` },
+  flag: {
+    headline: (winner, loser) =>
+      winner === null
+        ? 'Drawn on time. Too little material to checkmate'
+        : `${loser} ran out of time. ${winner} won`,
+  },
   timeout: { headline: (winner, loser) => `${loser} ran out of time. ${winner} won` },
   stalemate: { headline: () => 'Drawn by stalemate' },
   insufficient_material: { headline: () => 'Drawn: nobody can checkmate' },
