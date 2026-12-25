@@ -7,6 +7,8 @@ This reference documents the state machines and invariants enforced across `pack
 `SeasonState` in `packages/domain/src/seasons/index.ts` is `draft`, `active`, `closing`, or `closed`. `transitionSeasonState` permits only the four transitions below. A House has at most one `active` or `closing` Season, enforced by the partial unique index `seasons_one_active_or_closing_per_house` in `packages/db/migrations/0007_seasons/up.sql` and mapped to a conflict error by `packages/db/src/pg-season-repository.ts`.
 
 - `beginClosing` freezes `season_final_standings` and enqueues `season.closing` in one transaction.
+- While a game, attendance, or puzzle score earned by the cutoff remains in the outbox, `beginClosing` returns a conflict. The Season stays active. Retry once the worker has processed the event.
+- A Game that finishes after the snapshot still scores in its original Season. Its completion time must fall after the snapshot cutoff, even when the commands share a timestamp. The Closing Book and restore check both use the cutoff.
 - `finalize` marks the Season `closed` in a second transaction without waiting for Closing Book generation (documented on `TRANSITIONS` in `packages/domain/src/seasons/index.ts`).
 - A following Season is a new row; `transitionSeasonState` throws when called on `closed`. (Note: a direct SQL update could move a `closed` row back to `active` if it also cleared `closed_at` while no other Season was active or closing, because the table check constraint allows that pair of column values.)
 
@@ -45,7 +47,7 @@ Per-member caps are enforced by `PgSeasonScoringRepository`: up to `8` games (by
 
 - Every Night must fit inside its Season's `starts_at`..`ends_at` window (`nightFitsSeason` in `packages/domain/src/nights/schedule.ts`). `materializeNightSchedule` rejects a Season window that cannot hold four weekly Nights and names the nearest start date that fits; `PgNightRepository.change` rejects out-of-window reschedules.
 - Owners, Stewards, and the assigned Night host can press **Start Night** and **End Night** (`canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` matches `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts`).
-- Only an Owner or Steward can cancel a Night, and only while it is `scheduled`. Lifecycle writes require the parent Season to be `active` or `closing`.
+- Only an Owner or Steward can cancel a Night, and only while it is `scheduled`. Starting or ending a Night and assigning its host require an `active` Season. Ending a Night can award attendance points.
 - Changing the Night schedule or posting a new chat message requires an active Season. Members can still read the chat history after the Season closes.
 - Repeating Start on a `live` Night, End on an `ended` Night, Cancel on a `cancelled` Night, or rescheduling a `scheduled` Night are idempotent self-loops omitted from the chart.
 
@@ -95,7 +97,7 @@ stateDiagram-v2
 - The House, Season, creator, and accepting Member must all be active when a Member takes a seat.
 - When a Member leaves, gets removed, or deletes their account, the same transaction cancels their open seats and any open challenges addressed to them. It cancels the paired waiting Games and leaves Games already in play unchanged.
 - The seat creator — or the intended member on a direct challenge — can cancel an `open` seat; everyone else is denied. Creators cannot accept their own seat.
-- Accepting after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
+- Accepting or cancelling after expiry commits `state = 'expired'` and returns not found; the paired Game row stays `waiting`. `packages/db/src/pg-game-seat-cancellation-repository.ts` rejects cancelling an `expired` seat.
 - `packages/db/src/pg-open-seat-read-repository.ts` lists only `open`, unexpired seats.
 
 ```mermaid
@@ -110,7 +112,7 @@ stateDiagram-v2
   [*] --> s0
   s0 --> s1: a member accepts in time
   s0 --> s2: the seat is called off
-  s0 --> s3: a member accepts after it expires
+  s0 --> s3: a member accepts or cancels after it expires
 ```
 
 ## Game board client state

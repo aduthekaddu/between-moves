@@ -33,23 +33,52 @@ export async function cancelDepartingMemberSeats(
   client: PoolClient,
   membershipIds: readonly string[],
 ): Promise<void> {
-  await client.query(
-    `with waiting as (
-       select s.id
-         from memberships m
-         join open_seats s on s.house_id = m.house_id
-          and m.id in (s.creator_membership_id, s.intended_membership_id)
-         join games g on g.id = s.game_id and g.house_id = s.house_id
-        where m.id = any($1::uuid[]) and s.state = 'open' and g.state = 'waiting'
-        order by s.id
-        for update of s, g
-     ), cancelled as (
-       update open_seats set state = 'cancelled'
-        where id in (select id from waiting)
-        returning game_id
-     )
-     update games set state = 'cancelled' where id in (select game_id from cancelled)`,
+  if (membershipIds.length === 0) return;
+  const lockedGames = await client.query<{ id: string }>(
+    `select g.id::text as id
+       from games g
+      where g.state = 'waiting'
+        and exists (
+          select 1
+            from memberships m
+            join open_seats s
+              on s.house_id = m.house_id
+             and s.game_id = g.id
+             and m.id in (s.creator_membership_id, s.intended_membership_id)
+           where m.id = any($1::uuid[])
+             and s.house_id = g.house_id
+             and s.state = 'open'
+        )
+      order by g.id
+      for update of g`,
     [membershipIds],
+  );
+  const gameIds = lockedGames.rows.map((row) => row.id);
+  if (gameIds.length === 0) return;
+
+  const lockedSeats = await client.query<{ id: string; game_id: string }>(
+    `select s.id::text as id, s.game_id::text as game_id
+       from open_seats s
+      where s.game_id = any($1::uuid[])
+        and s.state = 'open'
+        and (s.creator_membership_id = any($2::uuid[]) or s.intended_membership_id = any($2::uuid[]))
+      order by s.id
+      for update`,
+    [gameIds, membershipIds],
+  );
+  if (lockedSeats.rows.length === 0) return;
+
+  const seatIds = lockedSeats.rows.map((row) => row.id);
+  const cancelledGameIds = lockedSeats.rows.map((row) => row.game_id);
+  await client.query(
+    `update games set state = 'cancelled'
+      where id = any($1::uuid[]) and state = 'waiting'`,
+    [cancelledGameIds],
+  );
+  await client.query(
+    `update open_seats set state = 'cancelled'
+      where id = any($1::uuid[]) and state = 'open'`,
+    [seatIds],
   );
 }
 

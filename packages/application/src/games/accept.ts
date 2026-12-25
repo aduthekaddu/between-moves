@@ -3,6 +3,7 @@ import type {
   GameSeatAcceptanceDependencies,
   GameSeatAcceptanceResult,
 } from '@between-moves/domain';
+import { retryTransaction } from '../shared/retry-transaction';
 
 export async function acceptGameSeat(
   request: AcceptGameSeatRequest,
@@ -13,9 +14,10 @@ export async function acceptGameSeat(
     request.houseId,
     request.viewer,
   );
-  return dependencies.acceptances.accept(context, {
+  const input = {
     gameId: request.gameId,
     acceptedAt: dependencies.clock.now(),
     startLiveClockAt: () => dependencies.clock.now(),
-  });
+  };
+  return retryTransaction(() => dependencies.acceptances.accept(context, input));
 }

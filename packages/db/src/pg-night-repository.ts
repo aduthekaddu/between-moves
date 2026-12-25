@@ -61,22 +61,49 @@ export class PgNightRepository implements NightRepository {
 
   async change(context: AuthorizationContext, input: NightChangeInput): Promise<NightChangeResult> {
     return transaction(this.database, async (client) => {
+      const house = await client.query(
+        `select id from houses where id = $1 and status = 'active' for share`,
+        [context.houseId],
+      );
+      if (house.rowCount !== 1) throw new DomainError('not_found', 'Night is unavailable');
+
+      const member = await client.query<{ id: unknown }>(
+        `select id::text
+           from memberships
+          where house_id = $1
+            and user_id = $2
+            and status = 'active'
+            and role in ('owner', 'steward')
+          for share`,
+        [context.houseId, context.viewerId],
+      );
+      const memberRow = member.rows[0];
+      if (memberRow === undefined) throw new DomainError('not_found', 'Night is unavailable');
+      const actorMembershipId = nightString(memberRow.id, 'actor membership id');
+
+      const activeSeason = await client.query<{
+        id: unknown;
+        starts_at: unknown;
+        ends_at: unknown;
+      }>(
+        `select id::text, starts_at, ends_at
+           from seasons
+          where house_id = $1 and state = 'active'
+          for share`,
+        [context.houseId],
+      );
+      const seasonRow = activeSeason.rows[0];
+      if (seasonRow === undefined) throw new DomainError('not_found', 'Night is unavailable');
+      const seasonId = nightString(seasonRow.id, 'Season id');
+
       const result = await client.query<NightRow>(
-        `select ${nightViewColumns}, m.id::text as actor_membership_id,
-                s.starts_at as season_starts_at, s.ends_at as season_ends_at
-           from houses h
-           join memberships m
-             on m.house_id = h.id
-            and m.user_id = $3
-            and m.status = 'active'
-            and m.role in ('owner', 'steward')
-           join house_nights n on n.house_id = h.id
-           join seasons s on s.id = n.season_id and s.house_id = n.house_id and s.state = 'active'
+        `select ${nightViewColumns}
+           from house_nights n
+           join memberships m on m.id = $4 and m.house_id = n.house_id
            ${nightRsvpJoin}
-          where n.id = $1 and h.id = $2 and h.status = 'active'
-          for update of n
-          for share of h, m, s`,
-        [input.nightId, context.houseId, context.viewerId],
+          where n.id = $1 and n.house_id = $2 and n.season_id = $3
+          for update of n`,
+        [input.nightId, context.houseId, seasonId, actorMembershipId],
       );
       const row = result.rows[0];
       if (row === undefined) throw new DomainError('not_found', 'Night is unavailable');
@@ -94,8 +121,8 @@ export class PgNightRepository implements NightRepository {
       const scheduledEnd =
         input.command.kind === 'reschedule' ? input.command.scheduledEnd : previous.scheduledEnd;
       const season = {
-        startsAt: nightDate(row.season_starts_at, 'Season start'),
-        endsAt: nightDate(row.season_ends_at, 'Season end'),
+        startsAt: nightDate(seasonRow.starts_at, 'Season start'),
+        endsAt: nightDate(seasonRow.ends_at, 'Season end'),
       };
       if (
         input.command.kind === 'reschedule' &&
@@ -135,7 +162,7 @@ export class PgNightRepository implements NightRepository {
           input.auditId,
           context.houseId,
           input.nightId,
-          nightString(row.actor_membership_id, 'actor membership id'),
+          actorMembershipId,
           input.command.kind === 'cancel' ? 'cancelled' : 'rescheduled',
           previous.scheduledStart,
           previous.scheduledEnd,

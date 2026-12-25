@@ -332,4 +332,54 @@ describe('PostgreSQL House chat repository', () => {
       ),
     ).rejects.toMatchObject({ code: '23514', constraint: 'house_messages_body_check' });
   });
+
+  it('locks seasons before house_nights when posting House chat', async () => {
+    const owner = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.member.userId,
+    });
+    const blocker = await database.connect();
+    try {
+      const pidResult = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const blockerPid = pidResult.rows[0]!.pid;
+      await blocker.query('begin');
+      await blocker.query('select id from seasons where id = $1 for update', [seasonId]);
+
+      const postOutcome = repository
+        .post(owner, {
+          id: id(991),
+          eventId: id(992),
+          nightId,
+          body: 'Ordered lock check',
+          postedAt: new Date('2026-09-18T14:15:00.000Z'),
+        })
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+
+      let blocked = false;
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const waiting = await database.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [blockerPid],
+        );
+        if (waiting.rowCount !== 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+
+      await blocker.query('select id from house_nights where id = $1 for update', [nightId]);
+      await blocker.query('commit');
+
+      expect(await postOutcome).toMatchObject({ value: { body: 'Ordered lock check' } });
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+    }
+  });
 });

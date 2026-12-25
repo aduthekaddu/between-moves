@@ -63,7 +63,7 @@ Schedule polling once per minute on staging with `ALERT_WEBHOOK_URL` (HTTPS requ
 pnpm pilot:alerts
 ```
 
-The command exits non-zero if either PostgreSQL or the log file is unavailable, so monitor the alert runner itself. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
+The poll attempts each firing signal once, even if a previous request failed. It lists failed signals and exits non-zero after the last attempt. Monitor the runner itself because it also exits non-zero when PostgreSQL or the log file is unavailable. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
 
 ### Test-fire each route
 

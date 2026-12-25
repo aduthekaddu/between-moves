@@ -1,5 +1,6 @@
 import {
   HouseAuthorizationDeniedError,
+  RetryableTransactionError,
   type AuthenticatedViewer,
   type GameSeatAcceptanceRepository,
 } from '@between-moves/domain';
@@ -56,6 +57,17 @@ describe('BM-023 Open-seat acceptance', () => {
       acceptedAt,
       startLiveClockAt: expect.any(Function),
     });
+  });
+
+  it('[BM-023] retries once when seat acceptance hits a retryable transaction error', async () => {
+    const deps = dependencies();
+    vi.mocked(deps.acceptances.accept).mockRejectedValueOnce(new RetryableTransactionError());
+
+    await expect(acceptGameSeat({ houseId, gameId, viewer }, deps)).resolves.toMatchObject({
+      gameId,
+      state: 'active',
+    });
+    expect(deps.acceptances.accept).toHaveBeenCalledTimes(2);
   });
 
   it('[BM-023] denies a non-Member before the acceptance repository runs', async () => {
