@@ -50,7 +50,8 @@ export function InvitePanel({
   const [created, setCreated] = useState<CreatedInvitation | null>(null);
   const [copied, setCopied] = useState(false);
   const linkField = useRef<HTMLInputElement>(null);
-  const idempotencyKey = useRef<string | null>(null);
+  /** The key each unsettled request was sent with, so a retry of the same details finds its result. */
+  const unsettledKeys = useRef(new Map<string, string>());
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,16 +60,18 @@ export function InvitePanel({
     setError('');
     setCopied(false);
     const trimmed = email.trim();
-    idempotencyKey.current ??= newIdempotencyKey();
+    const body = kind === 'single' ? { kind, intendedEmail: trimmed } : { kind };
+    const details = JSON.stringify(body);
+    const idempotencyKey = unsettledKeys.current.get(details) ?? newIdempotencyKey();
+    unsettledKeys.current.set(details, idempotencyKey);
     const outcome = await postHouseCommand(
       `/api/houses/${encodeURIComponent(houseId)}/invitations`,
-      {
-        body: kind === 'single' ? { kind, intendedEmail: trimmed } : { kind },
-        idempotencyKey: idempotencyKey.current,
-      },
+      { body, idempotencyKey },
     );
     setPending(false);
-    if (outcome.status !== 0 && outcome.status < 500) idempotencyKey.current = null;
+    // The server looks the key up only after sign-in, the rate limit and the role check, so any
+    // other answer leaves open whether an earlier try with this key created the Invitation.
+    if (outcome.ok || outcome.status === 409) unsettledKeys.current.delete(details);
     const invitation = outcome.ok ? createdInvitation(outcome.body) : null;
     if (invitation === null) {
       setError(
@@ -114,13 +117,7 @@ export function InvitePanel({
           : `${seatsLeft} ${seatsLeft === 1 ? 'seat' : 'seats'} left. Links last seven days.`}
       </p>
 
-      <form
-        className="invite-form"
-        onChange={() => {
-          idempotencyKey.current = null;
-        }}
-        onSubmit={(event) => void submit(event)}
-      >
+      <form className="invite-form" onSubmit={(event) => void submit(event)}>
         <fieldset className="invite-form__kinds" disabled={full || pending}>
           <legend className="visually-hidden">Kind of invitation</legend>
           <label className="invite-kind">
