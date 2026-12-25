@@ -10,6 +10,7 @@ import type { RealtimeMetricStubs, StructuredLogger } from '@between-moves/obser
 import { z } from 'zod';
 import type { RealtimeTokenRateLimit } from '../kernel/realtime-token-rate-limit';
 import { problemResponse, readRequestId } from '../kernel/request';
+import { realtimeStream } from './realtime-stream';
 import type { RealtimeNightFanout } from './realtime-fanout';
 
 const identifier = z.string().uuid();
@@ -178,37 +179,15 @@ export function createGameRealtimeStreamHandler(dependencies: GameRealtimeDepend
       );
     }
 
-    const encoder = new TextEncoder();
-    let unsubscribe: (() => void) | undefined;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        unsubscribe = dependencies.fanout.subscribeGame(channel, (envelope) => {
-          if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope)}\n\n`));
-        });
-        heartbeat = setInterval(() => {
-          if (!closed) controller.enqueue(encoder.encode(': heartbeat\n\n'));
-        }, 30_000);
-        expiry = setTimeout(
-          () => {
-            if (closed) return;
-            closed = true;
-            unsubscribe?.();
-            if (heartbeat !== undefined) clearInterval(heartbeat);
-            controller.close();
-          },
-          Math.max(0, expiresAt - dependencies.clock.now().getTime()),
-        );
-        controller.enqueue(encoder.encode(': attached\n\n'));
-      },
-      cancel() {
-        closed = true;
-        unsubscribe?.();
-        if (heartbeat !== undefined) clearInterval(heartbeat);
-        if (expiry !== undefined) clearTimeout(expiry);
-      },
+    const stream = realtimeStream(request.signal, (send, close) => {
+      const unsubscribe = dependencies.fanout.subscribeGame(channel, (envelope) => {
+        send(`data: ${JSON.stringify(envelope)}\n\n`);
+      });
+      const expiry = setTimeout(close, Math.max(0, expiresAt - dependencies.clock.now().getTime()));
+      return () => {
+        clearTimeout(expiry);
+        unsubscribe();
+      };
     });
     return new Response(stream, {
       headers: {
