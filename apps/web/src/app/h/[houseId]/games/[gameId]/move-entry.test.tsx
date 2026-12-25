@@ -349,6 +349,7 @@ describe('live move entry', () => {
     async function mountAgainstClock(
       viewerColor: MoveEntryPosition['viewerColor'],
       answerClaim: () => Response = () => json({ state: 'completed' }),
+      onServer: () => Partial<MoveEntryPosition> = () => ({}),
     ) {
       vi.useFakeTimers({ now: Date.parse('2026-09-24T12:00:00.000Z') });
       let ended = false;
@@ -361,6 +362,7 @@ describe('live move entry', () => {
         return json({
           ...initial,
           viewerColor,
+          ...onServer(),
           serverNow: new Date().toISOString(),
           ...(ended ? { state: 'completed', result: 'black_win' } : {}),
         });
@@ -407,11 +409,63 @@ describe('live move entry', () => {
       vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
       await pass(61);
       expect(claims()).toHaveLength(1);
-      await pass(10);
+      await pass(20);
       expect(claims()).toHaveLength(3);
       expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
       await pass(30);
       expect(claims()).toHaveLength(3);
+    });
+
+    /** What changes on the server after this moment never reaches a hidden board by itself. */
+    const hideTab = () => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const hidden = () => document.visibilityState === 'hidden';
+
+    it('[BM-041] waits for the real clock when a background tab missed a Move', async () => {
+      const refused = () => json({ code: 'game_conflict' }, 409);
+      const answers = [refused(), json({ state: 'completed' })];
+      await mountAgainstClock(
+        'black',
+        () => answers.shift()!,
+        () => (hidden() ? afterMove : {}),
+      );
+      hideTab();
+      // White moved after two seconds, so White's minute is not the clock that runs out.
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      await pass(60);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+    });
+
+    it('[BM-041] stops asking from a background tab when the Game is already over', async () => {
+      await mountAgainstClock(
+        'black',
+        () => json({ code: 'game_conflict' }, 409),
+        () => (hidden() ? { state: 'completed', result: 'black_win' } : {}),
+      );
+      hideTab();
+      await pass(61);
+      const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/game'));
+      const before = reads().length;
+      await pass(300);
+      expect(claims()).toHaveLength(1);
+      expect(reads()).toHaveLength(before);
+    });
+
+    it('[BM-041] asks again from a background tab after the rate limit', async () => {
+      const answers = [json({ code: 'rate_limited' }, 429), json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      hideTab();
+      await pass(75);
+      expect(claims()).toHaveLength(2);
+    });
+
+    it('[BM-041] stops asking when the server says the viewer may not claim', async () => {
+      await mountAgainstClock('black', () => json({ code: 'forbidden' }, 403));
+      hideTab();
+      await pass(121);
+      expect(claims()).toHaveLength(1);
     });
 
     it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
