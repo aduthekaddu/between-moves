@@ -118,6 +118,16 @@ export function retainNewerPresence(
   };
 }
 
+function lacksBoardOnScreen(
+  incoming: NightRailSnapshotResponse,
+  current: NightRailSnapshotResponse,
+): boolean {
+  const known = new Set(
+    [...incoming.activeBoards, ...incoming.recentResults].map((game) => game.gameId),
+  );
+  return current.activeBoards.some((board) => !known.has(board.gameId));
+}
+
 type DurableReadState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'reading'; readonly again: boolean }
@@ -225,7 +235,11 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     const order = compareNightRailSnapshots(incoming, current);
     // A read that started after the last change on screen cannot be behind it, whatever is missing.
     if (atStart.rail !== railRevision) {
-      if (order === 'older') return;
+      if (order === 'older') {
+        // A board the read lacks started after it or has ended. Only a later read can tell.
+        if (lacksBoardOnScreen(incoming, current)) durableRail.request();
+        return;
+      }
       if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
     }
     const next = retainNewerPresence(incoming, current, atStart.presence, presenceRevision);

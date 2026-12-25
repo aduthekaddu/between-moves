@@ -412,6 +412,46 @@ describe('Night rail live session', () => {
     session.stop();
   });
 
+  it('[BM-038] drops a finished board when a Move lands on another board during the read', async () => {
+    const session = liveSession();
+    const fullList = Array.from({ length: 8 }, (_, index) => ({
+      gameId: `01941f29-7c00-7000-8000-00000000085${index}`,
+      sequence: '9',
+      result: 'draw' as const,
+      resultReason: null,
+      completedAt: `2026-09-04T15:0${8 - index}:00.000Z`,
+      white: rail.activeBoards[0]!.white,
+      black: rail.activeBoards[0]!.black,
+    }));
+    const twoBoards = {
+      ...rail,
+      activeBoards: [...rail.activeBoards, newBoard],
+      recentResults: fullList,
+    };
+    session.requests.refetchRail.mockResolvedValueOnce(twoBoards);
+    session.open();
+    session.interrupt();
+    session.open();
+    await settle();
+    expect(session.snapshot.activeBoards).toHaveLength(2);
+
+    // The new board ended while the stream was down, and its result is below the full list.
+    const afterMove = { ...railAt('2'), recentResults: fullList };
+    const rereading = pending<NightRailSnapshotResponse>();
+    session.requests.refetchRail
+      .mockImplementationOnce(() => rereading.promise)
+      .mockResolvedValueOnce(afterMove);
+    session.interrupt();
+    session.open();
+    moveEvent(session, '2');
+    await settle();
+    rereading.resolve(afterMove);
+    await settle();
+    expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([boardId]);
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(3);
+    session.stop();
+  });
+
   it('[BM-038] shows a board as soon as its Game starts, before the first Move (#213)', async () => {
     const session = liveSession();
     await settle();
