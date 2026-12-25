@@ -9,6 +9,7 @@ export type {
   RulesAdapterResult,
   SideToMove,
 } from './rules-adapter';
+export { flagResult } from './flag-result';
 export type { ClockPolicy, CorrespondenceClockPolicy, LiveClockPolicy } from './clock-policy';
 export { advanceLiveClock, validateLiveClockPolicy, MINIMUM_LIVE_INITIAL_MS } from './live-clock';
 export type { LiveClockState, LiveClockTransition } from './live-clock';

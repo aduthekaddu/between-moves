@@ -222,10 +222,30 @@ test('normal alert poll combines database and central logs and rejects route fai
     [300, 1, 1, 0.8],
   );
   assert.ok(sent.every(({ test_fire }) => test_fire === false));
+  const attempts = [];
   await assert.rejects(
-    runAlerts({ ...dependencies, send: async () => ({ ok: false, status: 503 }) }),
-    /route rejected/,
+    runAlerts({
+      ...dependencies,
+      send: async (_url, options) => {
+        const { signal } = JSON.parse(options.body);
+        attempts.push(signal);
+        if (signal === 'stale_outbox') return { ok: false, status: 500 };
+        if (signal === 'failed_move_writes') throw new TypeError(env.ALERT_WEBHOOK_URL);
+        if (signal === 'cross_house_authz') {
+          throw new DOMException(env.ALERT_WEBHOOK_URL, 'TimeoutError');
+        }
+        return { ok: true };
+      },
+    }),
+    {
+      message: [
+        'Alert route rejected stale_outbox: HTTP 500',
+        'Alert request failed for failed_move_writes: fetch failed',
+        'Alert request failed for cross_house_authz: timeout',
+      ].join('\n'),
+    },
   );
+  assert.deepEqual(attempts, signalNames);
 });
 
 test('central log scan counts only recent, structured failure signals', async () => {
