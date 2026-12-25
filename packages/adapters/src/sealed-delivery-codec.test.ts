@@ -1,4 +1,4 @@
-import { PermanentOutboxError } from '@between-moves/domain';
+import { PermanentOutboxError, RetriableOutboxError } from '@between-moves/domain';
 import { describe, expect, it } from 'vitest';
 import { AesGcmInvitationEmailDeliveryCodec } from './invitation-email';
 import { AesGcmMagicLinkDeliveryCodec } from './magic-link-delivery-codec';
@@ -14,7 +14,6 @@ const codecs = {
 describe.each(Object.entries(codecs))('sealed %s payload', (_name, codec) => {
   it.each([
     ['is too short', async () => 'short'],
-    ['was changed', async () => `${await other.seal({ email: 'member@example.test' })}AAAA`],
     ['holds no message', () => other.seal(null)],
     ['has no address', () => other.seal({ email: 'member' })],
     [
@@ -25,6 +24,15 @@ describe.each(Object.entries(codecs))('sealed %s payload', (_name, codec) => {
     const failure = await codec.open(await seal()).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(PermanentOutboxError);
     expect(failure).toHaveProperty('message', 'Invalid sealed delivery payload');
+    expect(failure).not.toHaveProperty('cause');
+  });
+
+  it('[BM-030] is tried again, without its content in the error, when the key does not open it', async () => {
+    const rotated = new AesGcmDeliveryCodec<unknown>(`next-${secret}`, (value) => value);
+    const sealed = await rotated.seal({ email: 'member@example.test' });
+    const failure = await codec.open(sealed).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RetriableOutboxError);
+    expect(failure).toHaveProperty('message', 'Sealed delivery payload did not open');
     expect(failure).not.toHaveProperty('cause');
   });
 });
