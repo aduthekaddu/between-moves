@@ -253,9 +253,12 @@ async function replayFlagFall(
   input: SubmitMoveInput,
   game: LockedGameRow,
 ): Promise<FlagFallResult | null> {
-  const stored = await client.query<{ readonly actor_membership_id: unknown }>(
-    `select actor_membership_id::text from game_lifecycle_commands
-      where game_id=$1 and house_id=$2 and client_command_id=$3 and action='flag'`,
+  const stored = await client.query<{
+    readonly actor_membership_id: unknown;
+    readonly action: unknown;
+  }>(
+    `select actor_membership_id::text, action from game_lifecycle_commands
+      where game_id=$1 and house_id=$2 and client_command_id=$3`,
     [input.gameId, context.houseId, input.clientCommandId],
   );
   const row = stored.rows[0];
@@ -263,6 +266,7 @@ async function replayFlagFall(
   if (row.actor_membership_id !== game.actor_membership_id) {
     throw new AuthorizationDeniedError('A Move command can only be replayed by its seated actor');
   }
+  if (row.action !== 'flag') throw new DomainError('conflict', 'Command ID was already used');
   const result = gameResult(game.result);
   if (result === null) throw new Error('Flagged Game has no result');
   return {
