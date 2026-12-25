@@ -72,6 +72,8 @@ PostgreSQL stops a web or worker statement after 30 seconds. The migration CLI a
 
 ### 2. Apply SQL migrations first
 
+Migration `0029_account_provider_unique` requires a unique `(provider_id, account_id)` pair for every account. If duplicates exist, the migration stops without changing any accounts. Resolve ambiguous links with the account holders before retrying.
+
 Run migrations before deploying application or worker code that expects the new schema. `pnpm db:migrate` acquires PostgreSQL advisory lock `724004`, checks `between_moves_migrations`, and applies each pending numbered directory in `packages/db/migrations/` inside its own transaction (`packages/db/src/migrations.ts`).
 
 ```bash

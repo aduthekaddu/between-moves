@@ -88,7 +88,7 @@ test('restore orchestration records a passing RTO and migration round trip', asy
   assert.throws(() => validateConfig(env), /already exists/);
   assert.deepEqual(
     commands.filter(([binary]) => binary === 'pnpm').map((parts) => parts.at(-1)),
-    ['down', 'up'],
+    ['up', 'down', 'up'],
   );
 });
 
