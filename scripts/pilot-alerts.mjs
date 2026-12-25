@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /** [BM-052] One poll of the four pilot alarms. Run every minute with central JSONL logs. */
 import { spawn } from 'node:child_process';
-import { createReadStream } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -36,33 +35,40 @@ function entryTime(line) {
   }
 }
 
-/** Walk back from the end of the log to a block that starts before `since`. */
-async function logOffset(path, since) {
+/** Walk back from the end of the log to a block whose every entry is from before `since`. */
+async function logOffset(file, since) {
+  let { size: offset } = await file.stat();
+  const block = Buffer.alloc(LOG_BLOCK_BYTES);
+  while (offset > 0) {
+    offset = Math.max(0, offset - LOG_BLOCK_BYTES);
+    const { bytesRead } = await file.read(block, 0, LOG_BLOCK_BYTES, offset);
+    const times = block
+      .toString('utf8', 0, bytesRead)
+      .split('\n')
+      .map(entryTime)
+      .filter(Number.isFinite);
+    // A single delayed line is no sign that the lines before it are old too.
+    if (times.length > 0 && times.every((time) => time < since - LOG_ORDER_SLACK_MS)) break;
+  }
+  return offset;
+}
+
+const streamFrom = (file, options) => file.createReadStream(options);
+
+export async function countLogSignals(path, since, openStream = streamFrom) {
+  // One handle for both reads: a log replaced in between would not match the offset.
   const file = await openFile(path);
   try {
-    let { size: offset } = await file.stat();
-    const block = Buffer.alloc(LOG_BLOCK_BYTES);
-    while (offset > 0) {
-      offset = Math.max(0, offset - LOG_BLOCK_BYTES);
-      const { bytesRead } = await file.read(block, 0, LOG_BLOCK_BYTES, offset);
-      const first = block
-        .toString('utf8', 0, bytesRead)
-        .split('\n')
-        .map(entryTime)
-        .find(Number.isFinite);
-      if (first !== undefined && first < since - LOG_ORDER_SLACK_MS) break;
-    }
-    return offset;
+    const start = await logOffset(file, since);
+    return await countFrom(openStream(file, { start, autoClose: false }), since);
   } finally {
     await file.close();
   }
 }
 
-export async function countLogSignals(path, since, open = createReadStream) {
+async function countFrom(input, since) {
   const counts = { failed_move_writes: 0, cross_house_authz: 0 };
-  const start = await logOffset(path, since);
-  const lines = createInterface({ input: open(path, { start }), crlfDelay: Infinity });
-  for await (const line of lines) {
+  for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     let entry;
     try {
       entry = JSON.parse(line);
@@ -102,8 +108,11 @@ export function runPsqlFile(file, label) {
     child.on('close', (code, signal) => {
       if (code === 0) resolveOutput(output.trim());
       else {
-        const reason = signal === null ? problem.trim() : 'no answer within 10 seconds';
-        reject(new Error(`${label} failed: ${reason}`));
+        const reasons = [problem.trim()];
+        // `killed` is set only when this process stops psql, which it does at the timeout.
+        if (child.killed) reasons.unshift('no answer within 10 seconds');
+        else if (signal !== null) reasons.unshift(`stopped by ${signal}`);
+        reject(new Error(`${label} failed: ${reasons.filter(Boolean).join(': ')}`));
       }
     });
   });

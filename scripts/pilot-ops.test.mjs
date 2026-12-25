@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createReadStream } from 'node:fs';
+import { createReadStream, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -285,29 +285,30 @@ test('central log scan counts only recent, structured failure signals', async ()
   });
 });
 
+const failedWrite = (at) =>
+  JSON.stringify({
+    ts: new Date(at).toISOString(),
+    event: 'game.move-write-failed',
+    outcome: 'error',
+    data: { padding: 'x'.repeat(1_000) },
+  });
+
 test('central log scan starts near the window and still counts all of it', async () => {
   const since = Date.parse('2026-09-28T11:55:00Z');
   const hour = 3_600_000;
-  const entry = (at) =>
-    JSON.stringify({
-      ts: new Date(at).toISOString(),
-      event: 'game.move-write-failed',
-      outcome: 'error',
-      data: { padding: 'x'.repeat(1_000) },
-    });
-  const old = Array.from({ length: 9_000 }, (_, index) => entry(since - 9 * hour + index));
+  const old = Array.from({ length: 9_000 }, (_, index) => failedWrite(since - 9 * hour + index));
   // One instance ships its lines a little late, so an entry in the window sits before older ones.
   const recent = [
-    entry(since),
-    ...old.slice(0, 50).map((_, index) => entry(since - 60_000 + index)),
+    failedWrite(since),
+    ...old.slice(0, 50).map((_, index) => failedWrite(since - 60_000 + index)),
   ];
-  const last = Array.from({ length: 2_500 }, (_, index) => entry(since + index));
+  const last = Array.from({ length: 2_500 }, (_, index) => failedWrite(since + index));
   await withDirectory(async (directory) => {
     const path = join(directory, 'central.jsonl');
     await writeFile(path, `${[...old, ...recent, ...last].join('\n')}\n`);
     let read = 0;
     const counts = await countLogSignals(path, since, (file, options) => {
-      const stream = createReadStream(file, options);
+      const stream = file.createReadStream(options);
       stream.on('data', (chunk) => (read += chunk.length));
       return stream;
     });
@@ -316,23 +317,70 @@ test('central log scan starts near the window and still counts all of it', async
   });
 });
 
-test('a failed psql query says why', async () => {
+test('one delayed line does not hide the failures before it', async () => {
+  const since = Date.parse('2026-09-28T11:55:00Z');
+  const line = failedWrite(since).length + 1;
+  // The last 1 MiB block starts inside this list; every line it could start with is delayed.
+  const inWindow = Array.from({ length: 1_500 }, (_, index) => failedWrite(since + index));
+  const delayed = Array.from({ length: 3 }, () => failedWrite(since - 3_600_000));
+  const newest = Array.from({ length: Math.floor((1024 * 1024) / line) - 1 }, (_, index) =>
+    failedWrite(since + 10_000 + index),
+  );
+  await withDirectory(async (directory) => {
+    const path = join(directory, 'central.jsonl');
+    await writeFile(path, `${[...inWindow, ...delayed, ...newest].join('\n')}\n`);
+    const counts = await countLogSignals(path, since);
+    assert.equal(counts.failed_move_writes, inWindow.length + newest.length);
+  });
+});
+
+test('a log replaced during a poll is read to its end', async () => {
+  const since = Date.parse('2026-09-28T11:55:00Z');
+  const old = Array.from({ length: 3_000 }, (_, index) =>
+    failedWrite(since - 9 * 3_600_000 + index),
+  );
+  await withDirectory(async (directory) => {
+    const path = join(directory, 'central.jsonl');
+    await writeFile(path, `${[...old, failedWrite(since + 1)].join('\n')}\n`);
+    const counts = await countLogSignals(path, since, (file, options) => {
+      renameSync(path, `${path}.1`);
+      writeFileSync(path, `${failedWrite(since + 2)}\n`);
+      return typeof file === 'string'
+        ? createReadStream(file, options)
+        : file.createReadStream(options);
+    });
+    // The next poll reads the new file, and its window still covers the line written there.
+    assert.equal(counts.failed_move_writes, 1);
+  });
+});
+
+async function withPsql(script, run) {
   const path = process.env.PATH;
   await withDirectory(async (directory) => {
-    await writeFile(
-      join(directory, 'psql'),
-      '#!/bin/sh\necho "psql: error: SSL connection is required" >&2\nexit 2\n',
-      { mode: 0o755 },
-    );
+    await writeFile(join(directory, 'psql'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
     process.env.PATH = `${directory}${delimiter}${path}`;
     try {
-      await assert.rejects(queryDatabase(), {
-        message: 'Pilot database signal query failed: psql: error: SSL connection is required',
-      });
+      await run();
     } finally {
       process.env.PATH = path;
     }
   });
+}
+
+test('a failed psql query says why', async () => {
+  await withPsql('echo "psql: error: SSL connection is required" >&2\nexit 2', () =>
+    assert.rejects(queryDatabase(), {
+      message: 'Pilot database signal query failed: psql: error: SSL connection is required',
+    }),
+  );
+});
+
+test('a psql that something else kills is not reported as a timeout', async () => {
+  await withPsql('echo "psql: out of memory" >&2\nkill -9 $$', () =>
+    assert.rejects(queryDatabase(), {
+      message: 'Pilot database signal query failed: stopped by SIGKILL: psql: out of memory',
+    }),
+  );
 });
 
 test('dashboard renders six aggregate views without log identities', async () => {
@@ -398,21 +446,22 @@ test('dashboard renders six aggregate views without log identities', async () =>
   const quietHtml = renderDashboard({ ...input, logs: quiet });
   assert.match(quietHtml, /<dt>Worker retries in 28 days<\/dt><dd>n\/a<\/dd>/);
   assert.match(quietHtml, /<dt>Email failure rate in 28 days<\/dt><dd>n\/a<\/dd>/);
-  const directory = await mkdtemp('/tmp/bm052-dashboard-test-');
-  const output = join(directory, 'pilot.html');
-  await runDashboard({
-    env: {
-      PILOT_LOG_FILE: join(directory, 'central.jsonl'),
-      PILOT_DASHBOARD_PATH: output,
-      PGHOST: 'db.staging.test',
-      PGUSER: 'read',
-      PGDATABASE: 'app',
-      PGSSLMODE: 'require',
-    },
-    now: Date.parse(input.timestamp),
-    query: async () => input.signals,
-    readLogs: async () => logs,
-    readProducts: async () => input.products,
+  await withDirectory(async (directory) => {
+    const output = join(directory, 'pilot.html');
+    await runDashboard({
+      env: {
+        PILOT_LOG_FILE: join(directory, 'central.jsonl'),
+        PILOT_DASHBOARD_PATH: output,
+        PGHOST: 'db.staging.test',
+        PGUSER: 'read',
+        PGDATABASE: 'app',
+        PGSSLMODE: 'require',
+      },
+      now: Date.parse(input.timestamp),
+      query: async () => input.signals,
+      readLogs: async () => logs,
+      readProducts: async () => input.products,
+    });
+    assert.equal(await readFile(output, 'utf8'), html);
   });
-  assert.equal(await readFile(output, 'utf8'), html);
 });

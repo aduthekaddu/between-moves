@@ -40,4 +40,27 @@ describe('[BM-052] alert signals', () => {
       for (const client of clients) client.release();
     }
   });
+
+  it('leaves out server workers, which use no connection slot', async () => {
+    const client = await otherDatabase.connect();
+    try {
+      await client.query('set debug_parallel_query = on');
+      const sleeping = client.query('select pg_sleep(1)');
+      const backends = () =>
+        database.query<{ workers: number; clients: number; connections: number }>(
+          `select count(*) filter (where backend_type = 'parallel worker')::integer as workers,
+                  count(*) filter (where backend_type = 'client backend')::integer as clients,
+                  current_setting('max_connections')::integer as connections
+             from pg_stat_activity`,
+        );
+      await expect.poll(async () => (await backends()).rows[0]!.workers).toBe(1);
+      const result = await database.query<{ signals: string }>(await readFile(queryFile, 'utf8'));
+      const { clients, connections } = (await backends()).rows[0]!;
+      const signals = JSON.parse(result.rows[0]!.signals) as { db_saturation: number };
+      expect(Math.round(signals.db_saturation * connections)).toBe(clients);
+      await sleeping;
+    } finally {
+      client.release(true);
+    }
+  });
 });

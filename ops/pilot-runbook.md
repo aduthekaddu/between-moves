@@ -32,7 +32,7 @@ Collect one central JSONL log stream (`PILOT_LOG_FILE`) from every web and worke
 | Delivery       | Live DB `outbox_age_seconds`; `delivery.outbox-dispatch-complete` fields `outbox_retry_total` and `email_send_total` (28-day sums) | Inspect failed outbox rows if retries climb                                 |
 | Realtime       | `realtime.token-issued` (28-day count); `delivery.outbox-dispatch-complete` field `realtime_publish_delay_ms` (28-day p95)         | Check realtime publish failures in worker logs                              |
 | Security       | `house.authorization-denied` (`data.cross_house: true`), `rate-limit.store-unavailable`                                            | Expect zero cross-house denials in a clean soak                             |
-| Infrastructure | Live DB sessions in every database vs `max_connections` (`db_saturation`); `db.connection-failed`                                  | Monitor `GET /healthz` externally for HTTP 200 readiness                    |
+| Infrastructure | Client DB sessions in every database vs `max_connections` (`db_saturation`); `db.connection-failed`                                | Monitor `GET /healthz` externally for HTTP 200 readiness                    |
 | Product        | Five 28-day SQL rows from `ops/product-metrics.sql`                                                                                | Query `bm.closing_book.viewed` in central logs separately (excluding Owner) |
 
 Generate the private aggregate HTML dashboard:
@@ -55,7 +55,7 @@ Refresh on the staging scheduler and serve the output file only to operators (`s
 | `stale_outbox`       | Live DB oldest unsent, unfailed `outbox_events` row                             | `>= 300` s      |
 | `failed_move_writes` | `PILOT_LOG_FILE` `game.move-write-failed` (`outcome: "error"`, trailing 5 min)  | `> 0`           |
 | `cross_house_authz`  | `PILOT_LOG_FILE` `house.authorization-denied` (`data.cross_house: true`, 5 min) | `> 0`           |
-| `db_saturation`      | Live DB sessions in every database / `max_connections`                          | `>= 0.80` (80%) |
+| `db_saturation`      | Client DB sessions in every database / `max_connections`                        | `>= 0.80` (80%) |
 
 Schedule polling once per minute on staging with `ALERT_WEBHOOK_URL` (HTTPS required for non-localhost hosts), `PILOT_LOG_FILE`, and read-only `PGHOST`, `PGUSER`, `PGDATABASE`, and `PGSSLMODE=require`:
 
