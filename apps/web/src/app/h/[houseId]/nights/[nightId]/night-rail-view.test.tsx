@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
-import type { NightRailSnapshotResponse } from '@between-moves/contracts';
+import type {
+  HouseChatSnapshotResponse,
+  NightRailSnapshotResponse,
+} from '@between-moves/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -216,6 +219,51 @@ describe('Night rail view', () => {
     expect(container.textContent).not.toContain('Live updates are on.');
     expect(streams.map((stream) => stream.closed)).toEqual([true]);
     await act(async () => root.unmount());
+  });
+
+  it('[BM-040] drops a removed message when the reader comes back to an ended Night (#174)', async () => {
+    const chat: HouseChatSnapshotResponse = {
+      houseId: snapshot.houseId,
+      nightId: snapshot.nightId,
+      chatSequence: '4',
+      currentMembershipId: '01941f29-7c00-7000-8000-000000000621',
+      canModerate: false,
+      messages: [
+        {
+          id: '01941f29-7c00-7000-8000-000000000501',
+          membershipId: '01941f29-7c00-7000-8000-000000000623',
+          authorDisplayName: 'Bea',
+          body: 'See you Thursday',
+          sequence: '4',
+          createdAt: '2026-09-04T15:59:00.000Z',
+        },
+      ],
+    };
+    const read = vi.fn(async () => Response.json({ ...chat, chatSequence: '5', messages: [] }));
+    vi.stubGlobal('fetch', read);
+    vi.stubGlobal('EventSource', FakeEventSource);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <NightRailView
+          houseId={snapshot.houseId}
+          initial={{ ...snapshot, state: 'ended', activeBoards: [] }}
+          initialChat={chat}
+        />,
+      ),
+    );
+    expect(streams).toEqual([]);
+    expect(container.textContent).toContain('See you Thursday');
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(read).toHaveBeenCalledOnce();
+    expect(container.textContent).not.toContain('See you Thursday');
+
+    await act(async () => root.unmount());
+    window.dispatchEvent(new Event('focus'));
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it('[BM-039] keeps live presence when a rail repair from a stopped stream lands after a restart', async () => {
