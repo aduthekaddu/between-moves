@@ -101,6 +101,7 @@ export function NightRailView({
   attachRealtime = true,
   attendance,
   attendanceThresholdSeconds = NIGHT_ATTENDANCE_THRESHOLD_SECONDS,
+  seasonActive = true,
 }: {
   readonly houseId: string;
   readonly initial: NightRailSnapshotResponse;
@@ -109,6 +110,7 @@ export function NightRailView({
   /** Omitted when attendance is unavailable; `null` before the viewer's first join. */
   readonly attendance?: RailAttendance | null;
   readonly attendanceThresholdSeconds?: number;
+  readonly seasonActive?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState(initial);
   const [chat, setChat] = useState(initialChat);
@@ -260,7 +262,8 @@ export function NightRailView({
                 nightId={snapshot.nightId}
                 snapshot={chat}
                 nightState={snapshot.state}
-                acceptsMessages={snapshot.state === 'live'}
+                seasonActive={seasonActive}
+                acceptsMessages={seasonActive && snapshot.state === 'live'}
                 onPosted={(message) => {
                   const current = chatRef.current;
                   if (current === undefined) return;

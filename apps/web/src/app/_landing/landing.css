@@ -558,7 +558,7 @@
 /* ————— Small screens ————— */
 
 @media (max-width: 860px) {
-  .lp-nav li:not(:last-child) {
+  .lp-nav li:nth-last-child(n + 3) {
     display: none;
   }
 
@@ -601,6 +601,12 @@
 
   .lp-stage__tools {
     bottom: 16px;
+  }
+}
+
+@media (max-width: 440px) {
+  .lp-brand span {
+    display: none;
   }
 }
 

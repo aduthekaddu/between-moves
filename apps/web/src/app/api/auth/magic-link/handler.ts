@@ -1,5 +1,6 @@
 import type { RateLimitResult } from '@between-moves/domain';
 import { z } from 'zod';
+import { DISPLAY_NAME_MAX_LENGTH } from '@/kernel/display-name';
 import { invitationReturnPath } from '@/kernel/invitation-return-path';
 import { readJsonBody } from '@/kernel/request';
 
@@ -7,7 +8,7 @@ const MAXIMUM_BODY_BYTES = 4_096;
 const bodySchema = z
   .object({
     email: z.email(),
-    name: z.string().trim().min(1).max(80).optional(),
+    name: z.string().trim().min(1).max(DISPLAY_NAME_MAX_LENGTH).optional(),
     returnTo: z.string().optional(),
   })
   .strict();

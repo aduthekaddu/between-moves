@@ -474,4 +474,58 @@ describe('PostgreSQL Between Moves Night lifecycle', () => {
       database.query('select count(*)::int as count from night_rsvps'),
     ).resolves.toMatchObject({ rows: [{ count: 0 }] });
   });
+
+  it('[BM-035] [BM-036] clamps ended_at when ending a live Night with a skewed earlier clock', async () => {
+    const attendance = new PgNightAttendanceRepository(database);
+    const owner = fakeAuthorizationContext({
+      viewerId: world.first.member.userId,
+      houseId: world.first.houseId,
+    });
+    const bea = fakeAuthorizationContext({
+      viewerId: world.first.nonOwner.userId,
+      houseId: world.first.houseId,
+    });
+    let next = 0;
+    const ids = {
+      generate: () => `01941f29-7c00-7000-8000-${(1_100 + next++).toString().padStart(12, '0')}`,
+    };
+    const skewedEndedAt = new Date(startedAt.getTime() - 1_000);
+
+    await lifecycle.start(owner, { nightId: nightIds[0], eventId: ids.generate(), at: startedAt });
+    await attendance.join(bea, {
+      attendanceId: ids.generate(),
+      eventId: ids.generate(),
+      nightId: nightIds[0],
+      joinedAt: startedAt,
+    });
+
+    await expect(
+      lifecycle.end(owner, {
+        nightId: nightIds[0],
+        eventId: ids.generate(),
+        at: skewedEndedAt,
+        settlementIds: ids,
+      }),
+    ).resolves.toMatchObject({
+      changedNow: true,
+      night: { state: 'ended', startedAt, endedAt: startedAt },
+    });
+
+    const events = await database.query(
+      `select topic, payload from outbox_events
+        where aggregate_id = $1 and topic = 'night.ended'`,
+      [nightIds[0]],
+    );
+    expect(events.rows).toEqual([
+      { topic: 'night.ended', payload: { nightId: nightIds[0], at: startedAt.toISOString() } },
+    ]);
+    const settled = await database.query(
+      `select current_joined_at, last_left_at, accumulated_seconds
+         from night_attendance where night_id = $1`,
+      [nightIds[0]],
+    );
+    expect(settled.rows).toEqual([
+      { current_joined_at: null, last_left_at: startedAt, accumulated_seconds: 0 },
+    ]);
+  });
 });

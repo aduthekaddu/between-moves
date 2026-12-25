@@ -63,7 +63,7 @@ Schedule polling once per minute on staging with `ALERT_WEBHOOK_URL` (HTTPS requ
 pnpm pilot:alerts
 ```
 
-The command exits non-zero if either PostgreSQL or the log file is unavailable, so monitor the alert runner itself. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
+The poll attempts each firing signal once, even if a previous request failed. It lists failed signals and exits non-zero after the last attempt. Monitor the runner itself because it also exits non-zero when PostgreSQL or the log file is unavailable. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
 
 ### Test-fire each route
 
@@ -80,7 +80,7 @@ Save the receiver acknowledgement and destination for each signal in [pilot-go-n
 
 ## 3. Rehearse backup restore and latest migration
 
-`scripts/restore-drill.mjs` restores a custom-format backup (`pg_dump -Fc`) into a brand-new database, reverses and reapplies the single latest migration (`packages/db/src/migrate-cli.ts` `down` then `up`), checks move sequence continuity, recomputes `season_final_standings` against `season_score_ledger`, checks zero cross-house foreign references, replays every stored UCI move through the pinned `chess.js` library against stored SAN/FEN snapshots, and writes a JSON evidence record (even on failure).
+`scripts/restore-drill.mjs` restores a custom-format backup (`pg_dump -Fc`) into a brand-new database, applies any pending migrations, reverses and reapplies the single latest migration (`packages/db/src/migrate-cli.ts` `down` then `up`), checks move sequence continuity, recomputes `season_final_standings` against `season_score_ledger`, checks zero cross-house foreign references, replays every stored UCI move through the pinned `chess.js` library against stored SAN/FEN snapshots, and writes a JSON evidence record (even on failure).
 
 ### Staging rehearsal (required for launch gate)
 
