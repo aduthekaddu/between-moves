@@ -24,7 +24,7 @@ Before running a staging exercise, the pilot owner must supply these values (not
 
 ## 1. Build the six-view pilot dashboard
 
-Collect one central JSONL log stream (`PILOT_LOG_FILE`) from every web and worker instance, and configure a read-only TLS PostgreSQL connection (`PGHOST`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=require`, plus `PGPORT`/`PGPASSWORD` as required by `psql`). Keep `house_id`, `actor_id`, and `command_id` out of dashboard labels and alert payloads. Grant the read-only role `pg_read_all_stats` for an exact `db_saturation`: without it PostgreSQL hides what kind of session another role holds, and the count also includes a few server workers.
+Collect one central JSONL log stream (`PILOT_LOG_FILE`) from every web and worker instance, and configure a read-only TLS PostgreSQL connection (`PGHOST`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=require`, plus `PGPORT`/`PGPASSWORD` as required by `psql`). Keep `house_id`, `actor_id`, and `command_id` out of dashboard labels and alert payloads. Grant the read-only role `pg_read_all_stats` for an exact `db_saturation`: without it PostgreSQL hides what kind of session another role holds, and the count also includes parallel query workers.
 
 | View           | Automated source in `scripts/pilot-dashboard.mjs`                                                                                  | Additional manual / external check                                          |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |

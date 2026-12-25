@@ -56,9 +56,17 @@ describe('[BM-052] alert signals', () => {
            from pg_stat_activity`,
       );
       expect(hidden.rows[0]!.hidden).toBeGreaterThanOrEqual(5);
+      const sessions = await monitor.query<{ sessions: number }>(
+        `select count(*)::integer as sessions from pg_stat_activity
+          where datid is not null and usesysid is not null`,
+      );
       const result = await monitor.query<{ signals: string }>(await readFile(queryFile, 'utf8'));
       const signals = JSON.parse(result.rows[0]!.signals) as { db_saturation: number };
       expect(signals.db_saturation * hidden.rows[0]!.connections).toBeGreaterThanOrEqual(6);
+      // Server processes, such as autovacuum, have no user or no database.
+      expect(Math.round(signals.db_saturation * hidden.rows[0]!.connections)).toBe(
+        sessions.rows[0]!.sessions,
+      );
     } finally {
       await monitor.query('rollback');
       monitor.release();
