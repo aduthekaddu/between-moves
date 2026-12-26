@@ -8,6 +8,7 @@ import {
   type PieceKind,
 } from './demo-game';
 import { boardMargin, contactShadow, cottonPaper, indigoCard, mulberry32 } from './paper-textures';
+import { disposeTree } from './dispose-tree';
 import { createPost } from './post';
 import { loadSilhouettes, puppetMesh, type PuppetKind } from './puppets';
 
@@ -24,7 +25,6 @@ export interface HeroSceneCallbacks {
 export interface HeroSceneOptions extends HeroSceneCallbacks {
   readonly modelUrl: string;
   readonly silhouetteBase: string;
-  readonly reducedMotion: boolean;
   /** The resolved IBM Plex Mono family from next/font, for the printed board margin. */
   readonly monoFamily?: string;
   /** Development only: pin the timeline to one instant for frame-by-frame review. */
@@ -139,7 +139,6 @@ export async function createHeroScene(
   // ————— materials —————
   const table = indigoCard(9);
   const paper = cottonPaper(2.4, 11);
-  const paperFine = cottonPaper(3, 23);
   const tableMaterial = new THREE.MeshStandardMaterial({
     map: table.map,
     bumpMap: table.bump,
@@ -176,7 +175,6 @@ export async function createHeroScene(
     sheenRoughness: 0.6,
     flatShading: true,
   });
-  void paperFine;
   const creaseWhite = new THREE.LineBasicMaterial({
     color: '#bba98c',
     transparent: true,
@@ -453,7 +451,6 @@ export async function createHeroScene(
   let clock = 0;
   let lastFrame = performance.now();
   let lastMoveAnnounced = -1;
-  let running = true;
   let raf = 0;
   let ready = false;
   let frozenAt: number | null = options.freezeAt ?? null;
@@ -551,7 +548,7 @@ export async function createHeroScene(
     const a = squareToXZ(from);
     const b = squareToXZ(to);
     const hand = hands[mover.color];
-    const t = options.reducedMotion ? MOVE_DURATION : quantize(local);
+    const t = quantize(local);
 
     // hand approach 0–0.55, lift 0.55–0.8, carry 0.8–1.45, land 1.45–1.6, leave 1.6–2.2
     const approach = easeInOut(clamp01(t / 0.55));
@@ -621,7 +618,6 @@ export async function createHeroScene(
     raf = requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
     lastFrame = now;
-    if (!running) return;
     clock = frozenAt ?? clock + dt;
 
     // lamp pendulum
@@ -644,13 +640,8 @@ export async function createHeroScene(
     options.onLamp?.(lampPos.x, lampPos.y);
 
     // timeline
-    const loopT = options.reducedMotion ? length - RESET - 0.01 : clock % length;
-    // reduced motion pins the final position, so the caption has to be told about it directly
-    if (options.reducedMotion && lastMoveAnnounced !== DEMO_GAME.length - 1) {
-      lastMoveAnnounced = DEMO_GAME.length - 1;
-      options.onMove?.(lastMoveAnnounced);
-    }
-    if (!options.reducedMotion && clock > length && loopT < dt * 2) {
+    const loopT = clock % length;
+    if (clock > length && loopT < dt * 2) {
       lastMoveAnnounced = -1;
       stampAnnounced.clear();
       options.onReset?.();
@@ -662,7 +653,7 @@ export async function createHeroScene(
     if (beat !== undefined) {
       if (beat.kind === 'intro') {
         resetPieces();
-        const local = options.reducedMotion ? INTRO : quantize(loopT - beat.start);
+        const local = quantize(loopT - beat.start);
         pieces.forEach((piece) => {
           const rank = Number(piece.square?.[1] ?? '1');
           const file = 'abcdefgh'.indexOf(piece.square?.[0] ?? 'a');
@@ -685,7 +676,7 @@ export async function createHeroScene(
         for (const hand of Object.values(hands)) hand.mesh.position.copy(hand.rest);
       } else {
         positionBefore(DEMO_GAME.length);
-        const p = options.reducedMotion ? 0 : clamp01(quantize(loopT - beat.start) / (RESET * 0.8));
+        const p = clamp01(quantize(loopT - beat.start) / (RESET * 0.8));
         pieces.forEach((piece) => {
           piece.unfold = 1 - easeInOut(p);
         });
@@ -696,7 +687,7 @@ export async function createHeroScene(
     const sinceTap = quantize(clock - tapAt);
     pieces.forEach((piece, i) => {
       applyPose(piece, stepIndex * 131 + i);
-      if (sinceTap < 1.4 && !options.reducedMotion) {
+      if (sinceTap < 1.4) {
         const distance = Math.hypot(piece.x - tapOrigin.x, piece.z - tapOrigin.y);
         const local = sinceTap - distance * 0.055;
         if (local > 0 && local < 0.36) {
@@ -740,7 +731,6 @@ export async function createHeroScene(
   }
 
   function introLight(total: number) {
-    if (options.reducedMotion) return 1;
     // first load only: a filament finding its feet
     if (total < INTRO) {
       const f = quantize(total);
@@ -780,8 +770,10 @@ export async function createHeroScene(
       pointerActive = false;
     },
     setActive(active) {
-      running = active;
-      if (active) lastFrame = performance.now();
+      cancelAnimationFrame(raf);
+      if (!active) return;
+      lastFrame = performance.now();
+      raf = requestAnimationFrame(tick);
     },
     resize: frame,
     scrub(t) {
@@ -795,12 +787,9 @@ export async function createHeroScene(
     dispose() {
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
+      disposeTree(scene);
       post.dispose();
       renderer.dispose();
-      scene.traverse((node) => {
-        const mesh = node as THREE.Mesh;
-        if (mesh.geometry !== undefined) mesh.geometry.dispose();
-      });
     },
   };
 }
