@@ -17,6 +17,7 @@ export async function acceptGameSeat(
   const input = {
     gameId: request.gameId,
     acceptedAt: dependencies.clock.now(),
+    startedEventId: dependencies.ids.generate(),
     startLiveClockAt: () => dependencies.clock.now(),
   };
   return retryTransaction(() => dependencies.acceptances.accept(context, input));

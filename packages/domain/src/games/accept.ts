@@ -1,5 +1,5 @@
 import type { AuthenticatedViewer } from '../identity';
-import type { AuthorizeHouseAction } from '../houses';
+import type { AuthorizeHouseAction, IdGenerator } from '../houses';
 import type { AuthorizationContext } from '../shared/authorization-context';
 import type { Clock } from '../shared/clock';
 
@@ -12,6 +12,8 @@ export interface AcceptGameSeatRequest {
 export interface GameSeatAcceptanceInput {
   readonly gameId: string;
   readonly acceptedAt: Date;
+  /** Names the event that tells a Night rail about a live Game that starts. */
+  readonly startedEventId: string;
   /** Sample the server clock after the Game lock is acquired. */
   readonly startLiveClockAt?: () => Date;
 }
@@ -36,5 +38,6 @@ export interface GameSeatAcceptanceRepository {
 export interface GameSeatAcceptanceDependencies {
   readonly authorizeHouseAction: AuthorizeHouseAction;
   readonly clock: Clock;
+  readonly ids: IdGenerator;
   readonly acceptances: GameSeatAcceptanceRepository;
 }

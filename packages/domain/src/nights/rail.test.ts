@@ -5,8 +5,10 @@ import {
   compareNightRailReads,
   GAME_COMPLETED_TOPIC,
   GAME_DRAW_OFFER_CHANGED_TOPIC,
+  GAME_STARTED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
   nightSequenceForState,
+  type NightRailResult,
   type NightRailSnapshot,
 } from './rail';
 
@@ -190,6 +192,19 @@ describe('Night rail snapshot application', () => {
     ).toEqual({ kind: 'gap' });
   });
 
+  it('[BM-038] asks for a durable read when a Game starts that the rail does not hold (#213)', () => {
+    const started = {
+      topic: GAME_STARTED_TOPIC,
+      aggregateId: gameId,
+      sequence: 0n,
+      payload: {},
+    };
+    expect(applyRailRealtimeEvent(snapshot({ activeBoards: [] }), started)).toEqual({
+      kind: 'gap',
+    });
+    expect(applyRailRealtimeEvent(snapshot(), started)).toEqual({ kind: 'ignored' });
+  });
+
   it('[BM-038] [BM-039] applies the next Night event without changing ephemeral presence', () => {
     const applied = applyRailRealtimeEvent(snapshot(), {
       topic: 'night.ended',
@@ -341,5 +356,57 @@ describe('Night rail read order', () => {
         snapshot({ activeBoards: [{ ...board, sequence: 12n }, newGame] }),
       ),
     ).toBe('older');
+  });
+
+  it('[BM-038] calls a read older when it only lacks a Game the rail on screen holds', () => {
+    const newGame = { ...board, gameId: '01941f29-7c00-7000-8000-000000000802', sequence: 1n };
+    const shown = snapshot({ activeBoards: [{ ...board, sequence: 9n }, newGame] });
+    expect(compareNightRailReads(at(9n), shown)).toBe('older');
+    expect(compareNightRailReads(at(10n), shown)).toBe('mixed');
+  });
+
+  describe('when newer results fill the list', () => {
+    const result = (index: number): NightRailResult => ({
+      gameId: `result-${index}`,
+      sequence: 20n,
+      result: 'draw',
+      resultReason: null,
+      completedAt: new Date(Date.UTC(2026, 8, 4, 15, index)),
+      white: board.white,
+      black: board.black,
+    });
+    const results = (newest: number, oldest: number) =>
+      Array.from({ length: newest - oldest + 1 }, (_, index) => result(newest - index));
+
+    it('[BM-038] takes a read whose newest result pushed the oldest one out', () => {
+      const before = snapshot({ recentResults: results(8, 1) });
+      const after = snapshot({ recentResults: results(9, 2) });
+      expect(compareNightRailReads(after, before)).toBe('same-or-newer');
+      expect(compareNightRailReads(before, after)).toBe('older');
+    });
+
+    it('[BM-038] takes a read after a board finished and eight later results pushed it out', () => {
+      const before = snapshot({ recentResults: results(3, 1) });
+      const after = snapshot({ activeBoards: [], recentResults: results(12, 5) });
+      expect(compareNightRailReads(after, before)).toBe('same-or-newer');
+      expect(compareNightRailReads(before, after)).toBe('older');
+    });
+
+    it('[BM-038] breaks equal completedAt ties by gameId like the database query', () => {
+      const sameTime = new Date(Date.UTC(2026, 8, 4, 15, 0));
+      const tied = (id: string): NightRailResult => ({
+        ...result(1),
+        gameId: id,
+        completedAt: sameTime,
+      });
+      const older = snapshot({
+        recentResults: ['8', '7', '6', '5', '4', '3', '2', '1'].map((id) => tied(`game-0${id}`)),
+      });
+      const newer = snapshot({
+        recentResults: ['9', '8', '7', '6', '5', '4', '3', '2'].map((id) => tied(`game-0${id}`)),
+      });
+      expect(compareNightRailReads(newer, older)).toBe('same-or-newer');
+      expect(compareNightRailReads(older, newer)).toBe('older');
+    });
   });
 });

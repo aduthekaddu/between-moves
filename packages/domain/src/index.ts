@@ -325,6 +325,7 @@ export {
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
   GAME_REALTIME_TOPICS,
+  GAME_STARTED_TOPIC,
   isGameRealtimeTopic,
   houseDayStart,
   houseLocalDate,
