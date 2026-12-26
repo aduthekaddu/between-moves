@@ -146,7 +146,7 @@ export function NightRailView({
       },
       readChat: () => chatRef.current,
       applyChat: applyChatSnapshot,
-      onLive: () => setLive(true),
+      setLive,
     });
   }, [attachRealtime, houseId, snapshot.nightId]);
 
