@@ -6,6 +6,8 @@ This reference documents the state machines and invariants enforced across `pack
 
 `SeasonState` in `packages/domain/src/seasons/index.ts` is `draft`, `active`, `closing`, or `closed`. `transitionSeasonState` permits only the four transitions below. A House has at most one `active` or `closing` Season, enforced by the partial unique index `seasons_one_active_or_closing_per_house` in `packages/db/migrations/0007_seasons/up.sql` and mapped to a conflict error by `packages/db/src/pg-season-repository.ts`.
 
+- `draft` locks the House before it checks for a current Season. A retry with the same key and title returns the current draft. A different request conflicts while a draft, active, or closing Season exists. Replaying a published draft also returns a conflict.
+- Older versions allowed competing drafts. A draft that predates the last close stays in the database but cannot appear on the Season page or be published. A new draft starts no earlier than the previous close, even if the web clock runs behind.
 - `beginClosing` freezes `season_final_standings` and enqueues `season.closing` in one transaction.
 - While a game, attendance, or puzzle score earned by the cutoff remains in the outbox, `beginClosing` returns a conflict. The Season stays active. Retry once the worker has processed the event.
 - A Game that finishes after the snapshot still scores in its original Season. Its completion time must fall after the snapshot cutoff, even when the commands share a timestamp. The Closing Book and restore check both use the cutoff.
