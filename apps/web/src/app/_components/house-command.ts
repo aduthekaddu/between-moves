@@ -5,6 +5,17 @@ export interface CommandOutcome {
   readonly status: number;
   /** Parsed JSON body, or `null` for empty and non-JSON responses. */
   readonly body: unknown;
+  /** Parsed `Retry-After` delay in seconds when the server sends one. */
+  readonly retryAfterSeconds?: number;
+}
+
+function parseRetryAfterSeconds(header: string | null): number | undefined {
+  if (header === null) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return undefined;
+  return Math.max(0, Math.ceil((at - Date.now()) / 1_000));
 }
 
 /** A fresh key for commands that accept `Idempotency-Key`, so a retried click never doubles up. */
@@ -24,7 +35,11 @@ export function problemDetail(body: unknown): string | null {
  */
 export async function postHouseCommand(
   url: string,
-  options: { readonly body?: unknown; readonly idempotencyKey?: string } = {},
+  options: {
+    readonly body?: unknown;
+    readonly idempotencyKey?: string;
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<CommandOutcome> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -34,6 +49,7 @@ export async function postHouseCommand(
       method: 'POST',
       headers,
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     const text = await response.text();
     let body: unknown = null;
@@ -44,7 +60,13 @@ export async function postHouseCommand(
         body = null;
       }
     }
-    return { ok: response.ok, status: response.status, body };
+    const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('retry-after'));
+    return {
+      ok: response.ok,
+      status: response.status,
+      body,
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+    };
   } catch {
     return { ok: false, status: 0, body: null };
   }

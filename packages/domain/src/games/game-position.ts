@@ -12,7 +12,10 @@ export interface GamePositionMember {
   readonly name: string;
 }
 
-/** Every finished Game these two Members have played against each other in this House. */
+/**
+ * Every finished Game these two Members have played against each other in this House.
+ * Wins are counted for this Game's White and Black players, whatever colours they had.
+ */
 export interface HeadToHead {
   readonly whiteWins: number;
   readonly blackWins: number;
@@ -53,12 +56,15 @@ export interface GamePosition {
   readonly pendingDrawOffer: PendingDrawOffer | null;
   /** An offer at the current ply was declined; the next offer waits for another Move. */
   readonly drawOfferDeclined: boolean;
-  /** Wins are counted for this Game's White and Black players, whatever colours they had. */
-  readonly headToHead: HeadToHead;
 }
+
+/** What a realtime subscription needs to know about a Game. */
+export type GameStatus = Pick<GamePosition, 'mode' | 'state'>;
 
 export interface GamePositionReadRepository {
   readGamePosition(context: AuthorizationContext, gameId: string): Promise<GamePosition | null>;
+  readGameStatus(context: AuthorizationContext, gameId: string): Promise<GameStatus | null>;
+  readHeadToHead(context: AuthorizationContext, gameId: string): Promise<HeadToHead | null>;
 }
 
 export interface ReadGamePositionQuery {
@@ -67,7 +73,9 @@ export interface ReadGamePositionQuery {
   readonly viewer: Viewer;
 }
 
-export interface ReadGamePositionDependencies {
+export interface ReadGamePositionDependencies<
+  Read extends keyof GamePositionReadRepository = 'readGamePosition',
+> {
   readonly authorizeHouseAction: AuthorizeHouseAction;
-  readonly games: GamePositionReadRepository;
+  readonly games: Pick<GamePositionReadRepository, Read>;
 }

@@ -27,6 +27,7 @@ import { GameEnd, type RematchOffer } from './game-end';
 import { endingHeadline } from './game-ending';
 import { moveLabel, replayPositions } from './game-review';
 import { legalMoves, turnState } from './legal-moves';
+import { useFlagClaim } from './live/flag-claim';
 import { LiveClocks } from './live/live-clocks';
 import { materialBalance } from './material';
 import type { MoveEntryPosition } from './move-entry-wire';
@@ -51,16 +52,11 @@ function boardView(fen: Fen, lastMove: string | null) {
 }
 
 function subscribeToConnectivity(change: () => void): () => void {
-  const wentOffline = () => change();
-  const cameOnline = () => {
-    change();
-    window.location.reload();
-  };
-  window.addEventListener('offline', wentOffline);
-  window.addEventListener('online', cameOnline);
+  window.addEventListener('offline', change);
+  window.addEventListener('online', change);
   return () => {
-    window.removeEventListener('offline', wentOffline);
-    window.removeEventListener('online', cameOnline);
+    window.removeEventListener('offline', change);
+    window.removeEventListener('online', change);
   };
 }
 
@@ -88,10 +84,11 @@ export function MoveEntry({
 }) {
   const router = useRouter();
   const sound = useBoardSound();
-  const now = useMinuteClock();
   const [state, store] = useBoardStore(houseId, gameId, initial, sound.play);
   const { dispatch } = store;
   const { snapshot: position, selection, live } = state;
+  const active = position.state === 'active';
+  const now = useMinuteClock(active && position.moveDueAt !== null);
   const liveViewport = useSyncExternalStore(
     subscribeToLiveViewport,
     () => window.matchMedia(LIVE_VIEWPORT).matches,
@@ -135,27 +132,31 @@ export function MoveEntry({
   }, [dispatch]);
 
   useEffect(() => {
-    if (!live) return;
+    if (!active) return;
+    const cameOnline = () => dispatch({ type: 'refreshRequested' });
+    window.addEventListener('online', cameOnline);
+    return () => window.removeEventListener('online', cameOnline);
+  }, [active, dispatch]);
+
+  useEffect(() => {
+    if (!live || !active) return;
     const refocus = () => dispatch({ type: 'reconcileWanted', background: false });
     refocus(); // Replace the SSR snapshot after hydration, including any delivery delay.
     window.addEventListener('focus', refocus);
     document.addEventListener('visibilitychange', refocus);
-    const timer =
-      position.state === 'active'
-        ? window.setInterval(
-            () => dispatch({ type: 'reconcileWanted', background: true }),
-            LIVE_POLL_MS,
-          )
-        : undefined;
+    const timer = window.setInterval(
+      () => dispatch({ type: 'reconcileWanted', background: true }),
+      LIVE_POLL_MS,
+    );
     return () => {
       window.removeEventListener('focus', refocus);
       document.removeEventListener('visibilitychange', refocus);
       window.clearInterval(timer);
     };
-  }, [dispatch, live, position.state]);
+  }, [active, dispatch, live]);
 
   useEffect(() => {
-    if (live || position.state !== 'active') return;
+    if (live || !active) return;
     // [BM-028] correspondence boards have no realtime channel: re-read when the reader comes
     // back to the tab, and now and then while it stays open, so offers and Moves appear
     const refocus = () => dispatch({ type: 'reconcileWanted', background: true });
@@ -167,10 +168,10 @@ export function MoveEntry({
       document.removeEventListener('visibilitychange', refocus);
       window.clearInterval(timer);
     };
-  }, [dispatch, live, position.state]);
+  }, [active, dispatch, live]);
 
   useEffect(() => {
-    if (!live) return;
+    if (!live || !active) return;
     let stopped = false;
     let source: EventSource | undefined;
     let renewal: ReturnType<typeof setTimeout> | undefined;
@@ -238,7 +239,9 @@ export function MoveEntry({
       source?.close();
       if (renewal !== undefined) clearTimeout(renewal);
     };
-  }, [dispatch, gameId, houseId, live]);
+  }, [active, dispatch, gameId, houseId, live]);
+
+  useFlagClaim(houseId, gameId, position, dispatch);
 
   const endedHere = state.startedActive && position.state === 'completed';
   useEffect(() => {
@@ -341,9 +344,7 @@ export function MoveEntry({
         </div>
       )}
 
-      {live ? (
-        <LiveClocks key={`${position.serverNow}:${position.version}`} position={position} />
-      ) : null}
+      {live ? <LiveClocks position={position} /> : null}
       {live && !liveViewport ? (
         <p className="game-live-notice">
           Live play needs a screen at least 768 px wide. You can follow the Game here.

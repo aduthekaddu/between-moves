@@ -9,18 +9,22 @@ import {
   type HousePuzzleBoard,
   type PublishedHousePuzzle,
 } from '@between-moves/db';
-import { HouseAuthorizationDeniedError } from '@between-moves/domain';
+import {
+  HouseAuthorizationDeniedError,
+  type HouseAuthorizationMembershipRepository,
+} from '@between-moves/domain';
 import { createHouseAuthorizationMetricStubs } from '@between-moves/observability';
 import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer, requireViewer } from '../../server/viewer';
 
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function authorization(request: Request) {
+function authorization(request: Request, memberships: HouseAuthorizationMembershipRepository) {
   return createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(getDatabase().pool),
+    memberships,
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),
@@ -35,7 +39,7 @@ export async function readHousePuzzles(
   houseId: string,
 ): Promise<HousePuzzleBoard | null> {
   try {
-    const context = await authorization(request)(
+    const context = await authorization(request, requestMemberships(request))(
       { kind: 'view_house_content' },
       houseId,
       await getViewer(request),
@@ -59,7 +63,10 @@ export async function publishHousePuzzle(
   return publishHousePuzzleUseCase(
     { ...input, houseId, viewer: await requireViewer(request) },
     {
-      authorizeHouseAction: authorization(request),
+      authorizeHouseAction: authorization(
+        request,
+        new PgHouseAuthorizationMembershipRepository(getDatabase().pool),
+      ),
       puzzles: new PgHousePuzzleRepository(getDatabase().pool),
       ids: { generate: () => generateUuidV7() },
       clock: { now: () => new Date() },

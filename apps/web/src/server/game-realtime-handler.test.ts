@@ -1,6 +1,6 @@
 import { HmacRealtimeTokenIssuer, inspectRealtimeCapabilityToken } from '@between-moves/adapters';
 import { createRealtimeMetricStubs } from '@between-moves/observability';
-import { AuthenticationRequiredError, type GamePosition } from '@between-moves/domain';
+import { AuthenticationRequiredError, type GameStatus } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createGameRealtimeStreamHandler,
@@ -17,28 +17,7 @@ const userId = '01941f29-7c00-7000-8000-000000000615';
 const now = new Date('2026-09-25T12:00:00.000Z');
 const serverKey = 'game-realtime-test-server-key';
 
-const position: GamePosition = {
-  gameId,
-  mode: 'live',
-  state: 'active',
-  currentFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-  currentPly: 0,
-  sideToMove: 'white',
-  version: 0,
-  white: { membershipId: 'white-seat', name: 'Ada' },
-  black: { membershipId: 'black-seat', name: 'Bea' },
-  viewerColor: null,
-  canMove: false,
-  moveDueAt: null,
-  liveClock: { whiteMs: 300_000, blackMs: 300_000, turnStartedAt: now },
-  result: null,
-  resultReason: null,
-  inCheck: false,
-  moves: [],
-  pendingDrawOffer: null,
-  drawOfferDeclined: false,
-  headToHead: { whiteWins: 0, blackWins: 0, draws: 0 },
-};
+const liveGame: GameStatus = { mode: 'live', state: 'active' };
 
 function setup(): GameRealtimeDependencies {
   const issuer = new HmacRealtimeTokenIssuer({
@@ -55,8 +34,8 @@ function setup(): GameRealtimeDependencies {
       displayName: 'Mira',
       imageUrl: null,
     })),
-    readPosition: vi.fn(async (_request, requestedHouse, requestedGame) =>
-      requestedHouse === houseId && requestedGame === gameId ? position : null,
+    readStatus: vi.fn(async (_request, requestedHouse, requestedGame) =>
+      requestedHouse === houseId && requestedGame === gameId ? liveGame : null,
     ),
     limitToken: vi.fn(async () => ({ allowed: true, retryAfterSeconds: 0 })),
     issueToken: (input) => issuer.issueGame(input),
@@ -98,7 +77,7 @@ describe('BM-043 Game subscriptions', () => {
     const limited = await handler(tokenRequest(), houseId, gameId);
     expect(limited.status).toBe(429);
     expect(limited.headers.get('retry-after')).toBe('12');
-    vi.mocked(deps.readPosition).mockResolvedValueOnce({ ...position, mode: 'correspondence' });
+    vi.mocked(deps.readStatus).mockResolvedValueOnce({ ...liveGame, mode: 'correspondence' });
     expect((await handler(tokenRequest(), houseId, gameId)).status).toBe(404);
     expect(deps.metrics.snapshot().realtime_token_issue_total).toBe(0);
   });
@@ -132,6 +111,22 @@ describe('BM-043 Game subscriptions', () => {
     deps.fanout.publish(null, envelope);
     expect(new TextDecoder().decode((await nextEvent).value)).toContain('"san":"e4"');
     await reader.cancel();
+  });
+
+  it('gives no token and no stream for a finished Game (#174)', async () => {
+    const deps = setup();
+    const issued = await createGameRealtimeTokenHandler(deps)(tokenRequest(), houseId, gameId);
+    const { token } = (await issued.json()) as { token: string };
+    vi.mocked(deps.readStatus).mockResolvedValue({ ...liveGame, state: 'completed' });
+
+    const refused = await createGameRealtimeTokenHandler(deps)(tokenRequest(), houseId, gameId);
+    expect(refused.status).toBe(409);
+    const stream = await createGameRealtimeStreamHandler(deps)(
+      streamRequest(token),
+      houseId,
+      gameId,
+    );
+    expect(stream.status).toBe(409);
   });
 
   it('denies cross-House reads and tokens for another Game or viewer', async () => {

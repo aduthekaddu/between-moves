@@ -4,10 +4,7 @@ import {
   readHouseRoster,
   readPendingInvitations,
 } from '@between-moves/application';
-import {
-  PgHouseAuthorizationMembershipRepository,
-  PgHouseRosterRepository,
-} from '@between-moves/db';
+import { PgHouseRosterRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
   type AuthorizeHouseAction,
@@ -19,6 +16,7 @@ import { readRequestId } from '../../kernel/request';
 import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer } from '../../server/viewer';
 
 const clock = new SystemClock();
@@ -26,7 +24,7 @@ const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
 function authorizer(request: Request): AuthorizeHouseAction {
   return createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(getDatabase().pool),
+    memberships: requestMemberships(request),
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),

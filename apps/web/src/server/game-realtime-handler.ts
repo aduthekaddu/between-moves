@@ -4,7 +4,7 @@ import {
   AuthenticationRequiredError,
   DomainError,
   type AuthenticatedViewer,
-  type GamePosition,
+  type GameStatus,
 } from '@between-moves/domain';
 import type { RealtimeMetricStubs } from '@between-moves/observability';
 import { z } from 'zod';
@@ -18,11 +18,11 @@ export interface GameRealtimeDependencies {
   readonly expectedOrigin: string;
   readonly serverKey: string;
   readonly requireViewer: (request: Request) => Promise<AuthenticatedViewer>;
-  readonly readPosition: (
+  readonly readStatus: (
     request: Request,
     houseId: string,
     gameId: string,
-  ) => Promise<GamePosition | null>;
+  ) => Promise<GameStatus | null>;
   readonly limitToken: RealtimeTokenRateLimit;
   readonly issueToken: (input: {
     houseId: string;
@@ -38,6 +38,16 @@ export interface GameRealtimeDependencies {
 
 function unavailable(request: Request): Response {
   return problemResponse(request, 404, 'not_found', 'Not found', 'The live Game is unavailable.');
+}
+
+function finished(request: Request): Response {
+  return problemResponse(
+    request,
+    409,
+    'conflict',
+    'Game is over',
+    'A finished Game never changes.',
+  );
 }
 
 function validIds(houseId: string, gameId: string): boolean {
@@ -83,8 +93,9 @@ export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDepende
         },
       );
     }
-    const position = await dependencies.readPosition(request, houseId, gameId);
-    if (position?.mode !== 'live') return unavailable(request);
+    const game = await dependencies.readStatus(request, houseId, gameId);
+    if (game?.mode !== 'live') return unavailable(request);
+    if (game.state !== 'active') return finished(request);
     const issued = dependencies.issueToken({
       houseId,
       gameId,
@@ -126,8 +137,9 @@ export function createGameRealtimeStreamHandler(dependencies: GameRealtimeDepend
         'Sign in to watch this Game.',
       );
     }
-    const position = await dependencies.readPosition(request, houseId, gameId);
-    if (position?.mode !== 'live') return unavailable(request);
+    const game = await dependencies.readStatus(request, houseId, gameId);
+    if (game?.mode !== 'live') return unavailable(request);
+    if (game.state !== 'active') return finished(request);
     const token = new URL(request.url).searchParams.get('token');
     if (token === null) {
       return problemResponse(

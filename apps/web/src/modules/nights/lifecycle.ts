@@ -12,7 +12,11 @@ import {
   PgNightLifecycleRepository,
   PgNightRsvpRepository,
 } from '@between-moves/db';
-import type { NightHostCandidate, NightLifecycleDependencies } from '@between-moves/domain';
+import type {
+  HouseAuthorizationMembershipRepository,
+  NightHostCandidate,
+  NightLifecycleDependencies,
+} from '@between-moves/domain';
 import {
   createHouseAuthorizationMetricStubs,
   createNightLifecycleRecorder,
@@ -22,19 +26,25 @@ import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
 import type { NightLifecycleHandlerDependencies } from '../../server/night-lifecycle-handler';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer, requireViewer } from '../../server/viewer';
 import { readRequestId } from '../../kernel/request';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function dependencies(request: Request): NightLifecycleDependencies {
+function dependencies(
+  request: Request,
+  memberships: HouseAuthorizationMembershipRepository = new PgHouseAuthorizationMembershipRepository(
+    getDatabase().pool,
+  ),
+): NightLifecycleDependencies {
   const database = getDatabase().pool;
   const id = readRequestId(request);
   const lifecycle = new PgNightLifecycleRepository(database);
   return {
     authorizeHouseAction: createAuthorizeHouseAction({
-      memberships: new PgHouseAuthorizationMembershipRepository(database),
+      memberships,
       nightHosts: lifecycle,
       denials: createHouseAuthorizationDenialRecorder({
         logger: getLogger(),
@@ -72,6 +82,6 @@ export async function getNightHostCandidates(
 ): Promise<readonly NightHostCandidate[]> {
   return readNightHostCandidates(
     { houseId, viewer: await getViewer(request) },
-    dependencies(request),
+    dependencies(request, requestMemberships(request)),
   );
 }

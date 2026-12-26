@@ -368,6 +368,30 @@ test.describe('[BM-042] live board', () => {
     await page.screenshot({ path: testInfo.outputPath('live-refocus.png'), fullPage: true });
   });
 
+  test('[BM-041] wins on time when the opponent stops moving', async ({ page }, testInfo) => {
+    await database!.pool.query(
+      'update games set white_clock_ms = 6000, turn_started_at = now() where id = $1',
+      [gameId],
+    );
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.setExtraHTTPHeaders({
+      cookie: await signedCookie(fixture().first.nonOwner.sessionToken),
+    });
+    await page.goto(`/h/${fixture().first.houseId}/games/${gameId}/live`);
+    await expect(page.getByTestId('turn-status')).toHaveText('White to move');
+
+    await expect(page.getByTestId('turn-status')).toHaveText('Game complete', { timeout: 15_000 });
+    await expect(page.getByTestId('white-clock')).toHaveText('0:00');
+    const ended = await database!.pool.query(
+      'select state, result, result_reason, white_clock_ms from games where id = $1',
+      [gameId],
+    );
+    expect(ended.rows).toEqual([
+      { state: 'completed', result: 'black_win', result_reason: 'flag', white_clock_ms: 0 },
+    ]);
+    await page.screenshot({ path: testInfo.outputPath('won-on-time.png'), fullPage: true });
+  });
+
   test('Black sees their orientation and reconciles on return from another tab', async ({
     page,
     origin,
@@ -563,12 +587,21 @@ test.describe('[BM-042] live board', () => {
   test('shows zero without declaring a result until the server confirms flag fall', async ({
     page,
   }) => {
+    let answerClaim: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      answerClaim = resolve;
+    });
+    await page.route(`**/games/${gameId}/flag`, async (route) => {
+      await held;
+      await route.continue();
+    });
     await database!.pool.query('update games set white_clock_ms = 0 where id = $1', [gameId]);
+    const claim = page.waitForRequest(`**/games/${gameId}/flag`);
     await openGame(page);
+    await claim;
     await expect(page.getByTestId('white-clock')).toHaveText('0:00');
     await expect(page.getByTestId('turn-status')).toHaveText('White to move');
-    await page.locator('[data-square="e2"]').click();
-    await page.locator('[data-square="e4"]').click();
+    answerClaim?.();
     await expect(page.getByTestId('turn-status')).toHaveText('Game complete');
     await expect(page.getByText('You ran out of time. Bea won', { exact: true })).toBeVisible();
     await expect(page.getByTestId('white-clock')).toHaveText('0:00');

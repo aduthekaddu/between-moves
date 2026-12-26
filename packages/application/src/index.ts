@@ -31,9 +31,12 @@ export {
   createGameSeat,
   handleDraw,
   readGamePosition,
+  readGameStatus,
+  readHeadToHead,
   readMoveShelf,
   readOpenSeats,
   resignGame,
+  claimFlag,
   submitMove,
 } from './games';
 export {

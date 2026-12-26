@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
-import type { NightRailSnapshotResponse } from '@between-moves/contracts';
+import type {
+  HouseChatSnapshotResponse,
+  NightRailSnapshotResponse,
+} from '@between-moves/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -68,8 +71,24 @@ const identity = {
 };
 
 afterEach(() => {
+  streams.length = 0;
   vi.unstubAllGlobals();
 });
+
+const streams: FakeEventSource[] = [];
+class FakeEventSource {
+  onopen: (() => void) | null = null;
+  onmessage: ((event: MessageEvent<string>) => void) | null = null;
+  closed = false;
+  constructor(readonly url: string) {
+    streams.push(this);
+  }
+  addEventListener() {}
+  removeEventListener() {}
+  close() {
+    this.closed = true;
+  }
+}
 
 describe('Night rail view', () => {
   it('[BM-038] renders durable boards and results before realtime attaches', () => {
@@ -112,20 +131,6 @@ describe('Night rail view', () => {
   });
 
   it('[BM-038] [BM-039] opens one live stream on mount and closes it and leaves on unmount', async () => {
-    const streams: FakeEventSource[] = [];
-    class FakeEventSource {
-      onopen: (() => void) | null = null;
-      onmessage: ((event: MessageEvent<string>) => void) | null = null;
-      closed = false;
-      constructor(readonly url: string) {
-        streams.push(this);
-      }
-      addEventListener() {}
-      removeEventListener() {}
-      close() {
-        this.closed = true;
-      }
-    }
     const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) =>
       url.endsWith('/realtime-token')
         ? Response.json(identity)
@@ -164,6 +169,145 @@ describe('Night rail view', () => {
     expect(lastUrl).toBe(presencePath);
     expect(lastInit).toMatchObject({ method: 'POST', keepalive: true });
     expect(JSON.parse(String(lastInit?.body))).toMatchObject({ kind: 'leave' });
+  });
+
+  it.each([
+    ['opens no stream for an ended Night with no board in play', [], 0],
+    ['follows the boards still in play after a Night ends', snapshot.activeBoards, 1],
+  ])('[BM-038] %s (#174)', async (_case, activeBoards, opened) => {
+    const fetchMock = vi.fn(async () => Response.json({ presence: [], presenceCount: 0 }));
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('fetch', fetchMock);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const root = createRoot(document.createElement('div'));
+    const ended = { ...snapshot, state: 'ended' as const, activeBoards };
+
+    await act(async () =>
+      root.render(<NightRailView houseId={snapshot.houseId} initial={ended} />),
+    );
+    expect(streams).toHaveLength(opened);
+    if (opened === 0) expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
+  it('[BM-038] closes the stream when the Night ends with no board in play (#174)', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ presence: [], presenceCount: 0 })),
+    );
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <NightRailView houseId={snapshot.houseId} initial={{ ...snapshot, activeBoards: [] }} />,
+      ),
+    );
+    await act(async () => streams[0]?.onopen?.());
+    expect(container.textContent).toContain('Live updates are on.');
+
+    const ended = {
+      name: 'night.ended',
+      sequence: '2',
+      data: { aggregateId: snapshot.nightId, at: '2026-09-04T16:00:00.000Z' },
+    };
+    await act(async () =>
+      streams[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify(ended) })),
+    );
+    expect(container.textContent).toContain('Ended');
+    expect(container.textContent).not.toContain('Live updates are on.');
+    expect(streams.map((stream) => stream.closed)).toEqual([true]);
+    await act(async () => root.unmount());
+  });
+
+  const chat: HouseChatSnapshotResponse = {
+    houseId: snapshot.houseId,
+    nightId: snapshot.nightId,
+    chatSequence: '4',
+    currentMembershipId: '01941f29-7c00-7000-8000-000000000621',
+    canModerate: false,
+    messages: [
+      {
+        id: '01941f29-7c00-7000-8000-000000000501',
+        membershipId: '01941f29-7c00-7000-8000-000000000623',
+        authorDisplayName: 'Bea',
+        body: 'See you Thursday',
+        sequence: '4',
+        createdAt: '2026-09-04T15:59:00.000Z',
+      },
+    ],
+  };
+
+  it('[BM-040] shows the last message when the Night ends before its event arrives (#174)', async () => {
+    const last = {
+      ...chat.messages[0]!,
+      id: chat.currentMembershipId,
+      body: 'Good games',
+      sequence: '5',
+    };
+    let saved = chat;
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        Response.json(url.includes('/chat') ? saved : { presence: [], presenceCount: 0 }),
+      ),
+    );
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <NightRailView
+          houseId={snapshot.houseId}
+          initial={{ ...snapshot, activeBoards: [] }}
+          initialChat={chat}
+        />,
+      ),
+    );
+    await act(async () => streams[0]?.onopen?.());
+
+    saved = { ...chat, chatSequence: '5', messages: [...chat.messages, last] };
+    const ended = {
+      name: 'night.ended',
+      sequence: '2',
+      data: { aggregateId: snapshot.nightId, at: '2026-09-04T16:00:00.000Z' },
+    };
+    await act(async () =>
+      streams[0]?.onmessage?.(new MessageEvent('message', { data: JSON.stringify(ended) })),
+    );
+    expect(streams.map((stream) => stream.closed)).toEqual([true]);
+    expect(container.textContent).toContain('Good games');
+    await act(async () => root.unmount());
+  });
+
+  it('[BM-040] drops a removed message when the reader comes back to an ended Night (#174)', async () => {
+    const read = vi.fn(async () => Response.json({ ...chat, chatSequence: '5', messages: [] }));
+    vi.stubGlobal('fetch', read);
+    vi.stubGlobal('EventSource', FakeEventSource);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <NightRailView
+          houseId={snapshot.houseId}
+          initial={{ ...snapshot, state: 'ended', activeBoards: [] }}
+          initialChat={chat}
+        />,
+      ),
+    );
+    expect(streams).toEqual([]);
+    expect(container.textContent).toContain('See you Thursday');
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(read).toHaveBeenCalledOnce();
+    expect(container.textContent).not.toContain('See you Thursday');
+
+    await act(async () => root.unmount());
+    window.dispatchEvent(new Event('focus'));
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it('[BM-039] keeps live presence when a rail repair from a stopped stream lands after a restart', async () => {
