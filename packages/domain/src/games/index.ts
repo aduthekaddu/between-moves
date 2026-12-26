@@ -25,6 +25,7 @@ export type {
   GameLifecycleResult,
   PendingDrawOffer,
   ResignGameRequest,
+  ClaimFlagRequest,
 } from './complete';
 export { nextMoveDueAt } from './deadlines';
 export type {

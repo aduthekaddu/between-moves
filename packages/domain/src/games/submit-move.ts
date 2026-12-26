@@ -68,8 +68,8 @@ export interface FlagFallResult {
     readonly blackMs: number;
     readonly turnStartedAt: null;
   };
-  readonly completedNow: true;
-  readonly replayed: false;
+  readonly completedNow: boolean;
+  readonly replayed: boolean;
 }
 
 export type SubmitMoveResult = AcceptedSubmitMoveResult | FlagFallResult;

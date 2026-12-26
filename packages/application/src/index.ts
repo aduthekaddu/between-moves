@@ -34,6 +34,7 @@ export {
   readMoveShelf,
   readOpenSeats,
   resignGame,
+  claimFlag,
   submitMove,
 } from './games';
 export {

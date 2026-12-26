@@ -37,8 +37,11 @@ async function finish(
   context: AuthorizationContext,
   input: GameCompletionInput,
   game: LockedGameRow,
-  requestedResult: CompletedGameResult,
-  requestedReason: 'resign' | 'agreement',
+  /** `null` ends the Game only when the running clock is out of time. */
+  requested: {
+    readonly result: CompletedGameResult;
+    readonly reason: 'resign' | 'agreement';
+  } | null,
 ): Promise<GameLifecycleResult> {
   const turn = side(game.side_to_move);
   let clock = null;
@@ -57,10 +60,11 @@ async function finish(
       false,
     );
   }
-  const result = clock?.flagged
-    ? flagResult(text(game.current_fen, 'current FEN'), turn)
-    : requestedResult;
-  const reason = clock?.flagged ? 'flag' : requestedReason;
+  const ending = clock?.flagged
+    ? { result: flagResult(text(game.current_fen, 'current FEN'), turn), reason: 'flag' as const }
+    : requested;
+  if (ending === null) throw new DomainError('conflict', 'The clock still has time');
+  const { result, reason } = ending;
   const nextVersion = integer(game.version, 'version') + 1;
   const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
   const { sequence, completedAt } = await allocateGameCompletionSequence(
@@ -126,15 +130,28 @@ async function resignInTransaction(
   if (repeated !== null) return repeated;
   if (game.state !== 'active') throw new DomainError('conflict', 'Game is not active');
   const ply = integer(game.current_ply, 'current ply');
-  const outcome = await finish(
-    client,
-    context,
-    input,
-    game,
-    seats.actor === seats.white ? 'black_win' : 'white_win',
-    'resign',
-  );
+  const outcome = await finish(client, context, input, game, {
+    result: seats.actor === seats.white ? 'black_win' : 'white_win',
+    reason: 'resign',
+  });
   await recordCommand(client, context, input, seats.actor, 'resign', ply, outcome);
+  return outcome;
+}
+
+/** [BM-041] Either seated Member can report a flag; the server clock decides. */
+async function claimFlagInTransaction(
+  client: PoolClient,
+  context: AuthorizationContext,
+  input: GameCompletionInput,
+): Promise<GameLifecycleResult> {
+  const game = await loadGame(client, context, input.gameId);
+  const seats = seated(game);
+  const repeated = await replayCommand(client, context, input, 'flag', game);
+  if (repeated !== null) return repeated;
+  if (game.state !== 'active') throw new DomainError('conflict', 'Game is not active');
+  const ply = integer(game.current_ply, 'current ply');
+  const outcome = await finish(client, context, input, game, null);
+  await recordCommand(client, context, input, seats.actor, 'flag', ply, outcome);
   return outcome;
 }
 
@@ -286,7 +303,10 @@ async function acceptDraw(
   if (offerer === actor || actor !== currentActor) {
     throw new AuthorizationDeniedError('Only the opponent may accept a draw offer');
   }
-  const outcome = await finish(client, context, input, game, 'draw', 'agreement');
+  const outcome = await finish(client, context, input, game, {
+    result: 'draw',
+    reason: 'agreement',
+  });
   await recordCommand(client, context, input, actor, 'draw_accept', ply, outcome);
   return outcome;
 }
@@ -338,12 +358,19 @@ function transactionError(error: unknown): unknown {
   return error;
 }
 
-/** Atomic resignation/draw persistence with completion outbox events. */
+/** Atomic resignation, draw and flag persistence with completion outbox events. */
 export class PgGameCompletionRepository implements GameCompletionRepository {
   constructor(private readonly database: Pool) {}
 
   resign(context: AuthorizationContext, input: GameCompletionInput): Promise<GameLifecycleResult> {
     return this.transaction((client) => resignInTransaction(client, context, input));
+  }
+
+  claimFlag(
+    context: AuthorizationContext,
+    input: GameCompletionInput,
+  ): Promise<GameLifecycleResult> {
+    return this.transaction((client) => claimFlagInTransaction(client, context, input));
   }
 
   draw(context: AuthorizationContext, input: DrawGameInput): Promise<GameLifecycleResult> {

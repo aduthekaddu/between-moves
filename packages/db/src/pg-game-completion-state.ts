@@ -10,7 +10,7 @@ import {
 } from '@between-moves/domain';
 import type { PoolClient, QueryResultRow } from 'pg';
 
-export type LifecycleAction = 'resign' | 'draw_offer' | 'draw_accept' | 'draw_decline';
+export type LifecycleAction = 'resign' | 'draw_offer' | 'draw_accept' | 'draw_decline' | 'flag';
 
 export interface LockedGameRow extends QueryResultRow {
   readonly actor_membership_id: unknown;
@@ -68,7 +68,7 @@ export function side(value: unknown): SideToMove {
   return value;
 }
 
-function gameResult(value: unknown): CompletedGameResult | null {
+export function gameResult(value: unknown): CompletedGameResult | null {
   if (value === null) return null;
   if (value === 'white_win' || value === 'black_win' || value === 'draw') return value;
   throw new Error('Invalid completed Game result');
@@ -251,7 +251,10 @@ export async function recordCommand(
   actor: string,
   action: LifecycleAction,
   ply: number,
-  outcome: GameLifecycleResult,
+  outcome: Pick<
+    GameLifecycleResult,
+    'state' | 'result' | 'resultReason' | 'completedAt' | 'pendingDrawOffer'
+  >,
 ): Promise<void> {
   await client.query(
     `insert into game_lifecycle_commands

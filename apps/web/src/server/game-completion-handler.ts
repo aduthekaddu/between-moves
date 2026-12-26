@@ -1,18 +1,27 @@
-import { drawGameBodySchema, resignGameBodySchema } from '@between-moves/contracts';
+import {
+  claimFlagBodySchema,
+  drawGameBodySchema,
+  resignGameBodySchema,
+} from '@between-moves/contracts';
 import {
   AuthenticationRequiredError,
   DomainError,
   HouseAuthorizationDeniedError,
   MoveConflictError,
   type AuthenticatedViewer,
+  type ClaimFlagRequest,
   type DrawGameRequest,
   type GameLifecycleResult,
   type ResignGameRequest,
 } from '@between-moves/domain';
-import type { StructuredLogger } from '@between-moves/observability';
+import type { MoveMetricStubs, StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
 import { problemResponse as problem, readJsonBody, readRequestId } from '../kernel/request';
-import { recordGameCompleted, recordGameCompletionRejected } from './game-completion-observability';
+import {
+  recordGameCompleted,
+  recordGameCompletionRejected,
+  type GameCompletionObservation,
+} from './game-completion-observability';
 
 const MAXIMUM_BODY_BYTES = 1_024;
 const identifierSchema = z.string().uuid();
@@ -22,7 +31,9 @@ export interface GameCompletionHandlerDependencies {
   readonly requireViewer: (request: Request) => Promise<AuthenticatedViewer>;
   readonly resignGame: (request: ResignGameRequest) => Promise<GameLifecycleResult>;
   readonly handleDraw: (request: DrawGameRequest) => Promise<GameLifecycleResult>;
+  readonly claimFlag: (request: ClaimFlagRequest) => Promise<GameLifecycleResult>;
   readonly logger: StructuredLogger;
+  readonly metrics: Pick<MoveMetricStubs, 'incrementLiveFlagFall'>;
   readonly clock: { now(): Date };
 }
 
@@ -121,53 +132,44 @@ async function body(request: Request): Promise<unknown | Response> {
   return parsed.kind === 'invalid' ? validationProblem(request) : parsed.value;
 }
 
-/** [BM-028] House-scoped resignation boundary. */
-export function createResignGameHandler(dependencies: GameCompletionHandlerDependencies) {
+interface CommandScope {
+  readonly houseId: string;
+  readonly gameId: string;
+  readonly viewer: AuthenticatedViewer;
+}
+
+function createCompletionHandler<Body extends { readonly clientCommandId: string }>(
+  dependencies: GameCompletionHandlerDependencies,
+  source: GameCompletionObservation['source'],
+  schema: z.ZodType<Body>,
+  complete: (command: Body & CommandScope) => Promise<GameLifecycleResult>,
+) {
   return async (request: Request, houseId: string, gameId: string): Promise<Response> => {
     const startedAt = dependencies.clock.now();
     const authorized = await authorizeRequest(request, houseId, gameId, dependencies);
     if (authorized instanceof Response) return authorized;
     const requestBody = await body(request);
     if (requestBody instanceof Response) return requestBody;
-    const parsed = resignGameBodySchema.safeParse(requestBody);
+    const parsed = schema.safeParse(requestBody);
     if (!parsed.success) return validationProblem(request);
+    const { viewer } = authorized;
+    const observation: GameCompletionObservation = {
+      requestId: readRequestId(request),
+      viewer,
+      houseId,
+      gameId,
+      commandId: parsed.data.clientCommandId,
+      source,
+      startedAt,
+    };
     try {
-      const result = await dependencies.resignGame({
-        houseId,
-        gameId,
-        clientCommandId: parsed.data.clientCommandId,
-        viewer: authorized.viewer,
-      });
-      recordGameCompleted(
-        dependencies,
-        {
-          requestId: readRequestId(request),
-          viewer: authorized.viewer,
-          houseId,
-          gameId,
-          commandId: parsed.data.clientCommandId,
-          source: 'resign',
-          startedAt,
-        },
-        result,
-      );
+      const result = await complete({ ...parsed.data, houseId, gameId, viewer });
+      recordGameCompleted(dependencies, observation, result);
       return response(result);
     } catch (error) {
       const failure = commandError(request, error);
       if (failure !== null && error instanceof DomainError) {
-        recordGameCompletionRejected(
-          dependencies,
-          {
-            requestId: readRequestId(request),
-            viewer: authorized.viewer,
-            houseId,
-            gameId,
-            commandId: parsed.data.clientCommandId,
-            source: 'resign',
-            startedAt,
-          },
-          error,
-        );
+        recordGameCompletionRejected(dependencies, observation, error);
         return failure;
       }
       throw error;
@@ -175,57 +177,22 @@ export function createResignGameHandler(dependencies: GameCompletionHandlerDepen
   };
 }
 
+/** [BM-028] House-scoped resignation boundary. */
+export function createResignGameHandler(dependencies: GameCompletionHandlerDependencies) {
+  return createCompletionHandler(
+    dependencies,
+    'resign',
+    resignGameBodySchema,
+    dependencies.resignGame,
+  );
+}
+
 /** [BM-028] [DR-DRAW-01/02] House-scoped draw offer/acceptance boundary. */
 export function createDrawGameHandler(dependencies: GameCompletionHandlerDependencies) {
-  return async (request: Request, houseId: string, gameId: string): Promise<Response> => {
-    const startedAt = dependencies.clock.now();
-    const authorized = await authorizeRequest(request, houseId, gameId, dependencies);
-    if (authorized instanceof Response) return authorized;
-    const requestBody = await body(request);
-    if (requestBody instanceof Response) return requestBody;
-    const parsed = drawGameBodySchema.safeParse(requestBody);
-    if (!parsed.success) return validationProblem(request);
-    try {
-      const result = await dependencies.handleDraw({
-        houseId,
-        gameId,
-        action: parsed.data.action,
-        clientCommandId: parsed.data.clientCommandId,
-        viewer: authorized.viewer,
-      });
-      recordGameCompleted(
-        dependencies,
-        {
-          requestId: readRequestId(request),
-          viewer: authorized.viewer,
-          houseId,
-          gameId,
-          commandId: parsed.data.clientCommandId,
-          source: 'draw',
-          startedAt,
-        },
-        result,
-      );
-      return response(result);
-    } catch (error) {
-      const failure = commandError(request, error);
-      if (failure !== null && error instanceof DomainError) {
-        recordGameCompletionRejected(
-          dependencies,
-          {
-            requestId: readRequestId(request),
-            viewer: authorized.viewer,
-            houseId,
-            gameId,
-            commandId: parsed.data.clientCommandId,
-            source: 'draw',
-            startedAt,
-          },
-          error,
-        );
-        return failure;
-      }
-      throw error;
-    }
-  };
+  return createCompletionHandler(dependencies, 'draw', drawGameBodySchema, dependencies.handleDraw);
+}
+
+/** [BM-041] House-scoped boundary for claiming a flag. */
+export function createClaimFlagHandler(dependencies: GameCompletionHandlerDependencies) {
+  return createCompletionHandler(dependencies, 'flag', claimFlagBodySchema, dependencies.claimFlag);
 }

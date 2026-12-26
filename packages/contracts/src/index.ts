@@ -9,6 +9,7 @@ export { submitMoveBodySchema, type SubmitMoveBody } from './game-moves';
 export { gameReactionBodySchema, type GameReactionBody } from './game-reactions';
 export { gameNoteBodySchema, type GameNoteBody } from './game-notes';
 export {
+  claimFlagBodySchema,
   drawGameBodySchema,
   resignGameBodySchema,
   type DrawGameBody,

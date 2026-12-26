@@ -8,6 +8,7 @@ import {
 import type { StructuredLogger } from '@between-moves/observability';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createClaimFlagHandler,
   createDrawGameHandler,
   createResignGameHandler,
   type GameCompletionHandlerDependencies,
@@ -24,7 +25,11 @@ const viewer: AuthenticatedViewer = {
   imageUrl: null,
 };
 
-function request(path: 'resign' | 'draw', body: unknown, origin = 'https://app.example.test') {
+function request(
+  path: 'resign' | 'draw' | 'flag',
+  body: unknown,
+  origin = 'https://app.example.test',
+) {
   return new Request(`https://app.example.test/api/houses/${houseId}/games/${gameId}/${path}`, {
     method: 'POST',
     headers: { origin, 'content-type': 'application/json', 'x-request-id': 'bm-028-request' },
@@ -60,7 +65,19 @@ function dependencies(
       completedNow: false,
       replayed: false,
     })),
+    claimFlag: vi.fn(async () => ({
+      gameId,
+      houseId,
+      state: 'completed' as const,
+      result: 'white_win' as const,
+      resultReason: 'flag' as const,
+      completedAt,
+      pendingDrawOffer: null,
+      completedNow: true,
+      replayed: false,
+    })),
     logger: { log: vi.fn() } satisfies StructuredLogger,
+    metrics: { incrementLiveFlagFall: vi.fn() },
     clock: { now: vi.fn(() => completedAt) },
     ...overrides,
   };
@@ -95,6 +112,70 @@ describe('BM-028 Game completion HTTP boundaries', () => {
       durationMs: 0,
       data: { source: 'resign', result: 'black_win', resultReason: 'resign' },
     });
+  });
+
+  it('[BM-041] ends the Game on a claimed flag and refuses a claim that comes too early', async () => {
+    const claim = (deps: GameCompletionHandlerDependencies) =>
+      createClaimFlagHandler(deps)(request('flag', { clientCommandId }), houseId, gameId);
+    const deps = dependencies();
+    const accepted = await claim(deps);
+    expect(accepted.status).toBe(200);
+    await expect(accepted.json()).resolves.toMatchObject({
+      result: 'white_win',
+      resultReason: 'flag',
+    });
+    expect(deps.claimFlag).toHaveBeenCalledWith({ houseId, gameId, clientCommandId, viewer });
+
+    const refused = await claim(
+      dependencies({
+        claimFlag: vi.fn(async () => {
+          throw new DomainError('conflict', 'The clock still has time');
+        }),
+      }),
+    );
+    expect(refused.status).toBe(409);
+  });
+
+  it('[BM-041] counts a claimed flag once, when the claim ends the Game', async () => {
+    const claim = (deps: GameCompletionHandlerDependencies) =>
+      createClaimFlagHandler(deps)(request('flag', { clientCommandId }), houseId, gameId);
+    const deps = dependencies();
+    await claim(deps);
+    expect(deps.metrics.incrementLiveFlagFall).toHaveBeenCalledOnce();
+
+    const ended = await deps.claimFlag({ houseId, gameId, clientCommandId, viewer });
+    const replayed = dependencies({
+      claimFlag: vi.fn(async () => ({ ...ended, completedNow: false, replayed: true })),
+    });
+    expect((await claim(replayed)).status).toBe(200);
+    expect(replayed.metrics.incrementLiveFlagFall).not.toHaveBeenCalled();
+
+    const resigned = dependencies();
+    await createResignGameHandler(resigned)(
+      request('resign', { clientCommandId }),
+      houseId,
+      gameId,
+    );
+    expect(resigned.metrics.incrementLiveFlagFall).not.toHaveBeenCalled();
+  });
+
+  it('[BM-041] still returns the ended Game when the flag count fails', async () => {
+    const deps = dependencies({
+      metrics: {
+        incrementLiveFlagFall: vi.fn(() => {
+          throw new Error('metrics are down');
+        }),
+      },
+    });
+    const response = await createClaimFlagHandler(deps)(
+      request('flag', { clientCommandId }),
+      houseId,
+      gameId,
+    );
+    expect(response.status).toBe(200);
+    expect(deps.logger.log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'game.completed' }),
+    );
   });
 
   it('[BM-028] submits draw offers and returns the canonical pending offer', async () => {

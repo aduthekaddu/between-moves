@@ -3,6 +3,7 @@ import {
   cancelGameSeat,
   changeMembershipRole,
   changeNightPresence,
+  claimFlag,
   createAuthorizeHouseAction,
   createGameSeat,
   createInvitation,
@@ -653,6 +654,22 @@ const cases: readonly IsolationCase[] = [
           gameId: activeGameId,
           action: 'offer',
           clientCommandId: '01941f29-7c00-7000-8000-000000000979',
+          viewer: viewer(harness.world.second.member),
+        },
+        harness,
+      ),
+  },
+  {
+    id: 'game.flag',
+    name: 'Game flag claim',
+    outcome: 'denied',
+    expectedError: { code: 'not_found' },
+    run: (harness) =>
+      claimFlag(
+        {
+          houseId: harness.world.second.houseId,
+          gameId: activeGameId,
+          clientCommandId: '01941f29-7c00-7000-8000-000000000977',
           viewer: viewer(harness.world.second.member),
         },
         harness,

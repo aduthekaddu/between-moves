@@ -268,6 +268,7 @@ export type {
   SubmitMoveRequest,
   SubmitMoveResult,
   ResignGameRequest,
+  ClaimFlagRequest,
   OpenSeatListing,
   OpenSeatMember,
   OpenSeatReadRepository,
