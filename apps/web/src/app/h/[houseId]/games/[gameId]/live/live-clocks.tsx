@@ -4,15 +4,40 @@ import { useEffect, useState } from 'react';
 import type { MoveEntryPosition } from '../move-entry-wire';
 import { formatClock, remainingTime } from './countdown';
 
-/** Remounted for each server snapshot; ticks never use the client's wall clock. */
-export function LiveClocks({ position }: { readonly position: MoveEntryPosition }) {
-  const [elapsed, setElapsed] = useState(0);
+/**
+ * Milliseconds since this server snapshot arrived. It wakes when the shown second changes, never
+ * uses the client's wall clock, and sleeps while the tab is hidden or the clock is at zero.
+ */
+function useElapsed(position: MoveEntryPosition): number {
+  const [reading, setReading] = useState({ position, elapsed: 0 });
   useEffect(() => {
     if (position.state !== 'active') return;
     const receivedAt = performance.now();
-    const timer = window.setInterval(() => setElapsed(performance.now() - receivedAt), 100);
-    return () => window.clearInterval(timer);
-  }, [position.state]);
+    let timer: number | undefined;
+    const wakeAtNextSecond = (elapsed: number) => {
+      const left = remainingTime(position, elapsed)?.[position.sideToMove] ?? 0;
+      if (left > 0 && document.visibilityState === 'visible') {
+        timer = window.setTimeout(tick, left % 1000 || 1000);
+      }
+    };
+    const tick = () => {
+      window.clearTimeout(timer);
+      const elapsed = performance.now() - receivedAt;
+      setReading({ position, elapsed });
+      wakeAtNextSecond(elapsed);
+    };
+    wakeAtNextSecond(0);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [position]);
+  return reading.position === position ? reading.elapsed : 0;
+}
+
+export function LiveClocks({ position }: { readonly position: MoveEntryPosition }) {
+  const elapsed = useElapsed(position);
   const remaining = remainingTime(position, elapsed);
   if (remaining === null) return null;
   const colors =

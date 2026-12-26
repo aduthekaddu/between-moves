@@ -715,6 +715,11 @@ function settledState(state: BoardState, settle: Settle, readId: number): BoardS
   };
 }
 
+/** One version has one list of Moves, so a poll that finds nothing new keeps the list in use. */
+function keepSameMoves(shown: MoveEntryPosition, read: MoveEntryPosition): MoveEntryPosition {
+  return read.version === shown.version ? { ...read, moves: shown.moves } : read;
+}
+
 /**
  * Takes in a newer full snapshot: drops a stale selection, and slides a new arrival. A retry stays
  * until the Game moves on, because only then can the unsaved Move be out of date. When it goes, the
@@ -722,7 +727,7 @@ function settledState(state: BoardState, settle: Settle, readId: number): BoardS
  */
 function applySnapshot(state: BoardState, snapshot: MoveEntryPosition, background: boolean): Step {
   const versionMoved = snapshot.version !== knownVersion(state);
-  let next: BoardState = { ...state, snapshot };
+  let next: BoardState = { ...state, snapshot: keepSameMoves(state.snapshot, snapshot) };
   // A lead describes the Move just answered; a snapshot with another ply, or an ended Game, ends it.
   const moved =
     snapshot.currentPly !== state.snapshot.currentPly || snapshot.state !== state.snapshot.state;

@@ -42,6 +42,16 @@ function unavailable(request: Request): Response {
   return problemResponse(request, 404, 'not_found', 'Not found', 'The live Game is unavailable.');
 }
 
+function finished(request: Request): Response {
+  return problemResponse(
+    request,
+    409,
+    'conflict',
+    'Game is over',
+    'A finished Game never changes.',
+  );
+}
+
 function validIds(houseId: string, gameId: string): boolean {
   return identifier.safeParse(houseId).success && identifier.safeParse(gameId).success;
 }
@@ -88,6 +98,7 @@ export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDepende
     }
     const position = await dependencies.readPosition(request, houseId, gameId);
     if (position?.mode !== 'live') return unavailable(request);
+    if (position.state !== 'active') return finished(request);
     const issued = dependencies.issueToken({
       houseId,
       gameId,
@@ -143,6 +154,7 @@ export function createGameRealtimeStreamHandler(dependencies: GameRealtimeDepend
     }
     const position = await dependencies.readPosition(request, houseId, gameId);
     if (position?.mode !== 'live') return unavailable(request);
+    if (position.state !== 'active') return finished(request);
     const token = new URL(request.url).searchParams.get('token');
     if (token === null) {
       return problemResponse(
