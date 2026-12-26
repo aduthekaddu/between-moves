@@ -20,7 +20,7 @@ The model is `architecture/models/nudge-outbox/NudgeOutbox.tla`. It defines four
 
 ## Does the change touch the model?
 
-Synced at: the commit that last changed this file. Last confirmed: 2026-11-22, when the Nudge delivery gate replaced `PgNudgeEmailReader` (#62). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
+Synced at: the commit that last changed this file. Last confirmed: 2026-12-20, when settlement began checking the claimed attempt (#165). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
 
 ```sh
 sync=$(git log -1 --format=%H -- .claude/skills/verify-nudge-outbox/SKILL.md)
@@ -43,7 +43,7 @@ Each action in the spec has the code path beside it. A change to a file above th
 pnpm formal:check
 ```
 
-It needs Java 17 or newer on `PATH` (`mise exec java@21 -- pnpm formal:check` works) or Docker. Each config finishes inside a 1 GB heap. `NudgeOutbox.cfg` explores 175,924 states in about 5 seconds, and `NudgeOutboxLive.cfg` 43,772 states in about 16 seconds, on one TLC worker. Each bug config stops at its first counterexample within seconds and under 10,000 states.
+It needs Java 17 or newer on `PATH` (`mise exec java@21 -- pnpm formal:check` works) or Docker. `NudgeOutbox.cfg` explores 158,128 states with two workers. `NudgeOutboxLive.cfg` explores 43,772 states with one worker. Each bug config must stop at a counterexample.
 
 | Config                                        | Reader                            | Must                     |
 | --------------------------------------------- | --------------------------------- | ------------------------ |
@@ -59,7 +59,7 @@ Read every TLC result with `/statechart`. It tells a counterexample as its short
 
 Two workers for the invariants and one for liveness, plies 0 and 1, time 0 to 3 ticks, two attempts per event, one fault per run (a Resend failure, a timeout after Resend accepted, a worker crash, or a lease lost by a live worker). The first deadline is tick 2 and a reply sets the next deadline 2 ticks out. `DeadlineMoves` lets the first deadline move once by one tick at the same ply. No product code does that today; the integration test "the deadline moved at the same ply" does it by SQL.
 
-A tick is the scale of the deadlines. The lease (30 s), the retry backoff (up to 5 minutes) and the Resend timeout are shorter than a tick, so time does not pass while a worker is mid-attempt or while an event is ready to claim. A retry lands in the same tick or the next one. Only the order of the long windows matters: the 24-hour advance window and the 23-hour retry cutoff are 2 ticks, and the Resend idempotency window (24 hours) is 3 ticks, longer than the cutoff.
+A tick is the scale of the deadlines. The lease (45 s), the retry backoff (up to 5 minutes) and the Resend timeout are shorter than a tick, so time does not pass while a worker is mid-attempt or while an event is ready to claim. A retry lands in the same tick or the next one. Only the order of the long windows matters: the 24-hour advance window and the 23-hour retry cutoff are 2 ticks, and the Resend idempotency window (24 hours) is 3 ticks, longer than the cutoff.
 
 `accountActive` stands for the House, the recipient's membership and the recipient's account together, which `dueNudgesAt` checks together.
 

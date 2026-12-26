@@ -24,16 +24,16 @@ Before running a staging exercise, the pilot owner must supply these values (not
 
 ## 1. Build the six-view pilot dashboard
 
-Collect one central JSONL log stream (`PILOT_LOG_FILE`) from every web and worker instance, and configure a read-only TLS PostgreSQL connection (`PGHOST`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=require`, plus `PGPORT`/`PGPASSWORD` as required by `psql`). Keep `house_id`, `actor_id`, and `command_id` out of dashboard labels and alert payloads.
+Collect one central JSONL log stream (`PILOT_LOG_FILE`) from every web and worker instance, and configure a read-only TLS PostgreSQL connection (`PGHOST`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=require`, plus `PGPORT`/`PGPASSWORD` as required by `psql`). Keep `house_id`, `actor_id`, and `command_id` out of dashboard labels and alert payloads. Grant the read-only role `pg_read_all_stats` for an exact `db_saturation`: without it PostgreSQL hides what kind of session another role holds, and the count also includes parallel query workers.
 
-| View           | Automated source in `scripts/pilot-dashboard.mjs`                                                                          | Additional manual / external check                                          |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Move           | `game.move-accepted` (count & p95 `duration_ms`), `game.move-write-failed` (`outcome: "error"`)                            | Check `game.move-rejected` in central logs for client/rule rejection spikes |
-| Delivery       | Live DB `outbox_age_seconds`; latest `delivery.outbox-dispatch-complete` fields `outbox_retry_total`, `email_failure_rate` | Inspect failed outbox rows if retries climb                                 |
-| Realtime       | `realtime.token-issued` (28-day count); latest worker snapshot `realtime_publish_delay_ms` (p95)                           | Check realtime publish failures in worker logs                              |
-| Security       | `house.authorization-denied` (`data.cross_house: true`), `rate-limit.store-unavailable`                                    | Expect zero cross-house denials in a clean soak                             |
-| Infrastructure | Live DB `pg_stat_activity` vs `max_connections` (`db_saturation`); `db.connection-failed`                                  | Monitor `GET /healthz` externally for HTTP 200 readiness                    |
-| Product        | Five 28-day SQL rows from `ops/product-metrics.sql`                                                                        | Query `bm.closing_book.viewed` in central logs separately (excluding Owner) |
+| View           | Automated source in `scripts/pilot-dashboard.mjs`                                                                                  | Additional manual / external check                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Move           | `game.move-accepted` (count & p95 `duration_ms`), `game.move-write-failed` (`outcome: "error"`)                                    | Check `game.move-rejected` in central logs for client/rule rejection spikes |
+| Delivery       | Live DB `outbox_age_seconds`; `delivery.outbox-dispatch-complete` fields `outbox_retry_total` and `email_send_total` (28-day sums) | Inspect failed outbox rows if retries climb                                 |
+| Realtime       | `realtime.token-issued` (28-day count); `delivery.outbox-dispatch-complete` field `realtime_publish_delay_ms` (28-day p95)         | Check realtime publish failures in worker logs                              |
+| Security       | `house.authorization-denied` (`data.cross_house: true`), `rate-limit.store-unavailable`                                            | Expect zero cross-house denials in a clean soak                             |
+| Infrastructure | Client DB sessions in every database vs `max_connections` (`db_saturation`); `db.connection-failed`                                | Monitor `GET /healthz` externally for HTTP 200 readiness                    |
+| Product        | Five 28-day SQL rows from `ops/product-metrics.sql`                                                                                | Query `bm.closing_book.viewed` in central logs separately (excluding Owner) |
 
 Generate the private aggregate HTML dashboard:
 
@@ -44,7 +44,7 @@ PGHOST="<staging-host>" PGUSER="<readonly-user>" PGDATABASE="<db>" PGSSLMODE=req
 pnpm pilot:dashboard
 ```
 
-Refresh on the staging scheduler and serve the output file only to operators (`scripts/pilot-dashboard.mjs` writes it atomically with mode `0600` and includes no member or house IDs). Missing worker snapshots render as `n/a`. Each worker snapshot represents a single dispatch invocation, not a cumulative counter — never sum repeated worker snapshots across invocations.
+Refresh on the staging scheduler and serve the output file only to operators (`scripts/pilot-dashboard.mjs` writes it atomically with mode `0600` and includes no member or house IDs). Values with no log entry behind them render as `n/a`. The worker starts its counters at zero for each dispatch, so the dashboard adds up the lines in the window.
 
 ## 2. Poll alerts and test-fire each route
 
@@ -55,7 +55,7 @@ Refresh on the staging scheduler and serve the output file only to operators (`s
 | `stale_outbox`       | Live DB oldest unsent, unfailed `outbox_events` row                             | `>= 300` s      |
 | `failed_move_writes` | `PILOT_LOG_FILE` `game.move-write-failed` (`outcome: "error"`, trailing 5 min)  | `> 0`           |
 | `cross_house_authz`  | `PILOT_LOG_FILE` `house.authorization-denied` (`data.cross_house: true`, 5 min) | `> 0`           |
-| `db_saturation`      | Live DB `pg_stat_activity` / `max_connections`                                  | `>= 0.80` (80%) |
+| `db_saturation`      | Client DB sessions in every database / `max_connections`                        | `>= 0.80` (80%) |
 
 Schedule polling once per minute on staging with `ALERT_WEBHOOK_URL` (HTTPS required for non-localhost hosts), `PILOT_LOG_FILE`, and read-only `PGHOST`, `PGUSER`, `PGDATABASE`, and `PGSSLMODE=require`:
 
@@ -63,7 +63,7 @@ Schedule polling once per minute on staging with `ALERT_WEBHOOK_URL` (HTTPS requ
 pnpm pilot:alerts
 ```
 
-The poll attempts each firing signal once, even if a previous request failed. It lists failed signals and exits non-zero after the last attempt. Monitor the runner itself because it also exits non-zero when PostgreSQL or the log file is unavailable. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
+The poll attempts each firing signal once, even if a previous request failed. It lists failed signals and exits non-zero after the last attempt. Monitor the runner itself because it also exits non-zero when PostgreSQL or the log file is unavailable. A failed query prints the reason `psql` gave. Configure the receiver to deduplicate repeated `signal` values and route all four signals to the pilot on-call channel.
 
 ### Test-fire each route
 
@@ -87,7 +87,7 @@ Save the receiver acknowledgement and destination for each signal in [pilot-go-n
 Required environment variables:
 
 - `APP_ENV=staging` (`production` and any value other than `staging` or `local` are rejected)
-- `PGHOST` (explicit staging host; `localhost` and `127.0.0.1` are rejected when `APP_ENV=staging`), `PGUSER` (must be able to create the isolated database and run migrations), `PGSSLMODE=require` (plus `PGPORT`/`PGPASSWORD` as needed)
+- `PGHOST` (explicit staging host; `localhost`, `127.0.0.1` and `::1` are rejected when `APP_ENV=staging`), `PGUSER` (must be able to create the isolated database and run migrations), `PGSSLMODE=require` (plus `PGPORT`/`PGPASSWORD` as needed)
 - `BACKUP_FILE` (path to custom-format `pg_dump -Fc` backup from the approved backup process)
 - `RESTORE_DB_NAME` (must match `bm_restore_[a-z0-9_]{1,40}` and must not already exist)
 - `RESTORE_RECORD_PATH` (output JSON path; must not already exist)
@@ -101,7 +101,7 @@ Never point `RESTORE_DB_NAME` at the live application database. Keep the restore
 
 ### Local Docker rehearsal (development evidence only)
 
-To rehearse locally against a disposable container, create a custom-format backup from that container and run with `APP_ENV=local`, `PGHOST=127.0.0.1` (or `localhost` — non-local hosts are rejected when `APP_ENV=local`), `PGSSLMODE=require`, and matching `psql`/`pg_restore`/`createdb` client versions. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
+Create a custom-format backup from the disposable container. Use matching versions of `psql`, `pg_restore` and `createdb`. Set `APP_ENV=local`, `PGSSLMODE=require` and a local `PGHOST` (`127.0.0.1` or `localhost` for `pnpm db:test:up`, or `::1` for an IPv6-enabled container). For the test container from `pnpm db:test:up`, set `PGSSLROOTCERT` to its generated `server.crt` in `.test-database`. Relative paths are resolved before running migrations so the PostgreSQL tools and migrations use the same certificate. The script records `"environment": "local"`. Local runs and trial RTO numbers cannot satisfy the staging launch gate.
 
 ## 4. Read the 28-day product metrics
 
@@ -113,13 +113,13 @@ pnpm pilot:metrics
 
 It returns five aggregate rows (no House or Member IDs) over the trailing 28 days:
 
-| Metric                                 | Unit / expected range          | Meaning                                                              |
-| -------------------------------------- | ------------------------------ | -------------------------------------------------------------------- |
-| `houses_with_a_move_28d`               | Count (`0..sample_size`)       | Active Houses with at least one move (`sample_size` = active Houses) |
-| `active_member_rate_28d`               | Rate (`0..1`)                  | Active Members with a move, Night join, or chat message              |
-| `night_attendance_rate_28d`            | Rate (`0..1`)                  | Active Members who attended an ended Night                           |
-| `correspondence_move_median_hours_28d` | Hours (`>= 0`)                 | Median interval between consecutive correspondence moves             |
-| `published_puzzles_28d`                | Count (`value == sample_size`) | House Puzzles published in the trailing 28 days                      |
+| Metric                                 | Unit / expected range          | Meaning                                                                                                                                     |
+| -------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `houses_with_a_move_28d`               | Count (`0..sample_size`)       | Active Houses with at least one move (`sample_size` = active Houses)                                                                        |
+| `active_member_rate_28d`               | Rate (`0..1`)                  | Active Members with a move, Night join, or chat message                                                                                     |
+| `night_attendance_rate_28d`            | Rate (`0..1`)                  | Active Members who attended an ended Night                                                                                                  |
+| `correspondence_move_median_hours_28d` | Hours (`>= 0`)                 | Median interval between consecutive correspondence moves. The first move of a game has no interval, so the wait for an opponent is left out |
+| `published_puzzles_28d`                | Count (`value == sample_size`) | House Puzzles published in the trailing 28 days                                                                                             |
 
 Save all five values and their sample sizes. A zero sample size is not evidence of engagement.
 
