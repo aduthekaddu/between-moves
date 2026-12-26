@@ -212,6 +212,7 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const revisions = () => ({ presence: presenceRevision, rail: railRevision });
   let stream: StreamState = { kind: 'connecting' };
   let connection = 0;
+  const isCurrentConnection = (readOn: number) => stream.kind === 'open' && readOn === connection;
   const caughtUp = (part: 'rail' | 'chat', readOn: number) => {
     // A read that started before this connection opened can miss events sent in between.
     if (stream.kind !== 'open' || readOn !== connection) return;
@@ -264,7 +265,11 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     (read) => {
       if (writeRail(read.snapshot, read.atStart)) {
         caughtUp('rail', read.readOn);
-        if (isEndedEmpty(read.snapshot) && isEndedEmpty(options.readSnapshot())) {
+        if (
+          isCurrentConnection(read.readOn) &&
+          isEndedEmpty(read.snapshot) &&
+          isEndedEmpty(options.readSnapshot())
+        ) {
           options.onIdle?.();
         }
       }
@@ -299,13 +304,21 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
       return;
     }
     const atStart = revisions();
+    const readOn = connection;
     void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail)
       .then((result) => {
         if (result.outcome === 'ignored') return;
         const written = writeRail(result.snapshot, atStart);
         if (written && options.onIdle !== undefined && isEndedEmpty(options.readSnapshot())) {
-          if (result.outcome === 'repaired' && isEndedEmpty(result.snapshot)) options.onIdle();
-          else durableRail.request();
+          if (
+            result.outcome === 'repaired' &&
+            isCurrentConnection(readOn) &&
+            isEndedEmpty(result.snapshot)
+          ) {
+            options.onIdle();
+          } else {
+            durableRail.request();
+          }
         }
       })
       .catch(() => durableRail.request());

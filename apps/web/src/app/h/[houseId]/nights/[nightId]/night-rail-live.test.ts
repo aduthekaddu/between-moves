@@ -94,7 +94,13 @@ const identity: RealtimeTokenResponse = {
   presence: ada,
 };
 
-function liveSession(initialChat?: HouseChatSnapshotResponse) {
+function liveSession(
+  initialChat?: HouseChatSnapshotResponse,
+  options?: {
+    readonly initialRail?: NightRailSnapshotResponse;
+    readonly onIdle?: () => void;
+  },
+) {
   const presenceListeners = new Set<(event: MessageEvent<string>) => void>();
   const windowListeners = new Map<'pagehide' | 'pageshow', () => void>();
   const close = vi.fn();
@@ -119,7 +125,7 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
   };
   const connect = vi.fn(() => source);
   const setLive = vi.fn();
-  let snapshot = rail;
+  let snapshot = options?.initialRail ?? rail;
   let currentChat = initialChat;
   const stop = startNightRailLive({
     connect,
@@ -139,6 +145,7 @@ function liveSession(initialChat?: HouseChatSnapshotResponse) {
       currentChat = retainNewerChatSnapshot(incoming, currentChat ?? incoming);
     },
     setLive,
+    ...(options?.onIdle ? { onIdle: options.onIdle } : {}),
   });
   return {
     stop,
@@ -957,6 +964,51 @@ describe('Night rail live session', () => {
 
     expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
     expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([boardId]);
+    session.stop();
+  });
+
+  it('[BM-038] ignores a pre-reconnect empty rail read for onIdle until the reconnect read lands', async () => {
+    const onIdle = vi.fn();
+    const session = liveSession(undefined, {
+      initialRail: { ...rail, activeBoards: [] },
+      onIdle,
+    });
+    const staleEmpty: NightRailSnapshotResponse = {
+      ...rail,
+      state: 'ended',
+      nightSequence: '2',
+      endedAt: '2026-09-04T16:00:00.000Z',
+      activeBoards: [],
+    };
+    const withDelayedBoard: NightRailSnapshotResponse = {
+      ...staleEmpty,
+      activeBoards: [newBoard],
+    };
+    const firstCheck = pending<NightRailSnapshotResponse>();
+    const reopenCheck = pending<NightRailSnapshotResponse>();
+    session.requests.refetchRail
+      .mockImplementationOnce(() => firstCheck.promise)
+      .mockImplementationOnce(() => reopenCheck.promise);
+
+    session.open();
+    session.event('night.ended', rail.nightId, '2', { at: '2026-09-04T16:00:00.000Z' });
+    await settle();
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(1);
+
+    // Reconnect happens while firstCheck is still pending, queueing reopenCheck for connection 2.
+    session.interrupt();
+    session.open();
+    firstCheck.resolve(staleEmpty);
+    await settle();
+
+    expect(onIdle).not.toHaveBeenCalled();
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+
+    reopenCheck.resolve(withDelayedBoard);
+    await settle();
+
+    expect(onIdle).not.toHaveBeenCalled();
+    expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([newBoard.gameId]);
     session.stop();
   });
 });
