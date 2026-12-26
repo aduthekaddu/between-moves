@@ -50,8 +50,8 @@ export function InvitePanel({
   const [created, setCreated] = useState<CreatedInvitation | null>(null);
   const [copied, setCopied] = useState(false);
   const linkField = useRef<HTMLInputElement>(null);
-  // one key per intended invitation, so a double click or a retry after a lost reply is safe
-  const idempotencyKey = useRef(newIdempotencyKey());
+  /** The key each unsettled request was sent with, so a retry of the same details finds its result. */
+  const unsettledKeys = useRef(new Map<string, string>());
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,14 +60,18 @@ export function InvitePanel({
     setError('');
     setCopied(false);
     const trimmed = email.trim();
+    const body = kind === 'single' ? { kind, intendedEmail: trimmed } : { kind };
+    const details = JSON.stringify(body);
+    const idempotencyKey = unsettledKeys.current.get(details) ?? newIdempotencyKey();
+    unsettledKeys.current.set(details, idempotencyKey);
     const outcome = await postHouseCommand(
       `/api/houses/${encodeURIComponent(houseId)}/invitations`,
-      {
-        body: kind === 'single' ? { kind, intendedEmail: trimmed } : { kind },
-        idempotencyKey: idempotencyKey.current,
-      },
+      { body, idempotencyKey },
     );
     setPending(false);
+    // The server looks the key up only after sign-in, the rate limit and the role check, so any
+    // other answer leaves open whether an earlier try with this key created the Invitation.
+    if (outcome.ok || outcome.status === 409) unsettledKeys.current.delete(details);
     const invitation = outcome.ok ? createdInvitation(outcome.body) : null;
     if (invitation === null) {
       setError(
@@ -77,7 +81,6 @@ export function InvitePanel({
       );
       return;
     }
-    idempotencyKey.current = newIdempotencyKey();
     setCreated({
       url: new URL(
         `/invitations/${encodeURIComponent(invitation.token)}`,

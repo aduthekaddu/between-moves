@@ -11,10 +11,11 @@ set -euo pipefail
 
 container="${TEST_DATABASE_CONTAINER:-between-moves-test-db}"
 port="${TEST_DATABASE_PORT:-55432}"
-image='postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74'
-# GitHub-hosted runners can hit Docker Hub's failed-login limit. Pull the same image from ECR there.
+image='library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74'
+registries=(docker.io)
+# GitHub-hosted runners share addresses, so either registry can refuse a pull with a rate limit.
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-  image="public.ecr.aws/docker/library/$image"
+  registries=(public.ecr.aws/docker docker.io)
 fi
 database='between_moves_test'
 runtime_role='between_moves_app'
@@ -66,9 +67,17 @@ if ! openssl req -new -x509 -nodes -days 2 -subj '/CN=localhost' \
   exit 1
 fi
 
+# The digest pins the same image in every registry. `docker run` pulls once more if they all refuse.
+for registry in "${registries[@]}"; do
+  if docker image inspect "$registry/$image" >/dev/null 2>&1 ||
+    docker pull -q "$registry/$image" >/dev/null; then
+    break
+  fi
+done
+
 docker run -d --name "$container" -p "127.0.0.1:$port:5432" \
   -e POSTGRES_DB="$database" -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$admin_password" \
-  "$image" >/dev/null
+  "$registry/$image" >/dev/null
 # The image's init script runs a temporary server on the socket only, so a TCP check waits for the real one.
 wait_until_ready
 

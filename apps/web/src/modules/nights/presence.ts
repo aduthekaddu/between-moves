@@ -22,6 +22,7 @@ import { createHouseAuthorizationDenialRecorder } from '../../server/house-autho
 import { getLogger } from '../../server/logger';
 import type { NightPresenceHandlerDependencies } from '../../server/night-presence-handler';
 import { getPresenceRateLimit, getRealtimeMetrics } from '../../server/rate-limit';
+import { RealtimeSubscribers } from '../../server/realtime-subscribers';
 import { requireViewer } from '../../server/viewer';
 
 export type NightPresenceListener = (snapshot: NightPresenceSnapshot) => void;
@@ -47,7 +48,7 @@ function publicIdentity(entry: NightPresenceEntry): SignedRealtimePresence {
 export class EphemeralNightPresenceStore implements NightPresenceStore {
   /** Entries are token leases, so closing one of several tabs does not remove the Member. */
   private readonly entries = new Map<string, Map<string, NightPresenceEntry>>();
-  private readonly listeners = new Map<string, Set<NightPresenceListener>>();
+  private readonly listeners = new RealtimeSubscribers<NightPresenceSnapshot>();
 
   private snapshot(
     scopeKey: string,
@@ -81,10 +82,6 @@ export class EphemeralNightPresenceStore implements NightPresenceStore {
     return { snapshot: { members }, pruned };
   }
 
-  private publish(scopeKey: string, snapshot: NightPresenceSnapshot): void {
-    for (const listener of this.listeners.get(scopeKey) ?? []) listener(snapshot);
-  }
-
   async read(
     context: AuthorizationContext,
     nightId: string,
@@ -92,7 +89,7 @@ export class EphemeralNightPresenceStore implements NightPresenceStore {
   ): Promise<NightPresenceSnapshot> {
     const scopeKey = key(context.houseId, nightId);
     const result = this.snapshot(scopeKey, at);
-    if (result.pruned) this.publish(scopeKey, result.snapshot);
+    if (result.pruned) this.listeners.publish(scopeKey, result.snapshot);
     return result.snapshot;
   }
 
@@ -114,7 +111,7 @@ export class EphemeralNightPresenceStore implements NightPresenceStore {
     scoped.set(entry.leaseId, entry);
     this.entries.set(scopeKey, scoped);
     const result = this.snapshot(scopeKey, at);
-    if (!unchanged || result.pruned) this.publish(scopeKey, result.snapshot);
+    if (!unchanged || result.pruned) this.listeners.publish(scopeKey, result.snapshot);
     return result.snapshot;
   }
 
@@ -134,26 +131,20 @@ export class EphemeralNightPresenceStore implements NightPresenceStore {
     const changed = scoped?.delete(lease.leaseId) ?? false;
     if (scoped?.size === 0) this.entries.delete(scopeKey);
     const result = this.snapshot(scopeKey, at).snapshot;
-    if (changed) this.publish(scopeKey, result);
+    if (changed) this.listeners.publish(scopeKey, result);
     return result;
   }
 
   async readPublic(houseId: string, nightId: string, at: Date): Promise<NightPresenceSnapshot> {
     const scopeKey = key(houseId, nightId);
     const result = this.snapshot(scopeKey, at);
-    if (result.pruned) this.publish(scopeKey, result.snapshot);
+    if (result.pruned) this.listeners.publish(scopeKey, result.snapshot);
     return result.snapshot;
   }
 
   subscribe(houseId: string, nightId: string, listener: NightPresenceListener): () => void {
     const scopeKey = key(houseId, nightId);
-    const scoped = this.listeners.get(scopeKey) ?? new Set<NightPresenceListener>();
-    scoped.add(listener);
-    this.listeners.set(scopeKey, scoped);
-    return () => {
-      scoped.delete(listener);
-      if (scoped.size === 0) this.listeners.delete(scopeKey);
-    };
+    return this.listeners.subscribe(scopeKey, listener);
   }
 }
 

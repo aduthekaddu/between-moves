@@ -323,9 +323,9 @@ export default function HomePage() {
                 years old. Their first names still fit.
               </p>
             </div>
-            <ol className="lp-cast" data-reveal>
+            <ol className="lp-cast" data-reveal data-loops>
               {CAST.map((piece) => (
-                <li key={piece.kind} className="lp-cast__card" data-piece={piece.kind}>
+                <li key={piece.kind} className="lp-cast__card" data-cast={piece.kind}>
                   <div
                     className="lp-turntable"
                     role="img"

@@ -4,12 +4,16 @@ import localFont from 'next/font/local';
  * Landing-only subsets: each file carries just the glyphs for the word "chess" in its
  * script, so twelve scripts cost less than one photograph. Not preloaded. next/font needs
  * literal options, so each family is spelled out.
+ *
+ * The Devanagari file also draws the Sanskrit piece names. It holds only the letter shapes
+ * those words need, in weights 400 to 800: a new word needs a new cut of the full font.
+ * `script-fonts.test.ts` lists the words.
  */
 
 export const anekDevanagari = localFont({
   src: '../fonts/anek-devanagari.woff2',
   variable: '--font-deva',
-  weight: '100 800',
+  weight: '400 800',
   display: 'swap',
   preload: false,
   declarations: [{ prop: 'font-stretch', value: '75% 125%' }],
