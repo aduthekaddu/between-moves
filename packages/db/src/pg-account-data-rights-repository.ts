@@ -22,6 +22,7 @@ import {
   rollbackMembershipAdminTransaction,
 } from './pg-membership-admin-support';
 import { cancelDepartingMemberSeats } from './pg-membership-departure';
+import { readOnlySnapshot } from './read-only-snapshot';
 
 type Row = QueryResultRow & Readonly<Record<string, unknown>>;
 
@@ -70,25 +71,6 @@ function oneOf<T extends string>(value: unknown, allowed: ReadonlySet<string>, f
     throw new Error(`Invalid account ${field}`);
   }
   return value as T;
-}
-
-/** Run reads in one repeatable-read, read-only transaction so they share a snapshot. */
-async function readOnlySnapshot<T>(
-  database: Pool,
-  operation: (client: PoolClient) => Promise<T>,
-): Promise<T> {
-  const client = await database.connect();
-  try {
-    await client.query('begin isolation level repeatable read read only');
-    const result = await operation(client);
-    await client.query('commit');
-    return result;
-  } catch (error) {
-    await client.query('rollback').catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 /** Run one query for rows authored through any of the person's memberships. */

@@ -23,6 +23,10 @@ import {
   createInvitationRateLimit,
   type InvitationRateLimit,
 } from '../kernel/invitation-rate-limit';
+import {
+  createCompletionRateLimit,
+  type CompletionRateLimit,
+} from '../kernel/completion-rate-limit';
 import { createMoveRateLimit, type MoveRateLimit } from '../kernel/move-rate-limit';
 import { createChatRateLimit, type ChatRateLimit } from '../kernel/chat-rate-limit';
 import { createNoteRateLimit, type NoteRateLimit } from '../kernel/note-rate-limit';
@@ -44,6 +48,7 @@ const globalRateLimit = globalThis as typeof globalThis & {
   betweenMovesRecoveryRateLimit?: EmailRateLimit;
   betweenMovesInvitationRateLimit?: InvitationRateLimit;
   betweenMovesMoveRateLimit?: MoveRateLimit;
+  betweenMovesCompletionRateLimit?: CompletionRateLimit;
   betweenMovesMoveMetrics?: ReturnType<typeof createMoveMetricStubs>;
   betweenMovesNoteRateLimit?: NoteRateLimit;
   betweenMovesNoteMetrics?: ReturnType<typeof createNoteMetricStubs>;
@@ -64,9 +69,9 @@ export function getRateLimitMetrics(): ReturnType<typeof createRateLimitMetricSt
   return globalRateLimit.betweenMovesRateLimitMetrics;
 }
 
-function recordRateLimitHit(surface: SecurityRateLimitSurface, legacy: () => void): void {
+function recordRateLimitHit(surface: SecurityRateLimitSurface, legacy?: () => void): void {
   try {
-    legacy();
+    legacy?.();
   } catch {
     // A metric failure must never replace a rate-limit denial.
   }
@@ -117,7 +122,7 @@ function authRateLimitDependencies(): AuthRateLimitDependencies {
 function accountRateLimit(
   create: (dependencies: AccountRateLimitDependencies) => AccountRateLimit,
   surface: SecurityRateLimitSurface,
-  incrementRateLimitHit: () => void,
+  incrementRateLimitHit?: () => void,
 ): AccountRateLimit {
   return create({
     primary: createSharedRateLimiter(getConfig()),
@@ -167,6 +172,15 @@ export function getMoveRateLimit(): MoveRateLimit {
     getMoveMetrics().incrementRateLimitHit(),
   );
   return globalRateLimit.betweenMovesMoveRateLimit;
+}
+
+/** [BM-028] Composition root for the limit that resign, draw and flag commands share. */
+export function getCompletionRateLimit(): CompletionRateLimit {
+  globalRateLimit.betweenMovesCompletionRateLimit ??= accountRateLimit(
+    createCompletionRateLimit,
+    'game-completion',
+  );
+  return globalRateLimit.betweenMovesCompletionRateLimit;
 }
 
 export function getReactionMetrics(): ReturnType<typeof createReactionMetricStubs> {

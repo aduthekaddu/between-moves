@@ -40,9 +40,10 @@ export interface ClaimOutboxBatch {
 /** DR-DELIV-01 persistence port for lease-based at-least-once dispatch. */
 export interface OutboxRepository {
   claimBatch(request: ClaimOutboxBatch): Promise<readonly ClaimedOutboxEvent[]>;
-  markSent(eventId: string, sentAt: Date): Promise<void>;
-  releaseForRetry(eventId: string, availableAt: Date, error: string): Promise<void>;
-  markFailed(eventId: string, failedAt: Date, error: string): Promise<void>;
+  /** A settlement returns false when the claim no longer matches the pending row. */
+  markSent(event: ClaimedOutboxEvent, sentAt: Date): Promise<boolean>;
+  releaseForRetry(event: ClaimedOutboxEvent, availableAt: Date, error: string): Promise<boolean>;
+  markFailed(event: ClaimedOutboxEvent, failedAt: Date, error: string): Promise<boolean>;
   oldestUnsentCreatedAt(): Promise<Date | null>;
 }
 

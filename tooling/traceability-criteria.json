@@ -41,12 +41,13 @@
   },
   {
     "id": "BM-051:AC-2",
-    "criterion": "Moves, chat, reactions, and invitations return non-disclosing 429 responses with Retry-After after their thresholds.",
+    "criterion": "Moves, game completions, chat, reactions, and invitations return non-disclosing 429 responses with Retry-After after their thresholds.",
     "requires": ["429", "retry-after", "not:userId"],
     "implementation": [
       "apps/web/src/server/rate-limit.ts",
       "apps/web/src/kernel/invitation-rate-limit.ts",
       "apps/web/src/server/submit-move-handler.ts",
+      "apps/web/src/server/game-completion-handler.ts",
       "apps/web/src/server/house-chat-handler.ts",
       "apps/web/src/server/game-reaction-handler.ts",
       "apps/web/src/app/api/houses/[houseId]/invitations/handler.ts",
@@ -61,6 +62,10 @@
       },
       {
         "path": "apps/web/src/server/submit-move-handler.test.ts",
+        "asserts": ["429", "retry-after", "rate_limited", "not:userId"]
+      },
+      {
+        "path": "apps/web/src/server/game-completion-handler.test.ts",
         "asserts": ["429", "retry-after", "rate_limited", "not:userId"]
       },
       {

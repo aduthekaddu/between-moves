@@ -112,7 +112,9 @@ describe('Realtime publish HTTP seam', () => {
       }),
       {
         serverKey,
-        database: { query: vi.fn(async () => ({ rows: [{ night_id: null }] })) } as unknown as Pool,
+        database: {
+          query: vi.fn(async () => ({ rows: [{ mode: 'live', night_id: null }] })),
+        } as unknown as Pool,
         fanout,
       },
     );
@@ -143,7 +145,7 @@ describe('Realtime publish HTTP seam', () => {
       {
         serverKey,
         database: {
-          query: vi.fn(async () => ({ rows: [{ night_id: nightId }] })),
+          query: vi.fn(async () => ({ rows: [{ mode: 'live', night_id: nightId }] })),
         } as unknown as Pool,
         fanout,
       },
@@ -151,5 +153,30 @@ describe('Realtime publish HTTP seam', () => {
     expect(response.status).toBe(204);
     expect(gameListener).toHaveBeenCalledWith(drawEnvelope);
     expect(railListener).toHaveBeenCalledWith(drawEnvelope);
+  });
+
+  it('acknowledges a correspondence event without publishing or caching its ID', async () => {
+    const game = { ...envelope, name: 'game.completed' };
+    const body = JSON.stringify(game);
+    const fanout = new RealtimeNightFanout();
+    const listener = vi.fn();
+    fanout.subscribeGame(game.channel, listener);
+    const response = await handleRealtimePublish(
+      new Request('https://app.example.test/api/internal/realtime/publish', {
+        method: 'POST',
+        headers: { 'x-realtime-signature': signRealtimePublish(serverKey, body) },
+        body,
+      }),
+      {
+        serverKey,
+        fanout,
+        database: {
+          query: vi.fn(async () => ({ rows: [{ mode: 'correspondence', night_id: null }] })),
+        } as unknown as Pool,
+      },
+    );
+    expect(response.status).toBe(204);
+    expect(listener).not.toHaveBeenCalled();
+    expect(fanout.publish(null, game)).toBe('published');
   });
 });

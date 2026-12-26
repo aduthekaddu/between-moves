@@ -12,6 +12,7 @@ import {
   type SideToMove,
 } from '@between-moves/domain';
 import type { Pool, QueryResultRow } from 'pg';
+import { readOnlySnapshot } from './read-only-snapshot';
 
 interface NightRailRow extends QueryResultRow {
   readonly house_id: unknown;
@@ -140,8 +141,9 @@ export class PgNightRailRepository implements NightRailRepository {
   constructor(private readonly database: Pool) {}
 
   async read(context: AuthorizationContext, nightId: string): Promise<NightRailSnapshot | null> {
-    const night = await this.database.query<NightRailRow>(
-      `select n.house_id::text as house_id, n.id::text as night_id, n.season_id::text as season_id,
+    return readOnlySnapshot(this.database, async (client) => {
+      const night = await client.query<NightRailRow>(
+        `select n.house_id::text as house_id, n.id::text as night_id, n.season_id::text as season_id,
               n.scheduled_start, n.scheduled_end, n.state, n.started_at, n.ended_at
          from house_nights n
          join seasons s
@@ -153,13 +155,12 @@ export class PgNightRailRepository implements NightRailRepository {
           and m.user_id = $3
           and m.status = 'active'
         where n.id = $1 and n.house_id = $2 and n.state <> 'cancelled'`,
-      [nightId, context.houseId, context.viewerId],
-    );
-    const row = night.rows[0];
-    if (row === undefined) return null;
+        [nightId, context.houseId, context.viewerId],
+      );
+      const row = night.rows[0];
+      if (row === undefined) return null;
 
-    const [boards, results] = await Promise.all([
-      this.database.query<RailGameRow>(
+      const boards = await client.query<RailGameRow>(
         `select g.id::text as game_id, g.outbox_sequence::text as sequence, g.current_fen,
                 g.current_ply, g.side_to_move, last_move.san as last_san,
                 ${gamePlayerColumns}
@@ -175,8 +176,8 @@ export class PgNightRailRepository implements NightRailRepository {
           where g.house_id = $1 and g.night_id = $2 and g.state = 'active'
           order by g.created_at, g.id`,
         [context.houseId, nightId],
-      ),
-      this.database.query<RailGameRow>(
+      );
+      const results = await client.query<RailGameRow>(
         `select g.id::text as game_id, g.outbox_sequence::text as sequence, g.current_fen,
                 g.current_ply, g.side_to_move, g.result, g.result_reason, g.completed_at,
                 ${gamePlayerColumns}
@@ -186,24 +187,24 @@ export class PgNightRailRepository implements NightRailRepository {
           order by g.completed_at desc, g.id desc
           limit $3`,
         [context.houseId, nightId, RAIL_RECENT_RESULT_LIMIT],
-      ),
-    ]);
+      );
 
-    const state = nightState(row.state);
-    return {
-      houseId: text(row.house_id, 'House id'),
-      nightId: text(row.night_id, 'Night id'),
-      seasonId: text(row.season_id, 'Season id'),
-      state,
-      scheduledStart: date(row.scheduled_start, 'scheduled start'),
-      scheduledEnd: date(row.scheduled_end, 'scheduled end'),
-      startedAt: nullableDate(row.started_at, 'started at'),
-      endedAt: nullableDate(row.ended_at, 'ended at'),
-      nightSequence: nightSequenceForState(state),
-      presence: [],
-      presenceCount: 0,
-      activeBoards: boards.rows.map(board),
-      recentResults: results.rows.map(completed),
-    };
+      const state = nightState(row.state);
+      return {
+        houseId: text(row.house_id, 'House id'),
+        nightId: text(row.night_id, 'Night id'),
+        seasonId: text(row.season_id, 'Season id'),
+        state,
+        scheduledStart: date(row.scheduled_start, 'scheduled start'),
+        scheduledEnd: date(row.scheduled_end, 'scheduled end'),
+        startedAt: nullableDate(row.started_at, 'started at'),
+        endedAt: nullableDate(row.ended_at, 'ended at'),
+        nightSequence: nightSequenceForState(state),
+        presence: [],
+        presenceCount: 0,
+        activeBoards: boards.rows.map(board),
+        recentResults: results.rows.map(completed),
+      };
+    });
   }
 }

@@ -23,25 +23,28 @@ async function readBody(request: Request): Promise<string | null> {
   }
 }
 
-async function nightIdForEnvelope(
+async function publishScope(
   envelope: RealtimePublishEnvelope,
   database: Pool,
-): Promise<string | null> {
+): Promise<{ nightId: string | null } | null> {
   if (envelope.name === NIGHT_STARTED_TOPIC || envelope.name === NIGHT_ENDED_TOPIC) {
-    return typeof envelope.data.aggregateId === 'string' ? envelope.data.aggregateId : null;
+    return typeof envelope.data.aggregateId === 'string'
+      ? { nightId: envelope.data.aggregateId }
+      : null;
   }
   if (envelope.name === NIGHT_CHAT_POSTED_TOPIC || envelope.name === NIGHT_CHAT_DELETED_TOPIC) {
-    return typeof envelope.data.nightId === 'string' ? envelope.data.nightId : null;
+    return typeof envelope.data.nightId === 'string' ? { nightId: envelope.data.nightId } : null;
   }
   if (!isGameRealtimeTopic(envelope.name)) return null;
   const gameId = envelope.data.aggregateId;
   const houseId = envelope.data.houseId;
   if (typeof gameId !== 'string' || typeof houseId !== 'string') return null;
-  const result = await database.query<{ night_id: string | null }>(
-    `select night_id::text as night_id from games where id = $1 and house_id = $2`,
+  const result = await database.query<{ mode: string; night_id: string | null }>(
+    `select mode, night_id::text as night_id from games where id = $1 and house_id = $2`,
     [gameId, houseId],
   );
-  return result.rows[0]?.night_id ?? null;
+  const game = result.rows[0];
+  return game?.mode === 'live' ? { nightId: game.night_id } : null;
 }
 
 export interface RealtimePublishHandlerDependencies {
@@ -81,10 +84,10 @@ export async function handleRealtimePublish(
   if (!parsed.success) {
     return new Response(null, { status: 422 });
   }
-  const nightId = await nightIdForEnvelope(parsed.data, dependencies.database);
-  if (nightId === null && !isGameRealtimeTopic(parsed.data.name)) {
+  const scope = await publishScope(parsed.data, dependencies.database);
+  if (scope === null) {
     return new Response(null, { status: 204 });
   }
-  const result = dependencies.fanout.publish(nightId, parsed.data);
+  const result = dependencies.fanout.publish(scope.nightId, parsed.data);
   return new Response(null, { status: result === 'duplicate' ? 409 : 204 });
 }

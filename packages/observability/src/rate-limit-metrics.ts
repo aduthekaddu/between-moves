@@ -5,6 +5,7 @@ export type SecurityRateLimitSurface =
   | 'invitation-inspect'
   | 'invitation-redeem'
   | 'move'
+  | 'game-completion'
   | 'house-chat'
   | 'reaction'
   | 'game-note'
@@ -25,6 +26,7 @@ export function createRateLimitMetricStubs(): RateLimitMetricStubs {
     'invitation-inspect': 0,
     'invitation-redeem': 0,
     move: 0,
+    'game-completion': 0,
     'house-chat': 0,
     reaction: 0,
     'game-note': 0,
