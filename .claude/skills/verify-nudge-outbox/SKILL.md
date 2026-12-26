@@ -20,7 +20,7 @@ The model is `architecture/models/nudge-outbox/NudgeOutbox.tla`. It defines four
 
 ## Does the change touch the model?
 
-Synced at: the commit that last changed this file. Last confirmed: 2026-12-25, when a permanent Resend refusal and a malformed event began to fail on the first attempt (#165). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
+Synced at: the commit that last changed this file. Last confirmed: 2026-12-26, when Resend's 409 invalid_idempotent_request began to settle as a delivered duplicate (#224). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
 
 ```sh
 sync=$(git log -1 --format=%H -- .claude/skills/verify-nudge-outbox/SKILL.md)
