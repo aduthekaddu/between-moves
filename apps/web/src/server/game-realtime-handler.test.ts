@@ -222,4 +222,28 @@ describe('BM-043 Game subscriptions', () => {
     vi.mocked(deps.requireViewer).mockRejectedValueOnce(new AuthenticationRequiredError());
     expect((await handler(streamRequest(expired.token), houseId, gameId)).status).toBe(401);
   });
+
+  it('closes a Game stream and clears both timers on request abort', async () => {
+    vi.useFakeTimers();
+    try {
+      const deps = setup();
+      const issued = deps.issueToken({
+        houseId,
+        gameId,
+        clientId: userId,
+        displayName: 'Mira',
+        issuedAt: now,
+      });
+      const controller = new AbortController();
+      const request = new Request(streamRequest(issued.token), { signal: controller.signal });
+      const response = await createGameRealtimeStreamHandler(deps)(request, houseId, gameId);
+      const reader = response.body!.getReader();
+      await reader.read();
+      controller.abort();
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(reader.read()).resolves.toMatchObject({ done: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

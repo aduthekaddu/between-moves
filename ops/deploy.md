@@ -84,11 +84,9 @@ Verify the JSON log output `{"event":"db.migration-up","changed":[...]}` lists t
 
 ### 3. Deploy the web app (`apps/web`) to Vercel
 
-`vercel.json` configures the Vercel build:
+Set the Vercel project's **Root Directory** to `apps/web`. Include files outside that directory so the build can use the workspace lockfile and shared packages.
 
-- `installCommand`: `pnpm install --frozen-lockfile`
-- `buildCommand`: `pnpm --filter @between-moves/web build`
-- `outputDirectory`: `.next`
+`apps/web/vercel.json` selects the Next.js preset. Leave the install command, build command and output directory at their defaults. To check the build locally, run `pnpm install --frozen-lockfile` at the repository root, then run `pnpm build` inside `apps/web`. Next.js writes its output to `.next` in that directory.
 
 After deployment, verify readiness against the deployed origin:
 
@@ -119,10 +117,12 @@ TRIGGER_PROJECT_ID="proj_<id>" pnpm trigger:deploy --env staging
 
 `apps/worker/trigger.config.ts` discovers tasks under `apps/worker/src/trigger`. Confirm these tasks appear in the Trigger.dev dashboard:
 
-- `outbox-dispatcher-schedule` — runs every minute (`* * * * *`), looping 12 times at 5-second intervals (`concurrencyLimit: 1`).
+- `outbox-dispatcher-schedule` — runs every minute (`* * * * *`), polling up to 12 times with 5 seconds between polls (`concurrencyLimit: 1`).
 - `outbox-dispatcher` — event-triggered task sharing the same concurrency-1 queue.
 - `nudge-dispatcher-schedule` — runs every 15 minutes (`*/15 * * * *`, `concurrencyLimit: 1`, `maxAttempts: 3`).
-- `analysis-worker-schedule` — runs every minute (`* * * * *`), looping 12 times at 5-second intervals. While `ANALYSIS_ENABLED=false`, each call returns `disabled` before leasing a job.
+- `analysis-worker-schedule` — runs every minute (`* * * * *`), polling up to 12 times with 5 seconds between polls. With `ANALYSIS_ENABLED=false`, the worker exits before opening a database pool.
+
+The outbox and analysis schedules each reuse one database pool per run. They start work only in the first 60 seconds of the 120-second run limit. This leaves time for the last request and cleanup.
 
 `pnpm trigger:dev` attaches to Trigger.dev's Development environment only while the local process stays running.
 
