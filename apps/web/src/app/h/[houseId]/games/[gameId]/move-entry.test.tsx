@@ -5,9 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MoveEntry, UNDO_WINDOW_MS } from './move-entry';
 import type { MoveEntryPosition } from './move-entry-wire';
 import { requireFen } from './board-model';
+import { replayPositions } from './game-review';
 
 const refresh = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
+
+vi.mock('./game-review', async (original) => {
+  const actual = await original<typeof import('./game-review')>();
+  return { ...actual, replayPositions: vi.fn(actual.replayPositions) };
+});
 
 const played: string[] = [];
 vi.mock('../../../../_components/paper-sound', () => ({
@@ -245,6 +251,26 @@ describe('live move entry', () => {
     expect(container.textContent).toContain('Your move');
   });
 
+  it('reads the Game in place when the connection returns (#174)', async () => {
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    await mount(correspondence);
+    fetchMock.mockResolvedValue(
+      json({ ...correspondence, ...afterMove, mode: 'correspondence', liveClock: undefined }),
+    );
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(container.textContent).toContain('Move list (1)');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('leaves a finished Game alone when the connection returns (#174)', async () => {
+    await mount({ ...afterMove, state: 'completed', result: 'white_win' });
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(json({}, 503));
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Could not sync the Game.');
+  });
+
   it('sends a live move on the second tap and shows the accepted snapshot', async () => {
     await mount();
     fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
@@ -312,6 +338,229 @@ describe('live move entry', () => {
       ),
     );
     expect(marks()).toEqual({ check: 'e8', lastMove: ['a8', 'a1'] });
+  });
+
+  describe('when the running clock reaches zero', () => {
+    const claims = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/flag'));
+
+    const turn = () => container.querySelector('[data-testid="turn-status"]')?.textContent;
+
+    /** Answers like the server: White's minute runs on its time, and an accepted flag ends the Game. */
+    async function mountAgainstClock(
+      viewerColor: MoveEntryPosition['viewerColor'],
+      answerClaim: () => Response = () => json({ state: 'completed' }),
+      onServer: () => Partial<MoveEntryPosition> = () => ({}),
+    ) {
+      vi.useFakeTimers({ now: Date.parse('2026-09-24T12:00:00.000Z') });
+      let ended = false;
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith('/flag')) {
+          const response = answerClaim();
+          ended ||= response.ok;
+          return response;
+        }
+        return json({
+          ...initial,
+          viewerColor,
+          ...onServer(),
+          serverNow: new Date().toISOString(),
+          ...(ended ? { state: 'completed', result: 'black_win' } : {}),
+        });
+      });
+      await mount({ ...initial, viewerColor });
+    }
+    const pass = (seconds: number) => act(async () => vi.advanceTimersByTimeAsync(seconds * 1_000));
+
+    it.each(['white', 'black'] as const)(
+      '[BM-041] reports the flag once from the %s board and shows the result',
+      async (viewerColor) => {
+        await mountAgainstClock(viewerColor);
+        await pass(59);
+        expect(claims()).toHaveLength(0);
+        await pass(2);
+        expect(claims()).toHaveLength(1);
+        expect(turn()).toBe('Game complete');
+        await pass(30);
+        expect(claims()).toHaveLength(1);
+      },
+    );
+
+    it('[BM-041] reports again after the refusal delay when the server refuses', async () => {
+      const answers = [json({ code: 'game_conflict' }, 409), json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      await pass(60);
+      expect(claims()).toHaveLength(1);
+      expect(turn()).toBe('White to move');
+      await pass(1);
+      expect(claims()).toHaveLength(2);
+      expect(turn()).toBe('Game complete');
+    });
+
+    it('[BM-041] sends the same report again from a background tab after the connection drops', async () => {
+      const answers: (() => Response)[] = [
+        () => {
+          throw new TypeError('Failed to fetch');
+        },
+        () => json({ code: 'unavailable' }, 503),
+        () => json({ state: 'completed' }),
+      ];
+      await mountAgainstClock('black', () => answers.shift()!());
+      // A hidden board reads nothing, so no fresh position starts the wait again.
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      await pass(20);
+      expect(claims()).toHaveLength(3);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+      await pass(30);
+      expect(claims()).toHaveLength(3);
+    });
+
+    /** What changes on the server after this moment never reaches a hidden board by itself. */
+    const hideTab = () => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const hidden = () => document.visibilityState === 'hidden';
+
+    it('[BM-041] waits for the real clock when a background tab missed a Move', async () => {
+      const refused = () => json({ code: 'game_conflict' }, 409);
+      const answers = [refused(), json({ state: 'completed' })];
+      await mountAgainstClock(
+        'black',
+        () => answers.shift()!,
+        () => (hidden() ? afterMove : {}),
+      );
+      hideTab();
+      // White moved after two seconds, so White's minute is not the clock that runs out.
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      await pass(60);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+    });
+
+    it('[BM-041] reports on time when the missed Move leaves a few seconds', async () => {
+      const answers = [json({ code: 'game_conflict' }, 409), json({ state: 'completed' })];
+      const { liveClock } = afterMove;
+      await mountAgainstClock(
+        'black',
+        () => answers.shift()!,
+        () => (hidden() ? { ...afterMove, liveClock: { ...liveClock, blackMs: 61_000 } } : {}),
+      );
+      hideTab();
+      // White moved after two seconds, so Black's 61 seconds end 63 seconds in.
+      await pass(62);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+    });
+
+    it('[BM-041] stops asking from a background tab when the Game is already over', async () => {
+      await mountAgainstClock(
+        'black',
+        () => json({ code: 'game_conflict' }, 409),
+        () => (hidden() ? { state: 'completed', result: 'black_win' } : {}),
+      );
+      hideTab();
+      await pass(61);
+      const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/game'));
+      const before = reads().length;
+      await pass(300);
+      expect(claims()).toHaveLength(1);
+      expect(reads()).toHaveLength(before);
+    });
+
+    it('[BM-041] asks again from a background tab after the rate limit', async () => {
+      const answers = [json({ code: 'rate_limited' }, 429), json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      hideTab();
+      await pass(75);
+      expect(claims()).toHaveLength(2);
+    });
+
+    it('[BM-041] stops asking when the server says the viewer may not claim', async () => {
+      await mountAgainstClock('black', () => json({ code: 'forbidden' }, 403));
+      hideTab();
+      await pass(121);
+      expect(claims()).toHaveLength(1);
+    });
+
+    it('[BM-041] keeps the same retry backoff and command id on a visible tab after 503', async () => {
+      const answers = [json({ code: 'unavailable' }, 503), json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      // Visible 3-second polls at 63s, 66s, 69s must not cancel the 10-second backoff.
+      await pass(8);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+    });
+
+    it('[BM-041] honors Retry-After on a visible tab after 429 and reuses the command id', async () => {
+      const rateLimited = new Response(JSON.stringify({ code: 'rate_limited' }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '25' },
+      });
+      const answers = [rateLimited, json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      // Visible 3-second polls during the 25-second Retry-After window must not fire early.
+      await pass(23);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+    });
+
+    it('[BM-041] stops asking on a visible tab when the server returns 403', async () => {
+      await mountAgainstClock('black', () => json({ code: 'forbidden' }, 403));
+      await pass(90);
+      expect(claims()).toHaveLength(1);
+    });
+
+    it('[BM-041] aborts a stalled flag claim and retries with the same command id', async () => {
+      vi.useFakeTimers({ now: Date.parse('2026-09-24T12:00:00.000Z') });
+      let ended = false;
+      let attempts = 0;
+      fetchMock.mockImplementation((url: string, options?: RequestInit) => {
+        if (url.endsWith('/flag')) {
+          attempts += 1;
+          if (attempts === 1) {
+            return new Promise<Response>((_resolve, reject) => {
+              options?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              });
+            });
+          }
+          ended = true;
+          return Promise.resolve(json({ state: 'completed' }));
+        }
+        return Promise.resolve(
+          json({
+            ...initial,
+            viewerColor: 'black',
+            serverNow: new Date().toISOString(),
+            ...(ended ? { state: 'completed', result: 'black_win' } : {}),
+          }),
+        );
+      });
+      await mount({ ...initial, viewerColor: 'black' });
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      // After the 10s request timeout plus 10s retry backoff, the stalled POST retries with the same id.
+      await pass(20);
+      expect(claims()).toHaveLength(2);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+      expect(turn()).toBe('Game complete');
+    });
+
+    it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
+      await mountAgainstClock(null);
+      await pass(65);
+      expect(claims()).toHaveLength(0);
+    });
   });
 
   it('confirms flag fall from the server before ending the game', async () => {
@@ -837,6 +1086,50 @@ describe('live move entry', () => {
       const beforeOpen = readsOfTheGame();
       await act(async () => source.onopen?.());
       expect(readsOfTheGame()).toBe(beforeOpen + 1);
+    });
+
+    it('closes the stream and stops reading once the Game ends (#174)', async () => {
+      const source = await mountWithStream();
+      const ended = { ...initial, state: 'completed', result: 'black_win', version: 1 };
+      fetchMock.mockImplementation(async () => json(ended));
+      await advance(POLL_MS);
+      expect(container.textContent).toContain('Game complete');
+      expect(source.close).toHaveBeenCalledOnce();
+      const calls = fetchMock.mock.calls.length;
+      await advance(20 * 60_000);
+      expect(fetchMock).toHaveBeenCalledTimes(calls);
+      expect(FakeEventSource.instances).toHaveLength(1);
+    });
+
+    it('opens no stream and reads nothing for a Game that had already ended (#174)', async () => {
+      vi.stubGlobal('EventSource', FakeEventSource);
+      await mount({ ...afterMove, state: 'completed', result: 'white_win' });
+      await act(async () => window.dispatchEvent(new Event('focus')));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(FakeEventSource.instances).toHaveLength(0);
+    });
+
+    it('keeps the clocks and the replayed Moves when a poll finds nothing new (#174)', async () => {
+      await mountWithStream();
+      fetchMock.mockImplementation(async (url: string) =>
+        json(url.endsWith('/realtime-token') ? token : afterMove),
+      );
+      await advance(POLL_MS);
+      const clock = container.querySelector('[data-testid="black-clock"]');
+      expect(clock?.textContent).toBe('2:00');
+      vi.mocked(replayPositions).mockClear();
+
+      fetchMock.mockImplementation(async (url: string) =>
+        json(
+          url.endsWith('/realtime-token')
+            ? token
+            : { ...afterMove, serverNow: '2026-09-24T12:00:07.000Z' },
+        ),
+      );
+      await advance(POLL_MS);
+      expect(container.querySelector('[data-testid="black-clock"]')).toBe(clock);
+      expect(clock?.textContent).toBe('1:55');
+      expect(replayPositions).not.toHaveBeenCalled();
     });
 
     it('still reads on focus while the stream is open', async () => {

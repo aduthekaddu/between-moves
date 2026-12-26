@@ -6,7 +6,7 @@ import {
 } from '@between-moves/domain';
 import { fakeAuthorizationContext } from '@between-moves/domain/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { handleDraw, resignGame } from './complete';
+import { claimFlag, handleDraw, resignGame } from './complete';
 
 const houseId = '01941f29-7c00-7000-8000-000000000201';
 const gameId = '01941f29-7c00-7000-8000-000000000301';
@@ -31,6 +31,17 @@ function dependencies(repository: Partial<GameCompletionRepository> = {}) {
       state: 'completed' as const,
       result: 'black_win' as const,
       resultReason: 'resign' as const,
+      completedAt,
+      pendingDrawOffer: null,
+      completedNow: true,
+      replayed: false,
+    })),
+    claimFlag: vi.fn(async () => ({
+      gameId,
+      houseId,
+      state: 'completed' as const,
+      result: 'white_win' as const,
+      resultReason: 'flag' as const,
       completedAt,
       pendingDrawOffer: null,
       completedNow: true,
@@ -71,6 +82,26 @@ describe('BM-028 Game completion commands', () => {
       viewer,
     );
     expect(deps.completions.resign).toHaveBeenCalledWith(context, {
+      gameId,
+      clientCommandId,
+      completedAt,
+      completedEventId,
+      analysisEventId,
+    });
+  });
+
+  it('[BM-041] authorizes a flag claim and submits it with the server time', async () => {
+    const deps = dependencies();
+
+    await expect(
+      claimFlag({ houseId, gameId, clientCommandId, viewer }, deps),
+    ).resolves.toMatchObject({ result: 'white_win', resultReason: 'flag' });
+    expect(deps.authorizeHouseAction).toHaveBeenCalledWith(
+      { kind: 'create_or_join_game' },
+      houseId,
+      viewer,
+    );
+    expect(deps.completions.claimFlag).toHaveBeenCalledWith(context, {
       gameId,
       clientCommandId,
       completedAt,
