@@ -73,6 +73,7 @@ stateDiagram-v2
 The `games.state` check in `packages/db/migrations/0010_games_schema/up.sql` allows `waiting`, `active`, `completed`, and `cancelled`.
 
 - Accepting an unexpired correspondence seat — or accepting a live seat while its Night is `live` — moves the Game from `waiting` to `active` (`packages/db/src/pg-game-seat-acceptance-repository.ts`).
+- Accepting a live seat also writes `game.started` in the same transaction, as event 0 of the Game (the first Move is event 1). An open Night rail reads its boards again when that event arrives.
 - Cancelling the open seat moves a `waiting` Game to `cancelled` (`packages/db/src/pg-game-seat-cancellation-repository.ts`).
 - Resignation, an agreed draw, a clock flag, or a terminal chess move (`packages/adapters/src/chess-js-rules-adapter.ts` behind `packages/domain/src/games/rules-adapter.ts`) moves an `active` Game to `completed` (`packages/db/src/pg-game-completion-repository.ts`, `packages/db/src/pg-submit-move-repository.ts`).
 - Commands on the wrong state are rejected. Repeating a cancel leaves the Game `cancelled`, and repeating a move or completion returns the earlier result. A late seat accept expires the open seat while leaving the Game `waiting`.

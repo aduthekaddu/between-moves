@@ -5,6 +5,7 @@ import {
   compareNightRailReads,
   GAME_COMPLETED_TOPIC,
   GAME_DRAW_OFFER_CHANGED_TOPIC,
+  GAME_STARTED_TOPIC,
   GAME_MOVE_ACCEPTED_TOPIC,
   nightSequenceForState,
   type NightRailResult,
@@ -189,6 +190,19 @@ describe('Night rail snapshot application', () => {
         },
       }),
     ).toEqual({ kind: 'gap' });
+  });
+
+  it('[BM-038] asks for a durable read when a Game starts that the rail does not hold (#213)', () => {
+    const started = {
+      topic: GAME_STARTED_TOPIC,
+      aggregateId: gameId,
+      sequence: 0n,
+      payload: {},
+    };
+    expect(applyRailRealtimeEvent(snapshot({ activeBoards: [] }), started)).toEqual({
+      kind: 'gap',
+    });
+    expect(applyRailRealtimeEvent(snapshot(), started)).toEqual({ kind: 'ignored' });
   });
 
   it('[BM-038] [BM-039] applies the next Night event without changing ephemeral presence', () => {
