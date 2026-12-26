@@ -41,6 +41,9 @@ interface GameLifecycleRequest {
 
 export type ResignGameRequest = GameLifecycleRequest;
 
+/** [BM-041] A seated Member reports that the running clock is out of time. */
+export type ClaimFlagRequest = GameLifecycleRequest;
+
 /** [DR-DRAW-02] Offer, accept, or decline; the opponent answers an offer on their turn. */
 export type DrawAction = 'offer' | 'accept' | 'decline';
 
@@ -64,6 +67,11 @@ export interface DrawGameInput extends GameCompletionInput {
 
 export interface GameCompletionRepository {
   resign(context: AuthorizationContext, input: GameCompletionInput): Promise<GameLifecycleResult>;
+  /** Conflicts while the running clock still has time. */
+  claimFlag(
+    context: AuthorizationContext,
+    input: GameCompletionInput,
+  ): Promise<GameLifecycleResult>;
   draw(context: AuthorizationContext, input: DrawGameInput): Promise<GameLifecycleResult>;
 }
 

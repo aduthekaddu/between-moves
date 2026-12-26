@@ -1,5 +1,5 @@
 export { acceptGameSeat } from './accept';
-export { handleDraw, resignGame } from './complete';
+export { claimFlag, handleDraw, resignGame } from './complete';
 export { createGameSeat } from './seats';
 export { submitMove } from './submit-move';
 export { readMoveShelf } from './read-move-shelf';
