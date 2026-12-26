@@ -3,6 +3,7 @@ import { getConfig } from '../../config';
 import { getGamePosition } from './game-position';
 import { getRealtimeNightFanout } from '../../server/realtime-fanout';
 import { getRealtimeMetrics, getRealtimeTokenRateLimit } from '../../server/rate-limit';
+import { getLogger } from '../../server/logger';
 import { requireViewer } from '../../server/viewer';
 import type { GameRealtimeDependencies } from '../../server/game-realtime-handler';
 
@@ -23,6 +24,7 @@ export function gameRealtimeDependencies(): GameRealtimeDependencies {
     limitToken: getRealtimeTokenRateLimit(),
     issueToken: (input) => issuer.issueGame(input),
     fanout: getRealtimeNightFanout(),
+    logger: getLogger(),
     metrics: getRealtimeMetrics(),
     clock,
   };

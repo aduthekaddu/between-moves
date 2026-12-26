@@ -22,7 +22,7 @@ describe('[BM-052] product metrics on seeded Houses', () => {
     await database.end();
   });
 
-  it('returns bounded aggregates for recent moves using the preceding move timestamp', async () => {
+  it('times each recent move from the move before it and never counts the wait for an opponent', async () => {
     const world = await twoHousesWithMembers(database);
     const seasonId = '01941f29-7c00-7000-8000-000000000981';
     const gameId = '01941f29-7c00-7000-8000-000000000982';
@@ -34,6 +34,9 @@ describe('[BM-052] product metrics on seeded Houses', () => {
     const createdAt = new Date(Date.now() - 29 * 24 * hourMs);
     const oldMoveAt = new Date(createdAt.getTime() + 12 * hourMs);
     const recentMoveAt = new Date(createdAt.getTime() + 28 * 24 * hourMs);
+    // This Game waited 72 hours for an opponent, then White moved at once.
+    const waitedCreatedAt = new Date(Date.now() - 73 * hourMs);
+    const firstMoveAt = new Date(waitedCreatedAt.getTime() + 72 * hourMs);
     await database.query(
       `insert into seasons (id, house_id, title, state)
        values ($1, $2, 'Metrics season', 'draft'),
@@ -69,7 +72,7 @@ describe('[BM-052] product metrics on seeded Houses', () => {
         world.second.member.membershipId,
         world.second.nonOwner.membershipId,
         firstFen,
-        createdAt,
+        waitedCreatedAt,
       ],
     );
     await database.query(
@@ -77,7 +80,7 @@ describe('[BM-052] product metrics on seeded Houses', () => {
          uci, san, fen_after, client_command_id, accepted_version, server_received_at)
        values ($1, $2, $3, 1, $4, 'e2e4', 'e4', $5, $6, 1, $7),
               ($8, $2, $3, 2, $9, 'e7e5', 'e5', $10, $11, 2, $12),
-              ($13, $14, $15, 1, $16, 'e2e4', 'e4', $5, $17, 1, $7)`,
+              ($13, $14, $15, 1, $16, 'e2e4', 'e4', $5, $17, 1, $18)`,
       [
         '01941f29-7c00-7000-8000-000000000983',
         gameId,
@@ -96,6 +99,7 @@ describe('[BM-052] product metrics on seeded Houses', () => {
         world.second.houseId,
         world.second.member.membershipId,
         '01941f29-7c00-7000-8000-000000000994',
+        firstMoveAt,
       ],
     );
 
@@ -111,7 +115,7 @@ describe('[BM-052] product metrics on seeded Houses', () => {
       'night_attendance_rate_28d',
       'published_puzzles_28d',
     ]);
-    expect(metrics.houses_with_a_move_28d).toMatchObject({ value: '1', sample_size: '2' });
+    expect(metrics.houses_with_a_move_28d).toMatchObject({ value: '2', sample_size: '2' });
     expect(Number(metrics.active_member_rate_28d?.value)).toBeGreaterThan(0);
     expect(Number(metrics.active_member_rate_28d?.value)).toBeLessThanOrEqual(1);
     expect(Number(metrics.night_attendance_rate_28d?.value)).toBe(0);

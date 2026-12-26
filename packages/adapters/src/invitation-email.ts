@@ -56,7 +56,7 @@ export class ResendInvitationEmailSender implements InvitationEmailSender {
     message: InvitationEmail,
     options: { readonly idempotencyKey: string },
   ): Promise<InvitationEmailSendResult> {
-    await this.client.send(
+    return this.client.send(
       {
         to: message.email,
         subject: "You're invited to a House on Between Moves",
@@ -64,7 +64,6 @@ export class ResendInvitationEmailSender implements InvitationEmailSender {
       },
       options.idempotencyKey,
     );
-    return 'sent';
   }
 }
 

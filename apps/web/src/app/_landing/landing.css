@@ -2160,9 +2160,11 @@
   animation-play-state: paused;
 }
 
-/* sprites load, and turn, only once the mat is in view */
+/* sprites load once the mat first comes into view, and turn only while it stays there */
 .lp-cast[data-inview] .lp-turntable__strip {
   background-image: var(--sprite);
+}
+.lp-cast[data-onscreen] .lp-turntable__strip {
   animation-play-state: running;
 }
 
@@ -2199,22 +2201,22 @@
   --i: 5;
 }
 
-.lp-cast__card[data-piece='king'] {
+.lp-cast__card[data-cast='king'] {
   --sprite: url('/landing/turntable/king.webp');
 }
-.lp-cast__card[data-piece='queen'] {
+.lp-cast__card[data-cast='queen'] {
   --sprite: url('/landing/turntable/queen.webp');
 }
-.lp-cast__card[data-piece='rook'] {
+.lp-cast__card[data-cast='rook'] {
   --sprite: url('/landing/turntable/rook.webp');
 }
-.lp-cast__card[data-piece='bishop'] {
+.lp-cast__card[data-cast='bishop'] {
   --sprite: url('/landing/turntable/bishop.webp');
 }
-.lp-cast__card[data-piece='knight'] {
+.lp-cast__card[data-cast='knight'] {
   --sprite: url('/landing/turntable/knight.webp');
 }
-.lp-cast__card[data-piece='pawn'] {
+.lp-cast__card[data-cast='pawn'] {
   --sprite: url('/landing/turntable/pawn.webp');
 }
 
