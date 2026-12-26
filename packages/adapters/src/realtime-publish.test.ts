@@ -152,4 +152,39 @@ describe('Realtime publish adapter', () => {
     ).resolves.toBe('duplicate');
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  it('aborts a stalled realtime POST within ten seconds', async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    try {
+      const publisher = new HttpRealtimePublisher({
+        url: 'https://app.example.test/api/internal/realtime/publish',
+        serverKey,
+        fetch: async (_, init) => {
+          const signal = init?.signal;
+          if (!signal) throw new Error('Unbounded request');
+          return new Promise<Response>((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        },
+      });
+      const pending = publisher.publish({
+        eventId,
+        channel: 'opaque',
+        topic: GAME_MOVE_ACCEPTED_TOPIC,
+        houseId,
+        aggregateId: gameId,
+        sequence: 1n,
+        payload: {},
+        occurredAt,
+      });
+      const reason = new DOMException('Timed out', 'TimeoutError');
+      controller.abort(reason);
+      await expect(pending).rejects.toBe(reason);
+      expect(timeout.mock.calls[0]?.[0]).toBeGreaterThan(0);
+      expect(timeout.mock.calls[0]?.[0]).toBeLessThanOrEqual(10_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 });
