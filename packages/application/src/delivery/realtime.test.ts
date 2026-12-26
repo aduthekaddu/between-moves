@@ -139,15 +139,16 @@ describe('Realtime publish consumer', () => {
     });
     const repository = {
       claimBatch: vi.fn(async () => [delivered]),
-      markSent: vi.fn(async () => undefined),
-      releaseForRetry: vi.fn(async () => undefined),
-      markFailed: vi.fn(async () => undefined),
+      markSent: vi.fn(async () => true),
+      releaseForRetry: vi.fn(async () => true),
+      markFailed: vi.fn(async () => true),
       oldestUnsentCreatedAt: vi.fn(async () => delivered.occurredAt),
     };
 
     await expect(
       createOutboxDispatcher({
         repository,
+        batchSize: 1,
         consumer,
         clock: new FakeClock(now),
         metrics: {
