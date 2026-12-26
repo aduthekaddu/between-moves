@@ -100,11 +100,11 @@ Confirm HTTP `200`, `"status":"ok"`, the expected `build.environment` and `build
 
 Sign-in magic links, invitations, nudges, season scoring, and Closing Books wait in PostgreSQL `outbox_events` until the worker runs against that same database.
 
-From `apps/worker`, authenticate and deploy with CLI version `4.5.6` (matching `@trigger.dev/sdk` in `apps/worker/package.json`):
+From `apps/worker`, authenticate and deploy with CLI version `4.9.10` (matching `@trigger.dev/sdk` in `apps/worker/package.json`):
 
 ```bash
 cd apps/worker
-pnpm dlx trigger.dev@4.5.6 login
+pnpm dlx trigger.dev@4.9.10 login
 TRIGGER_PROJECT_ID="proj_<id>" pnpm trigger:deploy
 ```
 
