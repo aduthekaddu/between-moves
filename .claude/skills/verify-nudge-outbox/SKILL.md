@@ -20,7 +20,7 @@ The model is `architecture/models/nudge-outbox/NudgeOutbox.tla`. It defines four
 
 ## Does the change touch the model?
 
-Synced at: the commit that last changed this file. Last confirmed: 2026-12-20, when settlement began checking the claimed attempt (#165). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
+Synced at: the commit that last changed this file. Last confirmed: 2026-12-25, when a permanent Resend refusal and a malformed event began to fail on the first attempt (#165). Squash merges rewrite commit ids, so this file marks the sync point. Find it and the covered files changed since:
 
 ```sh
 sync=$(git log -1 --format=%H -- .claude/skills/verify-nudge-outbox/SKILL.md)
@@ -70,6 +70,8 @@ Map each step of the trace to the code path beside its action. If the code can t
 It is a modeling error when a step does something the code cannot, such as time passing during one Resend call, a step that spans two transactions, or a value the database constraints forbid. Fix the model and keep its comment paths true.
 
 The model does not claim "still due when Resend accepts". The gate holds no lock across the network call, so a reply, a game end or an account change between the gate read and Resend can still let one email out for a turn that just closed. An action property `[][\A w \in Workers : (worker[w].pc = "passed" /\ Len(emails') > Len(emails)) => StillDue(outbox[worker[w].event])]_vars` breaks in five steps: queue, claim, gate passes, the player replies, Resend accepts. That window is accepted, not a finding.
+
+The model does not contain permanent failures: a malformed event, or a 4xx from Resend other than 408, 409 and 429. Such an event settles as failed on its first attempt with no email sent, so it keeps both invariants and `EventsSettle`. It breaks `DueNudgeSent` on purpose, since no retry can send that email.
 
 Out of scope: the email text, Resend webhooks, the Nudge dispatcher's batch limit and order, and isolation levels beyond "one action is one transaction or one statement".
 

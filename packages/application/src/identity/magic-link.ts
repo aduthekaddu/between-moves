@@ -1,12 +1,13 @@
-import type {
-  ClaimedOutboxEvent,
-  Clock,
-  MagicLinkDeliveryCodec,
-  MagicLinkEmail,
-  MagicLinkEmailSender,
-  MagicLinkOutboxWriter,
-  NewOutboxEvent,
-  OutboxConsumer,
+import {
+  PermanentOutboxError,
+  type ClaimedOutboxEvent,
+  type Clock,
+  type MagicLinkDeliveryCodec,
+  type MagicLinkEmail,
+  type MagicLinkEmailSender,
+  type MagicLinkOutboxWriter,
+  type NewOutboxEvent,
+  type OutboxConsumer,
 } from '@between-moves/domain';
 
 export const MAGIC_LINK_EMAIL_TOPIC = 'identity.magic-link-email.requested';
@@ -44,7 +45,7 @@ export function createMagicLinkDeliveryQueue(
 
 function sealedPayload(event: ClaimedOutboxEvent): string {
   if (event.topic !== MAGIC_LINK_EMAIL_TOPIC || typeof event.payload.sealed !== 'string') {
-    throw new Error('Invalid magic-link outbox event');
+    throw new PermanentOutboxError('Invalid magic-link outbox event');
   }
   return event.payload.sealed;
 }

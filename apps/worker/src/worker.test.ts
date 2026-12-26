@@ -1,6 +1,7 @@
 import { AesGcmMagicLinkDeliveryCodec } from '@between-moves/adapters';
 import { MAGIC_LINK_EMAIL_TOPIC } from '@between-moves/application';
 import * as db from '@between-moves/db';
+import type { ClaimedOutboxEvent } from '@between-moves/domain';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import './trigger/analysis-worker';
 import './trigger/outbox-dispatcher';
@@ -158,3 +159,52 @@ it.each(['outbox-dispatcher-schedule', 'outbox-dispatcher'])(
     expect(close).toHaveBeenCalledOnce();
   },
 );
+
+function claimOnce(event: Pick<ClaimedOutboxEvent, 'topic' | 'payload' | 'houseId'>) {
+  vi.mocked(outbox.claimBatch).mockResolvedValueOnce([
+    {
+      id: 'event',
+      aggregateId: 'aggregate',
+      attempts: 1,
+      sequence: 1n,
+      occurredAt: new Date(start),
+      availableAt: new Date(start + 45_000),
+      ...event,
+    },
+  ]);
+}
+
+it('parks an email on the first attempt when Resend refuses it', async () => {
+  const sealed = await new AesGcmMagicLinkDeliveryCodec(secret).seal({
+    email: 'recipient@example.test',
+    signInUrl: 'https://app.example.test/login',
+  });
+  claimOnce({ topic: MAGIC_LINK_EMAIL_TOPIC, payload: { sealed }, houseId: null });
+  vi.spyOn(outbox, 'markFailed').mockResolvedValue(true);
+  vi.spyOn(outbox, 'releaseForRetry').mockResolvedValue(true);
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 422 }));
+  await expect(tasks.get('outbox-dispatcher')!()).resolves.toMatchObject({ failed: 1, retried: 0 });
+  expect(outbox.markFailed).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'event' }),
+    new Date(start),
+    'Resend email request failed (422)',
+  );
+  expect(outbox.releaseForRetry).not.toHaveBeenCalled();
+});
+
+it('reports each realtime event it cannot publish without configuration', async () => {
+  vi.stubEnv('REALTIME_SERVER_KEY', '');
+  claimOnce({ topic: 'game.move-accepted', payload: {}, houseId: 'house' });
+  vi.spyOn(outbox, 'markSent').mockResolvedValue(true);
+  await tasks.get('outbox-dispatcher')!();
+  const lines = vi.mocked(console.log).mock.calls.map(([line]) => JSON.parse(line));
+  expect(lines).toContainEqual(
+    expect.objectContaining({
+      level: 'error',
+      event: 'delivery.realtime-publish-skipped',
+      outcome: 'error',
+      data: { event_id: 'event', topic: 'game.move-accepted', missing: ['REALTIME_SERVER_KEY'] },
+    }),
+  );
+  expect(lines).not.toContainEqual(expect.objectContaining({ event: 'delivery.event-consumed' }));
+});

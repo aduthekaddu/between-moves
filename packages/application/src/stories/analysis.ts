@@ -1,4 +1,4 @@
-import type { Clock, OutboxConsumer } from '@between-moves/domain';
+import { PermanentOutboxError, type Clock, type OutboxConsumer } from '@between-moves/domain';
 
 interface AnalysisRequestDependencies {
   readonly jobs: {
@@ -22,7 +22,9 @@ export function createAnalysisRequestConsumer(
       const { enabled, engineVersion } = dependencies.settings();
       const now = dependencies.clock.now();
       if (!enabled) return 'processed';
-      if (event.houseId === null) throw new Error('Analysis event is missing its House');
+      if (event.houseId === null) {
+        throw new PermanentOutboxError('Analysis event is missing its House');
+      }
       const outcome = await dependencies.jobs.enqueue({
         eventId: event.id,
         gameId: event.aggregateId,

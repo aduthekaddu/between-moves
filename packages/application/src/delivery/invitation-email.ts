@@ -1,5 +1,6 @@
 import {
   INVITATION_EMAIL_TOPIC,
+  PermanentOutboxError,
   type ClaimedOutboxEvent,
   type InvitationEmailDeliveryCodec,
   type InvitationEmailDeliveryGate,
@@ -9,7 +10,7 @@ import {
 
 function sealedPayload(event: ClaimedOutboxEvent): string {
   if (event.topic !== INVITATION_EMAIL_TOPIC || typeof event.payload.sealed !== 'string') {
-    throw new Error('Invalid Invitation email outbox event');
+    throw new PermanentOutboxError('Invalid Invitation email outbox event');
   }
   return event.payload.sealed;
 }

@@ -112,4 +112,17 @@ describe('Nudge email consumer', () => {
     expect(effects).toBe(1);
     expect(metrics.incrementNudgeSend).toHaveBeenLastCalledWith('overdue', 'failure');
   });
+
+  it.each([
+    ['another topic', { ...event, topic: 'game.completed' }],
+    ['an unknown stage', { ...event, payload: { ...event.payload, stage: 'soon' } }],
+  ])('[BM-029] parks a malformed event with %s', async (_case, malformed) => {
+    const send = vi.fn(async () => 'sent' as const);
+    const { consumer } = harness(send);
+
+    await expect(consumer.consume(malformed)).rejects.toThrow(
+      new PermanentOutboxError('Invalid Nudge outbox event'),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
 });

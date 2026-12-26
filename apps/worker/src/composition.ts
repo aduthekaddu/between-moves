@@ -60,6 +60,7 @@ import {
   createRealtimeMetricStubs,
   createSeasonScoringEventRecorder,
   createStructuredLogger,
+  type StructuredLogger,
 } from '@between-moves/observability';
 import { wait } from '@trigger.dev/sdk/v3';
 import { createAnalysisJobSubmitter } from './modules/stories/analysis';
@@ -68,6 +69,34 @@ function requiredEnvironment(key: string): string {
   const value = process.env[key];
   if (!value) throw new Error(`Missing required configuration key: ${key}`);
   return value;
+}
+
+/**
+ * A realtime event repeats committed data. Skipping one leaves an open page out of date until its
+ * next read and loses nothing. Holding them would send a late burst once the settings return.
+ */
+function createSkippedRealtimeConsumer(
+  logger: StructuredLogger,
+  settings: Readonly<Record<string, string | undefined>>,
+): OutboxConsumer {
+  const missing = Object.keys(settings).filter((key) => !settings[key]);
+  return {
+    async consume(event) {
+      logger.log({
+        level: 'error',
+        requestId: event.id,
+        actorId: 'anonymous',
+        houseId: event.houseId,
+        gameId: null,
+        commandId: null,
+        event: 'delivery.realtime-publish-skipped',
+        outcome: 'error',
+        durationMs: 0,
+        data: { event_id: event.id, topic: event.topic, missing },
+      });
+      return 'processed';
+    },
+  };
 }
 
 type PollMode = 'once' | 'scheduled';
@@ -175,7 +204,10 @@ export async function runOutboxDispatcher(mode: PollMode = 'once'): Promise<Disp
             channels: new HmacRealtimeChannelResolver(realtimeServerKey),
             metrics: realtimeMetrics,
           })
-        : null;
+        : createSkippedRealtimeConsumer(logger, {
+            APP_ORIGIN: appOrigin,
+            REALTIME_SERVER_KEY: realtimeServerKey,
+          });
     const analysis = createAnalysisRequestConsumer({
       jobs: analysisJobs,
       clock,
@@ -184,21 +216,18 @@ export async function runOutboxDispatcher(mode: PollMode = 'once'): Promise<Disp
         engineVersion: process.env.ANALYSIS_ENGINE_VERSION || 'v1',
       }),
     });
-    const realtimeConsumers = realtime === null ? [] : [realtime];
     const routes = new Map<string, readonly OutboxConsumer[]>([
       [MAGIC_LINK_EMAIL_TOPIC, [email]],
       [INVITATION_EMAIL_TOPIC, [email]],
       [NUDGE_DUE_TOPIC, [email]],
       [SEASON_CLOSING_TOPIC, [closingBook]],
       [GAME_ANALYSIS_REQUESTED_TOPIC, [analysis]],
-      [GAME_COMPLETED_TOPIC, [liveGameAttendance, scoring, ...realtimeConsumers]],
+      [GAME_COMPLETED_TOPIC, [liveGameAttendance, scoring, realtime]],
       [NIGHT_ATTENDANCE_QUALIFIED_TOPIC, [scoring]],
       [PUZZLE_PUBLISHED_SCORING_TOPIC, [scoring]],
     ]);
-    if (realtime !== null) {
-      for (const topic of REALTIME_PUBLISH_TOPIC_SET) {
-        if (topic !== GAME_COMPLETED_TOPIC) routes.set(topic, [realtime]);
-      }
+    for (const topic of REALTIME_PUBLISH_TOPIC_SET) {
+      if (topic !== GAME_COMPLETED_TOPIC) routes.set(topic, [realtime]);
     }
     const consumer = createOutboxRouter(routes, fallback);
     const dispatcher = createOutboxDispatcher({

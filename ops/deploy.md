@@ -45,19 +45,19 @@ Note: `apps/web/.env.example` also lists `ANALYSIS_ENABLED` and `ANALYSIS_ENGINE
 
 Set `TRIGGER_PROJECT_ID` in the shell that runs `trigger:dev` or `trigger:deploy`. Copy the remaining keys from `apps/worker/.env.example` into the matching Trigger.dev environment (Staging or Production).
 
-| Variable                  | Required                           | Validation / notes                                                                                                                                    |
-| ------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TRIGGER_PROJECT_ID`      | Deploy shell only                  | Must start with `proj_` (`apps/worker/trigger.config.ts`). Copy from Trigger.dev Project Settings, not the URL slug.                                  |
-| `DATABASE_URL`            | Yes                                | Same PostgreSQL database as `apps/web`, with `sslmode=require`.                                                                                       |
-| `BETTER_AUTH_SECRET`      | Yes (outbox)                       | Same value as Vercel; unseals magic-link and invitation outbox payloads.                                                                              |
-| `RESEND_API_KEY`          | Yes (outbox)                       | Resend API key for outbound magic links, invitations, and nudges.                                                                                     |
-| `RESEND_FROM_EMAIL`       | Yes (outbox)                       | Sender address on a domain verified in Resend.                                                                                                        |
-| `APP_ORIGIN`              | Recommended; required for analysis | Deployed web origin (same as Vercel). Needed for realtime publish, nudge deep links, and analysis callback URLs.                                      |
-| `REALTIME_SERVER_KEY`     | Recommended                        | Same value as Vercel. If either `APP_ORIGIN` or `REALTIME_SERVER_KEY` is unset, realtime publish is skipped.                                          |
-| `ANALYSIS_ENABLED`        | Set `false` until engine exists    | `runAnalysisWorker` in `apps/worker/src/composition.ts` returns `disabled` only when this is the exact string `false`. Unset leaves analysis enabled. |
-| `ANALYSIS_WORKER_URL`     | When analysis is enabled           | Engine endpoint URL that accepts signed job `POST` requests.                                                                                          |
-| `ANALYSIS_WORKER_SECRET`  | When analysis is enabled           | Shared HMAC secret; must match `apps/web` and the engine.                                                                                             |
-| `ANALYSIS_ENGINE_VERSION` | No                                 | Defaults to `v1` in `apps/worker/src/composition.ts` when unset.                                                                                      |
+| Variable                  | Required                           | Validation / notes                                                                                                                                                                           |
+| ------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TRIGGER_PROJECT_ID`      | Deploy shell only                  | Must start with `proj_` (`apps/worker/trigger.config.ts`). Copy from Trigger.dev Project Settings, not the URL slug.                                                                         |
+| `DATABASE_URL`            | Yes                                | Same PostgreSQL database as `apps/web`, with `sslmode=require`.                                                                                                                              |
+| `BETTER_AUTH_SECRET`      | Yes (outbox)                       | Same value as Vercel; unseals magic-link and invitation outbox payloads.                                                                                                                     |
+| `RESEND_API_KEY`          | Yes (outbox)                       | Resend API key for outbound magic links, invitations, and nudges.                                                                                                                            |
+| `RESEND_FROM_EMAIL`       | Yes (outbox)                       | Sender address on a domain verified in Resend.                                                                                                                                               |
+| `APP_ORIGIN`              | Recommended; required for analysis | Deployed web origin (same as Vercel). Needed for realtime publish, nudge deep links, and analysis callback URLs.                                                                             |
+| `REALTIME_SERVER_KEY`     | Recommended                        | Same value as Vercel. If either `APP_ORIGIN` or `REALTIME_SERVER_KEY` is unset, realtime publish is skipped, and the worker logs a `delivery.realtime-publish-skipped` error for each event. |
+| `ANALYSIS_ENABLED`        | Set `false` until engine exists    | `runAnalysisWorker` in `apps/worker/src/composition.ts` returns `disabled` only when this is the exact string `false`. Unset leaves analysis enabled.                                        |
+| `ANALYSIS_WORKER_URL`     | When analysis is enabled           | Engine endpoint URL that accepts signed job `POST` requests.                                                                                                                                 |
+| `ANALYSIS_WORKER_SECRET`  | When analysis is enabled           | Shared HMAC secret; must match `apps/web` and the engine.                                                                                                                                    |
+| `ANALYSIS_ENGINE_VERSION` | No                                 | Defaults to `v1` in `apps/worker/src/composition.ts` when unset.                                                                                                                             |
 
 ## Deployment and migration order
 
