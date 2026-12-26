@@ -118,6 +118,16 @@ export function retainNewerPresence(
   };
 }
 
+function lacksBoardOnScreen(
+  incoming: NightRailSnapshotResponse,
+  current: NightRailSnapshotResponse,
+): boolean {
+  const known = new Set(
+    [...incoming.activeBoards, ...incoming.recentResults].map((game) => game.gameId),
+  );
+  return current.activeBoards.some((board) => !known.has(board.gameId));
+}
+
 type DurableReadState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'reading'; readonly again: boolean }
@@ -163,6 +173,7 @@ function durableRead<T>(read: () => Promise<T>, apply: (value: T) => void) {
 
 export interface NightRailLiveSource extends NightPresenceSource {
   onopen: ((event: Event) => void) | null;
+  onerror: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent<string>) => void) | null;
   close(): void;
 }
@@ -177,41 +188,92 @@ export interface NightRailLiveOptions {
   ) => void;
   readonly readChat: () => HouseChatSnapshotResponse | undefined;
   readonly applyChat: (incoming: HouseChatSnapshotResponse) => void;
-  readonly onLive: () => void;
+  /** Whether the stream is open and the page has caught up with it. */
+  readonly setLive: (live: boolean) => void;
 }
+
+/** An open stream is live once every read in `waitingFor` lands; those reads cover what it missed. */
+type StreamState =
+  | { readonly kind: 'connecting' }
+  | { readonly kind: 'open'; readonly waitingFor: ReadonlySet<'rail' | 'chat'> }
+  | { readonly kind: 'interrupted' };
 
 /** [BM-038] [BM-040] One stream carries rail, chat and presence events until the returned stop runs. */
 export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const { requests } = options;
   let cancelled = false;
   let presenceRevision = 0;
+  let railRevision = 0;
+  const revisions = () => ({ presence: presenceRevision, rail: railRevision });
+  let stream: StreamState = { kind: 'connecting' };
+  let connection = 0;
+  const caughtUp = (part: 'rail' | 'chat', readOn: number) => {
+    // A read that started before this connection opened can miss events sent in between.
+    if (stream.kind !== 'open' || readOn !== connection) return;
+    const waitingFor = new Set(stream.waitingFor);
+    waitingFor.delete(part);
+    stream = { kind: 'open', waitingFor };
+    if (waitingFor.size === 0) options.setLive(true);
+  };
   const source = options.connect();
-  const durableChat = durableRead(requests.refetchChat, (incoming) => {
-    options.applyChat(incoming);
-    options.onLive();
-  });
-  const writeRail = (incoming: NightRailSnapshotResponse, presenceRevisionAtStart: number) => {
-    if (cancelled) return;
+  const durableChat = durableRead(
+    async () => {
+      const readOn = connection;
+      return { chat: await requests.refetchChat(), readOn };
+    },
+    (read) => {
+      options.applyChat(read.chat);
+      caughtUp('chat', read.readOn);
+    },
+  );
+  const writeRail = (
+    incoming: NightRailSnapshotResponse,
+    atStart: ReturnType<typeof revisions>,
+  ): boolean => {
+    if (cancelled) return false;
     const current = options.readSnapshot();
     const order = compareNightRailSnapshots(incoming, current);
-    if (order === 'older') return;
-    if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
-    const next = retainNewerPresence(incoming, current, presenceRevisionAtStart, presenceRevision);
+    // A read that started after the last change on screen cannot be behind it, whatever is missing.
+    if (atStart.rail !== railRevision) {
+      if (order === 'older') {
+        // A board the read lacks started after it or has ended. Only a later read can tell.
+        if (lacksBoardOnScreen(incoming, current)) {
+          durableRail.request();
+          return false;
+        }
+        return true;
+      }
+      if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
+    }
+    const next = retainNewerPresence(incoming, current, atStart.presence, presenceRevision);
+    railRevision += 1;
     options.updateSnapshot(() => next);
+    return true;
   };
   const durableRail = durableRead(
     async () => {
-      const presenceRevisionAtStart = presenceRevision;
-      return { snapshot: await requests.refetchRail(), presenceRevisionAtStart };
+      const atStart = revisions();
+      const readOn = connection;
+      return { snapshot: await requests.refetchRail(), atStart, readOn };
     },
-    (read) => writeRail(read.snapshot, read.presenceRevisionAtStart),
+    (read) => {
+      if (writeRail(read.snapshot, read.atStart)) caughtUp('rail', read.readOn);
+    },
   );
   source.onopen = () => {
-    if (options.readChat() === undefined) {
-      options.onLive();
-      return;
-    }
-    durableChat.request();
+    const waitingFor = new Set<'rail' | 'chat'>();
+    // Events sent during an interruption are lost, so read what they would have changed.
+    if (stream.kind === 'interrupted') waitingFor.add('rail');
+    if (options.readChat() !== undefined) waitingFor.add('chat');
+    connection += 1;
+    stream = { kind: 'open', waitingFor };
+    if (waitingFor.size === 0) options.setLive(true);
+    if (waitingFor.has('rail')) durableRail.request();
+    if (waitingFor.has('chat')) durableChat.request();
+  };
+  source.onerror = () => {
+    stream = { kind: 'interrupted' };
+    options.setLive(false);
   };
   source.onmessage = (event) => {
     const incoming = wireEvent(event.data);
@@ -226,9 +288,11 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
         .catch(() => durableChat.request());
       return;
     }
-    const presenceRevisionAtStart = presenceRevision;
+    const atStart = revisions();
     void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail)
-      .then((result) => writeRail(result.snapshot, presenceRevisionAtStart))
+      .then((result) => {
+        if (result.outcome !== 'ignored') writeRail(result.snapshot, atStart);
+      })
       .catch(() => durableRail.request());
   };
   const applyPresence = (presence: NightPresenceResponse) => {
@@ -253,6 +317,7 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     durableRail.stop();
     stopPresence();
     source.onopen = null;
+    source.onerror = null;
     source.close();
   };
 }

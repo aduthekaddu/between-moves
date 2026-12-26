@@ -288,24 +288,43 @@ export function applyRailRealtimeEvent(
 
 export type NightRailReadOrder = 'same-or-newer' | 'older' | 'mixed';
 
+/** A Game leaves the rail only after it finishes and a full list of later results pushes it out. */
+function pushedOut(
+  game: NightRailBoard | NightRailResult,
+  from: NightRailSnapshot,
+  to: NightRailSnapshot,
+): boolean {
+  if (to.recentResults.length < RAIL_RECENT_RESULT_LIMIT) return false;
+  return to.recentResults.every((result) =>
+    'completedAt' in game
+      ? result.completedAt > game.completedAt ||
+        (result.completedAt.getTime() === game.completedAt.getTime() && result.gameId > game.gameId)
+      : from.recentResults.every((earlier) => earlier.gameId !== result.gameId),
+  );
+}
+
+/** Whether one rail knows something the other does not. */
+function holdsNews(rail: NightRailSnapshot, other: NightRailSnapshot): boolean {
+  return (
+    rail.nightSequence > other.nightSequence ||
+    [...rail.activeBoards, ...rail.recentResults].some((game) => {
+      const known = boardById(other, game.gameId);
+      return known === undefined ? !pushedOut(game, rail, other) : game.sequence > known.sequence;
+    })
+  );
+}
+
 /**
- * Order a rail read against the rail on screen by the Night sequence and every Game
- * sequence both hold. A Game only the read holds is news the screen lacks, so it counts as ahead.
- * A mixed read is ahead on one part and behind on another, so neither side is whole.
+ * Order a rail read against the rail on screen by the Night sequence, every Game sequence, and the
+ * Games only one of them holds. A mixed read is ahead on one part and behind on another, so neither
+ * side is whole.
  */
 export function compareNightRailReads(
   incoming: NightRailSnapshot,
   current: NightRailSnapshot,
 ): NightRailReadOrder {
-  let ahead = incoming.nightSequence > current.nightSequence;
-  let behind = incoming.nightSequence < current.nightSequence;
-  for (const game of [...incoming.activeBoards, ...incoming.recentResults]) {
-    const shown = boardById(current, game.gameId);
-    if (shown === undefined || game.sequence > shown.sequence) ahead = true;
-    else if (game.sequence < shown.sequence) behind = true;
-  }
-  if (!behind) return 'same-or-newer';
-  return ahead ? 'mixed' : 'older';
+  if (!holdsNews(current, incoming)) return 'same-or-newer';
+  return holdsNews(incoming, current) ? 'mixed' : 'older';
 }
 
 /** Night aggregate sequence committed with start/end outbox events. */
