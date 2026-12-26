@@ -1274,6 +1274,42 @@ describe('board machine', () => {
       expect(statusLine(backToMe)).toBe('White to move.');
     });
 
+    it('drops the hint when one read brings a whole round of Moves (#153)', () => {
+      const tapped = run(initialBoardState(start), [
+        { type: 'squareTapped', square: 'e3', commandId: 'c1' },
+      ]).state;
+      expect(statusLine(polled(tapped, afterE5))).toBe('White to move.');
+    });
+
+    it('announces the end of a Game that ends on a read before anything else was said (#153)', () => {
+      const opened = initialBoardState(start);
+      expect(statusLine(opened)).toBe('');
+      expect(statusLine(polled(opened, { ...start, version: 1 }))).toBe('');
+      expect(statusLine(polled(opened, resigned))).toBe('Game complete.');
+      const { state } = run(opened, [
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+        { type: 'reconcileWanted', background: true },
+        { type: 'readAnswered', requestId: 2, snapshot: resigned },
+      ]);
+      expect(statusLine(state)).toBe('Game complete.');
+    });
+
+    it('says nothing on a Game that was already over when the page opened', () => {
+      expect(statusLine(polled(initialBoardState(resigned), resigned))).toBe('');
+    });
+
+    it('keeps the Sending line while the banner reports a failed read (#153)', () => {
+      const { state } = run(initialBoardState({ ...start, mode: 'live' }), [
+        { type: 'reconcileWanted', background: true },
+        ...playE4,
+        { type: 'readAnswered', requestId: 1, snapshot: null },
+      ]);
+      expect(state.command.kind).toBe('sending');
+      expect(boardAlert(state)?.text).toBe('Could not sync the Game. Refresh before moving.');
+      expect(statusLine(state)).toBe('Sending e2 to e4.');
+    });
+
     it('stops saying the selection was cleared when a read ends the Game', () => {
       const cleared = run(initialBoardState(start), [
         { type: 'squareTapped', square: 'e2', commandId: 'c1' },
