@@ -5,6 +5,7 @@ import { GameView } from './game-view';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
+const headToHead = { whiteWins: 0, blackWins: 0, draws: 0 };
 const position: GamePosition = {
   gameId: '01941f29-7c00-7000-8000-000000000702',
   mode: 'correspondence',
@@ -24,13 +25,13 @@ const position: GamePosition = {
   moves: [],
   pendingDrawOffer: null,
   drawOfferDeclined: false,
-  headToHead: { whiteWins: 0, blackWins: 0, draws: 0 },
 };
 
 describe('Game view', () => {
   it('[BM-041] renders live Move entry using the same server-owned command path', () => {
     const html = renderToStaticMarkup(
       <GameView
+        headToHead={headToHead}
         houseId="01941f29-7c00-7000-8000-000000000701"
         position={{
           ...position,
@@ -54,7 +55,11 @@ describe('Game view', () => {
 
   it('[BM-027] [UX-CMP-01] renders an accessible canonical board and move controls', () => {
     const html = renderToStaticMarkup(
-      <GameView houseId="01941f29-7c00-7000-8000-000000000701" position={position} />,
+      <GameView
+        headToHead={headToHead}
+        houseId="01941f29-7c00-7000-8000-000000000701"
+        position={position}
+      />,
     );
 
     expect(html).toContain('role="grid"');
@@ -71,6 +76,7 @@ describe('Game view', () => {
   it('[BM-027] [PR-EDGE-16] labels a spectator and disables every board square', () => {
     const html = renderToStaticMarkup(
       <GameView
+        headToHead={headToHead}
         houseId="01941f29-7c00-7000-8000-000000000701"
         position={{ ...position, viewerColor: null, canMove: false }}
       />,
@@ -83,6 +89,7 @@ describe('Game view', () => {
   it('[BM-027] [UX-CMP-01] identifies check with text and a non-color marker', () => {
     const html = renderToStaticMarkup(
       <GameView
+        headToHead={headToHead}
         houseId="01941f29-7c00-7000-8000-000000000701"
         position={{
           ...position,

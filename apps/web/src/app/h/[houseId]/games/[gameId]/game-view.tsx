@@ -1,4 +1,9 @@
-import type { GameNotesView, GamePosition, GameReactionValue } from '@between-moves/domain';
+import type {
+  GameNotesView,
+  GamePosition,
+  GameReactionValue,
+  HeadToHead,
+} from '@between-moves/domain';
 import { AppMasthead } from '@/app/_components/app-masthead';
 import { requireFen } from './board-model';
 import type { RematchOffer } from './game-end';
@@ -11,12 +16,14 @@ import { ReactionControl } from './reaction-control';
 export function GameView({
   houseId,
   position,
+  headToHead,
   currentReaction = null,
   gameNotes = null,
   afterGame,
 }: {
   readonly houseId: string;
   readonly position: GamePosition;
+  readonly headToHead: HeadToHead;
   readonly currentReaction?: GameReactionValue | null;
   readonly gameNotes?: GameNotesView | null;
   readonly afterGame?: {
@@ -50,7 +57,7 @@ export function GameView({
           </h1>
           <p className="game-title__rivalry">
             {rivalryLine({
-              headToHead: position.headToHead,
+              headToHead,
               white: position.white.name,
               black: position.black.name,
               viewer: position.viewerColor,

@@ -8,6 +8,7 @@ import {
 import { PgHouseAuthorizationMembershipRepository, PgHouseChatRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
+  type HouseAuthorizationMembershipRepository,
   type DeleteHouseChatDependencies,
   type HouseChatSnapshot,
   type PostHouseChatDependencies,
@@ -27,16 +28,16 @@ import type {
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
 import { getChatMetrics, getChatRateLimit } from '../../server/rate-limit';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer, requireViewer } from '../../server/viewer';
 export { parseHouseChatSnapshot, serializeHouseChatSnapshot } from './chat-snapshot';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function authorization(request: Request) {
-  const database = getDatabase().pool;
+function authorization(request: Request, memberships: HouseAuthorizationMembershipRepository) {
   return createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships,
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),
@@ -50,7 +51,10 @@ function writeDependencies(
   request: Request,
 ): PostHouseChatDependencies & DeleteHouseChatDependencies {
   return {
-    authorizeHouseAction: authorization(request),
+    authorizeHouseAction: authorization(
+      request,
+      new PgHouseAuthorizationMembershipRepository(getDatabase().pool),
+    ),
     chat: new PgHouseChatRepository(getDatabase().pool),
     clock,
     ids: { generate: () => generateUuidV7() },
@@ -59,7 +63,7 @@ function writeDependencies(
 
 function readDependencies(request: Request): ReadHouseChatDependencies {
   return {
-    authorizeHouseAction: authorization(request),
+    authorizeHouseAction: authorization(request, requestMemberships(request)),
     chat: new PgHouseChatRepository(getDatabase().pool),
   };
 }

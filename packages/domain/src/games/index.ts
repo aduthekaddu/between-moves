@@ -88,6 +88,7 @@ export type {
   GamePositionReadRepository,
   GamePositionResult,
   GamePositionState,
+  GameStatus,
   ReadGamePositionDependencies,
   ReadGamePositionQuery,
 } from './game-position';

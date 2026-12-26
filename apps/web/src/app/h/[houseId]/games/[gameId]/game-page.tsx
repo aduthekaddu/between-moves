@@ -2,7 +2,7 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { getConfig } from '@/config';
-import { getGamePosition } from '@/modules/games/game-position';
+import { getGamePosition, getHeadToHead } from '@/modules/games/game-position';
 import { getOpenSeats } from '@/modules/games/open-seats';
 import { getHouseSeason } from '@/server/seasons';
 import { getCurrentGameReaction } from '@/modules/stories/reactions';
@@ -31,12 +31,14 @@ export async function renderGamePage({ params }: GamePageProps, liveOnly = false
   const position = await getGamePosition(request, houseId, gameId);
   if (position === null || (liveOnly && position.mode !== 'live')) return notFound();
   const completed = position.state === 'completed';
-  const [currentReaction, gameNotes, season, seats] = await Promise.all([
+  const [headToHead, currentReaction, gameNotes, season, seats] = await Promise.all([
+    getHeadToHead(request, houseId, gameId),
     completed ? getCurrentGameReaction(request, houseId, gameId) : null,
     completed ? getGameNotes(request, houseId, gameId) : null,
-    getHouseSeason(request, houseId),
+    completed ? getHouseSeason(request, houseId) : null,
     completed ? getOpenSeats(request, houseId) : [],
   ]);
+  if (headToHead === null) return notFound();
   const viewer = position.viewerColor;
   const opponent = viewer === null ? null : position[viewer === 'white' ? 'black' : 'white'];
   const incoming = seats.find(
@@ -50,6 +52,7 @@ export async function renderGamePage({ params }: GamePageProps, liveOnly = false
     <GameView
       houseId={houseId}
       position={position}
+      headToHead={headToHead}
       currentReaction={currentReaction}
       gameNotes={gameNotes}
       afterGame={{

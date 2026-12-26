@@ -10,6 +10,7 @@ import {
 } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
+  type HouseAuthorizationMembershipRepository,
   type GameReactionValue,
   type ReadGameReactionDependencies,
   type SetGameReactionDependencies,
@@ -21,15 +22,15 @@ import type { GameReactionHandlerDependencies } from '../../server/game-reaction
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
 import { getReactionMetrics, getReactionRateLimit } from '../../server/rate-limit';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer, requireViewer } from '../../server/viewer';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function authorization(request: Request) {
-  const database = getDatabase().pool;
+function authorization(request: Request, memberships: HouseAuthorizationMembershipRepository) {
   return createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships,
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),
@@ -42,7 +43,10 @@ function authorization(request: Request) {
 function writeDependencies(request: Request): SetGameReactionDependencies {
   const database = getDatabase().pool;
   return {
-    authorizeHouseAction: authorization(request),
+    authorizeHouseAction: authorization(
+      request,
+      new PgHouseAuthorizationMembershipRepository(getDatabase().pool),
+    ),
     reactions: new PgGameReactionRepository(database),
     clock,
     ids: { generate: () => generateUuidV7() },
@@ -52,7 +56,7 @@ function writeDependencies(request: Request): SetGameReactionDependencies {
 function readDependencies(request: Request): ReadGameReactionDependencies {
   const database = getDatabase().pool;
   return {
-    authorizeHouseAction: authorization(request),
+    authorizeHouseAction: authorization(request, requestMemberships(request)),
     reactions: new PgGameReactionRepository(database),
   };
 }

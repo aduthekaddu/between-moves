@@ -7,6 +7,7 @@ import {
 import { PgGameNoteRepository, PgHouseAuthorizationMembershipRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
+  type HouseAuthorizationMembershipRepository,
   type GameNotesView,
   type ReadGameNotesDependencies,
   type SaveGameNoteDependencies,
@@ -18,15 +19,15 @@ import type { GameNoteHandlerDependencies } from '../../server/game-note-handler
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
 import { getNoteMetrics, getNoteRateLimit } from '../../server/rate-limit';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer, requireViewer } from '../../server/viewer';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function authorization(request: Request) {
-  const database = getDatabase().pool;
+function authorization(request: Request, memberships: HouseAuthorizationMembershipRepository) {
   return createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships,
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),
@@ -38,7 +39,10 @@ function authorization(request: Request) {
 
 function writeDependencies(request: Request): SaveGameNoteDependencies {
   return {
-    authorizeHouseAction: authorization(request),
+    authorizeHouseAction: authorization(
+      request,
+      new PgHouseAuthorizationMembershipRepository(getDatabase().pool),
+    ),
     notes: new PgGameNoteRepository(getDatabase().pool),
     clock,
     ids: { generate: () => generateUuidV7() },
@@ -47,7 +51,7 @@ function writeDependencies(request: Request): SaveGameNoteDependencies {
 
 function readDependencies(request: Request): ReadGameNotesDependencies {
   return {
-    authorizeHouseAction: authorization(request),
+    authorizeHouseAction: authorization(request, requestMemberships(request)),
     notes: new PgGameNoteRepository(getDatabase().pool),
   };
 }

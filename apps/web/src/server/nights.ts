@@ -5,7 +5,11 @@ import {
   readScheduledNights as readScheduledNightsUseCase,
 } from '@between-moves/application';
 import { PgHouseAuthorizationMembershipRepository, PgNightRepository } from '@between-moves/db';
-import type { HouseNightView, NightDependencies } from '@between-moves/domain';
+import type {
+  HouseAuthorizationMembershipRepository,
+  HouseNightView,
+  NightDependencies,
+} from '@between-moves/domain';
 import {
   createHouseAuthorizationMetricStubs,
   createNightScheduleChangeRecorder,
@@ -15,17 +19,23 @@ import { getDatabase } from './database';
 import { createHouseAuthorizationDenialRecorder } from './house-authorization-observability';
 import { getLogger } from './logger';
 import type { NightCommandHandlerDependencies } from './night-command-handler';
+import { requestMemberships } from './request-memberships';
 import { getViewer, requireViewer } from './viewer';
 import { readRequestId } from '../kernel/request';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function dependencies(requestId: string): NightDependencies {
+function dependencies(
+  requestId: string,
+  memberships: HouseAuthorizationMembershipRepository = new PgHouseAuthorizationMembershipRepository(
+    getDatabase().pool,
+  ),
+): NightDependencies {
   const database = getDatabase().pool;
   return {
     authorizeHouseAction: createAuthorizeHouseAction({
-      memberships: new PgHouseAuthorizationMembershipRepository(database),
+      memberships,
       nightHosts: { isAssignedNightHost: async () => false },
       denials: createHouseAuthorizationDenialRecorder({
         logger: getLogger(),
@@ -55,7 +65,7 @@ export async function getScheduledNights(
   request: Request,
   houseId: string,
 ): Promise<readonly HouseNightView[]> {
-  const nightDependencies = dependencies(readRequestId(request));
+  const nightDependencies = dependencies(readRequestId(request), requestMemberships(request));
   return readScheduledNightsUseCase(
     { houseId, viewer: await getViewer(request) },
     nightDependencies,

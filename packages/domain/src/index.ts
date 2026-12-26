@@ -240,6 +240,7 @@ export type {
   GamePositionReadRepository,
   GamePositionResult,
   GamePositionState,
+  GameStatus,
   IllegalMove,
   LiveClockPolicy,
   MoveShelf,
