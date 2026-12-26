@@ -1,8 +1,9 @@
-import type {
-  ClaimedOutboxEvent,
-  RealtimeChannelResolver,
-  RealtimePublisher,
-  RealtimePublishMetrics,
+import {
+  PermanentOutboxError,
+  type ClaimedOutboxEvent,
+  type RealtimeChannelResolver,
+  type RealtimePublisher,
+  type RealtimePublishMetrics,
 } from '@between-moves/domain';
 import { FakeClock } from '@between-moves/domain/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -139,15 +140,16 @@ describe('Realtime publish consumer', () => {
     });
     const repository = {
       claimBatch: vi.fn(async () => [delivered]),
-      markSent: vi.fn(async () => undefined),
-      releaseForRetry: vi.fn(async () => undefined),
-      markFailed: vi.fn(async () => undefined),
+      markSent: vi.fn(async () => true),
+      releaseForRetry: vi.fn(async () => true),
+      markFailed: vi.fn(async () => true),
       oldestUnsentCreatedAt: vi.fn(async () => delivered.occurredAt),
     };
 
     await expect(
       createOutboxDispatcher({
         repository,
+        batchSize: 1,
         consumer,
         clock: new FakeClock(now),
         metrics: {
@@ -158,5 +160,18 @@ describe('Realtime publish consumer', () => {
     ).resolves.toEqual({ claimed: 1, sent: 0, retried: 1, failed: 0 });
     expect(repository.markSent).not.toHaveBeenCalled();
     expect(repository.releaseForRetry).toHaveBeenCalledOnce();
+  });
+
+  it('[BM-038] parks an event that has no House or no channel', async () => {
+    const { consumer, channels, publisher } = harness();
+
+    await expect(consumer.consume(event({ houseId: null }))).rejects.toThrow(
+      new PermanentOutboxError('Realtime publish event is missing a House id'),
+    );
+    vi.mocked(channels.channelFor).mockReturnValue(null);
+    await expect(consumer.consume(event())).rejects.toThrow(
+      new PermanentOutboxError('Realtime publish event did not resolve to an opaque channel'),
+    );
+    expect(publisher.publish).not.toHaveBeenCalled();
   });
 });

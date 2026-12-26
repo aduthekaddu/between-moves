@@ -115,6 +115,9 @@ export function NightRailView({
   const [snapshot, setSnapshot] = useState(initial);
   const [chat, setChat] = useState(initialChat);
   const [live, setLive] = useState(false);
+  const [idleConfirmed, setIdleConfirmed] = useState(
+    initial.state === 'ended' && initial.activeBoards.length === 0,
+  );
   const snapshotRef = useRef(snapshot);
   const chatRef = useRef(chat);
   const streamed = useRef(false);
@@ -133,9 +136,11 @@ export function NightRailView({
     setChat(next);
   };
 
-  // A board can outlast its Night, so an ended Night stays connected until its last Game ends.
+  // A board can outlast its Night, and a late game.started event can arrive after night.ended,
+  // so an ended Night disconnects only once a canonical rail read confirms no board is in play.
   const connected =
-    attachRealtime && (snapshot.state !== 'ended' || snapshot.activeBoards.length > 0);
+    attachRealtime &&
+    !(idleConfirmed && snapshot.state === 'ended' && snapshot.activeBoards.length === 0);
   useEffect(() => {
     if (!connected) return;
     streamed.current = true;
@@ -151,12 +156,13 @@ export function NightRailView({
       },
       readChat: () => chatRef.current,
       applyChat: applyChatSnapshot,
-      onLive: () => setLive(true),
+      setLive,
+      onIdle: () => setIdleConfirmed(true),
     });
   }, [connected, houseId, snapshot.nightId]);
 
   // The stream can close before the last chat events arrive, and a message can still be removed
-  // later, so read the chat once after the stream and again when the reader comes back.
+  // later, so read the chat once after the stream and again when the reader comes back or reconnects.
   const readsChatOnReturn = attachRealtime && !connected && initialChat !== undefined;
   useEffect(() => {
     if (!readsChatOnReturn) return;
@@ -168,9 +174,11 @@ export function NightRailView({
     };
     if (streamed.current) read();
     window.addEventListener('focus', read);
+    window.addEventListener('online', read);
     document.addEventListener('visibilitychange', read);
     return () => {
       window.removeEventListener('focus', read);
+      window.removeEventListener('online', read);
       document.removeEventListener('visibilitychange', read);
     };
   }, [readsChatOnReturn, houseId, snapshot.nightId]);

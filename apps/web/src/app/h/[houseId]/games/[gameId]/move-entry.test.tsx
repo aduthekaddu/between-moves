@@ -556,6 +556,30 @@ describe('live move entry', () => {
       expect(turn()).toBe('Game complete');
     });
 
+    it('[BM-041] pulls the initial flag claim forward when a hydration refresh returns a fresher serverNow', async () => {
+      vi.useFakeTimers({ now: Date.parse('2026-09-24T12:00:35.000Z') });
+      let ended = false;
+      fetchMock.mockImplementation((url: string) => {
+        if (url.endsWith('/flag')) {
+          ended = true;
+          return Promise.resolve(json({ state: 'completed' }));
+        }
+        return Promise.resolve(
+          json({
+            ...initial,
+            viewerColor: 'black',
+            serverNow: new Date().toISOString(),
+            ...(ended ? { state: 'completed', result: 'black_win' } : {}),
+          }),
+        );
+      });
+      await mount({ ...initial, viewerColor: 'black' });
+      // Initial SSR snapshot was 35s old (60s left at 12:00:00), so only 25s remain at 12:00:35.
+      await pass(26);
+      expect(claims()).toHaveLength(1);
+      expect(turn()).toBe('Game complete');
+    });
+
     it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
       await mountAgainstClock(null);
       await pass(65);

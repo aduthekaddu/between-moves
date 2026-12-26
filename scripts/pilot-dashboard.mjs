@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /** [BM-052] Generate an aggregate, private six-view pilot dashboard from live sources. */
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { queryDatabase } from './pilot-alerts.mjs';
+import { queryDatabase, runPsqlFile } from './pilot-alerts.mjs';
 
 const productSql = fileURLToPath(new URL('../ops/product-metrics.sql', import.meta.url));
 
@@ -21,9 +20,8 @@ export async function summarizeLogs(path, since, open = createReadStream) {
     db_failures: 0,
     move_latencies: [],
     delivery: null,
-    realtime: null,
+    publish_delays: [],
   };
-  let latestWorkerTimestamp = -Infinity;
   const lines = createInterface({ input: open(path), crlfDelay: Infinity });
   for await (const line of lines) {
     let entry;
@@ -51,50 +49,35 @@ export async function summarizeLogs(path, since, open = createReadStream) {
     if (
       entry.event === 'delivery.outbox-dispatch-complete' &&
       entry.data &&
-      typeof entry.data === 'object' &&
-      timestamp >= latestWorkerTimestamp
+      typeof entry.data === 'object'
     ) {
-      result.delivery = entry.data;
-      result.realtime = entry.data;
-      latestWorkerTimestamp = timestamp;
+      // Each dispatch starts its counters at zero, so the lines add up.
+      result.delivery ??= { retries: 0, emails_sent: 0, email_failures: 0 };
+      result.delivery.retries += count(entry.data.outbox_retry_total);
+      result.delivery.emails_sent += count(entry.data.email_send_total?.success);
+      result.delivery.email_failures += count(entry.data.email_send_total?.failure);
+      if (Array.isArray(entry.data.realtime_publish_delay_ms)) {
+        result.publish_delays.push(...entry.data.realtime_publish_delay_ms.filter(Number.isFinite));
+      }
     }
   }
   return result;
 }
 
-function productMetrics() {
-  return new Promise((resolveMetrics, reject) => {
-    const child = spawn(
-      'psql',
-      ['-X', '-A', '-t', '-F', '|', '-v', 'ON_ERROR_STOP=1', '-f', productSql],
-      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 },
-    );
-    let output = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk) => {
-      output += chunk;
-    });
-    child.stderr.resume();
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code !== 0) return reject(new Error('Pilot product metric query failed'));
-      try {
-        const metrics = output
-          .trim()
-          .split('\n')
-          .map((line) => {
-            const [metric, rawValue, rawSample] = line.split('|');
-            const value = Number(rawValue);
-            const sample = Number(rawSample);
-            if (!/^[a-z0-9_]+$/.test(metric) || !Number.isFinite(value) || !Number.isFinite(sample))
-              throw new Error('Invalid product metric output');
-            return { metric, value, sample };
-          });
-        resolveMetrics(metrics);
-      } catch (error) {
-        reject(error);
-      }
-    });
+async function productMetrics() {
+  const output = await runPsqlFile(productSql, 'Pilot product metric query');
+  return output.split('\n').map((line) => {
+    const [metric, rawValue, rawSample] = line.split('|');
+    const value = Number(rawValue);
+    const sample = Number(rawSample);
+    if (!/^[a-z0-9_]+$/.test(metric) || !Number.isFinite(value) || !Number.isFinite(sample))
+      throw new Error('Invalid product metric output');
+    return { metric, value, sample };
   });
+}
+
+function count(value) {
+  return Number.isFinite(value) ? value : 0;
 }
 
 function number(value) {
@@ -107,6 +90,11 @@ function percentile(values, fraction) {
   if (values.length === 0) return null;
   const ordered = values.toSorted((a, b) => a - b);
   return ordered[Math.ceil(fraction * ordered.length) - 1];
+}
+
+function emailFailureRate(delivery) {
+  const attempts = delivery === null ? 0 : delivery.emails_sent + delivery.email_failures;
+  return attempts === 0 ? null : delivery.email_failures / attempts;
 }
 
 export function renderDashboard({ timestamp, signals, logs, products }) {
@@ -123,23 +111,15 @@ export function renderDashboard({ timestamp, signals, logs, products }) {
       'Delivery',
       [
         ['Oldest pending outbox (s)', signals.outbox_age_seconds],
-        ['Latest worker retries', logs.delivery?.outbox_retry_total],
-        ['Latest email failure rate', logs.delivery?.email_failure_rate],
+        ['Worker retries in 28 days', logs.delivery?.retries],
+        ['Email failure rate in 28 days', emailFailureRate(logs.delivery)],
       ],
     ],
     [
       'Realtime',
       [
         ['Tokens issued in 28 days', logs.realtime_tokens],
-        [
-          'Latest publish p95 (ms)',
-          percentile(
-            Array.isArray(logs.realtime?.realtime_publish_delay_ms)
-              ? logs.realtime.realtime_publish_delay_ms.filter(Number.isFinite)
-              : [],
-            0.95,
-          ),
-        ],
+        ['p95 publish delay in 28 days (ms)', percentile(logs.publish_delays, 0.95)],
       ],
     ],
     [
@@ -161,7 +141,7 @@ export function renderDashboard({ timestamp, signals, logs, products }) {
       products.map(({ metric, value, sample }) => [`${metric} (n=${number(sample)})`, value]),
     ],
   ];
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Between Moves pilot dashboard</title><style>body{font:1rem system-ui;max-width:80rem;margin:auto;padding:2rem;background:#f7f2e8;color:#17233b}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:1rem}section{background:white;padding:1rem;border:1px solid #b7b7b7;border-radius:.5rem}dt{font-size:.9rem}dd{font-size:1.4rem;font-weight:700;margin:0 0 1rem}small{display:block;margin-bottom:2rem}</style><h1>Between Moves pilot dashboard</h1><small>Generated ${timestamp}; aggregate values only. Worker snapshots are per dispatch.</small><main>${panels.map(([title, rows]) => `<section><h2>${title}</h2><dl>${rows.map(([label, value]) => `<dt>${label}</dt><dd>${number(value)}</dd>`).join('')}</dl></section>`).join('')}</main></html>\n`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Between Moves pilot dashboard</title><style>body{font:1rem system-ui;max-width:80rem;margin:auto;padding:2rem;background:#f7f2e8;color:#17233b}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:1rem}section{background:white;padding:1rem;border:1px solid #b7b7b7;border-radius:.5rem}dt{font-size:.9rem}dd{font-size:1.4rem;font-weight:700;margin:0 0 1rem}small{display:block;margin-bottom:2rem}</style><h1>Between Moves pilot dashboard</h1><small>Generated ${timestamp}; aggregate values only.</small><main>${panels.map(([title, rows]) => `<section><h2>${title}</h2><dl>${rows.map(([label, value]) => `<dt>${label}</dt><dd>${number(value)}</dd>`).join('')}</dl></section>`).join('')}</main></html>\n`;
 }
 
 export async function runDashboard({

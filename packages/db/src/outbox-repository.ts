@@ -90,28 +90,38 @@ export class PgOutboxRepository implements OutboxRepository {
     return result.rows.map(parseOutboxRow);
   }
 
-  async markSent(eventId: string, sentAt: Date): Promise<void> {
-    await this.database.query(
-      `update outbox_events set sent_at = $2
-        where id = $1 and sent_at is null and failed_at is null`,
-      [eventId, sentAt],
+  async markSent(event: ClaimedOutboxEvent, sentAt: Date): Promise<boolean> {
+    const result = await this.database.query(
+      `update outbox_events set sent_at = $4
+        where id = $1 and attempts = $2 and available_at = $3
+          and sent_at is null and failed_at is null`,
+      [event.id, event.attempts, event.availableAt, sentAt],
     );
+    return result.rowCount === 1;
   }
 
-  async releaseForRetry(eventId: string, availableAt: Date, error: string): Promise<void> {
-    await this.database.query(
-      `update outbox_events set available_at = $2, last_error = $3
-        where id = $1 and sent_at is null and failed_at is null`,
-      [eventId, availableAt, error],
+  async releaseForRetry(
+    event: ClaimedOutboxEvent,
+    availableAt: Date,
+    error: string,
+  ): Promise<boolean> {
+    const result = await this.database.query(
+      `update outbox_events set available_at = $4, last_error = $5
+        where id = $1 and attempts = $2 and available_at = $3
+          and sent_at is null and failed_at is null`,
+      [event.id, event.attempts, event.availableAt, availableAt, error],
     );
+    return result.rowCount === 1;
   }
 
-  async markFailed(eventId: string, failedAt: Date, error: string): Promise<void> {
-    await this.database.query(
-      `update outbox_events set failed_at = $2, last_error = $3
-        where id = $1 and sent_at is null and failed_at is null`,
-      [eventId, failedAt, error],
+  async markFailed(event: ClaimedOutboxEvent, failedAt: Date, error: string): Promise<boolean> {
+    const result = await this.database.query(
+      `update outbox_events set failed_at = $4, last_error = $5
+        where id = $1 and attempts = $2 and available_at = $3
+          and sent_at is null and failed_at is null`,
+      [event.id, event.attempts, event.availableAt, failedAt, error],
     );
+    return result.rowCount === 1;
   }
 
   async oldestUnsentCreatedAt(): Promise<Date | null> {

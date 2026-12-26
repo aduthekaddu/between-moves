@@ -20,6 +20,7 @@ import {
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { parseOutboxRow, type OutboxRow } from './outbox-repository';
 import { readNamedFinalStandings } from './pg-season-closing';
+import { readOnlySnapshot } from './read-only-snapshot';
 
 type Row = QueryResultRow & Readonly<Record<string, unknown>>;
 
@@ -103,25 +104,6 @@ function formerMembershipIds(value: unknown): ReadonlySet<string> {
     throw new Error('Invalid Closing Book former Members');
   }
   return new Set(value as string[]);
-}
-
-/** Run reads in one repeatable-read, read-only transaction so they share a snapshot. */
-async function readOnlySnapshot<T>(
-  database: Pool,
-  operation: (client: PoolClient) => Promise<T>,
-): Promise<T> {
-  const client = await database.connect();
-  try {
-    await client.query('begin isolation level repeatable read read only');
-    const result = await operation(client);
-    await client.query('commit');
-    return result;
-  } catch (error) {
-    await client.query('rollback').catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 /** Completed Games with a result, finished by the closing instant, in the order they ended. */

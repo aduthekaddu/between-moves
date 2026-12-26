@@ -45,19 +45,19 @@ Note: `apps/web/.env.example` also lists `ANALYSIS_ENABLED` and `ANALYSIS_ENGINE
 
 Set `TRIGGER_PROJECT_ID` in the shell that runs `trigger:dev` or `trigger:deploy`. Copy the remaining keys from `apps/worker/.env.example` into the matching Trigger.dev environment (Staging or Production).
 
-| Variable                  | Required                           | Validation / notes                                                                                                                                    |
-| ------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TRIGGER_PROJECT_ID`      | Deploy shell only                  | Must start with `proj_` (`apps/worker/trigger.config.ts`). Copy from Trigger.dev Project Settings, not the URL slug.                                  |
-| `DATABASE_URL`            | Yes                                | Same PostgreSQL database as `apps/web`, with `sslmode=require`.                                                                                       |
-| `BETTER_AUTH_SECRET`      | Yes (outbox)                       | Same value as Vercel; unseals magic-link and invitation outbox payloads.                                                                              |
-| `RESEND_API_KEY`          | Yes (outbox)                       | Resend API key for outbound magic links, invitations, and nudges.                                                                                     |
-| `RESEND_FROM_EMAIL`       | Yes (outbox)                       | Sender address on a domain verified in Resend.                                                                                                        |
-| `APP_ORIGIN`              | Recommended; required for analysis | Deployed web origin (same as Vercel). Needed for realtime publish, nudge deep links, and analysis callback URLs.                                      |
-| `REALTIME_SERVER_KEY`     | Recommended                        | Same value as Vercel. If either `APP_ORIGIN` or `REALTIME_SERVER_KEY` is unset, realtime publish is skipped.                                          |
-| `ANALYSIS_ENABLED`        | Set `false` until engine exists    | `runAnalysisWorker` in `apps/worker/src/composition.ts` returns `disabled` only when this is the exact string `false`. Unset leaves analysis enabled. |
-| `ANALYSIS_WORKER_URL`     | When analysis is enabled           | Engine endpoint URL that accepts signed job `POST` requests.                                                                                          |
-| `ANALYSIS_WORKER_SECRET`  | When analysis is enabled           | Shared HMAC secret; must match `apps/web` and the engine.                                                                                             |
-| `ANALYSIS_ENGINE_VERSION` | No                                 | Defaults to `v1` in `apps/worker/src/composition.ts` when unset.                                                                                      |
+| Variable                  | Required                           | Validation / notes                                                                                                                                                                           |
+| ------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TRIGGER_PROJECT_ID`      | Deploy shell only                  | Must start with `proj_` (`apps/worker/trigger.config.ts`). Copy from Trigger.dev Project Settings, not the URL slug.                                                                         |
+| `DATABASE_URL`            | Yes                                | Same PostgreSQL database as `apps/web`, with `sslmode=require`.                                                                                                                              |
+| `BETTER_AUTH_SECRET`      | Yes (outbox)                       | Same value as Vercel; unseals magic-link and invitation outbox payloads.                                                                                                                     |
+| `RESEND_API_KEY`          | Yes (outbox)                       | Resend API key for outbound magic links, invitations, and nudges.                                                                                                                            |
+| `RESEND_FROM_EMAIL`       | Yes (outbox)                       | Sender address on a domain verified in Resend.                                                                                                                                               |
+| `APP_ORIGIN`              | Recommended; required for analysis | Deployed web origin (same as Vercel). Needed for realtime publish, nudge deep links, and analysis callback URLs.                                                                             |
+| `REALTIME_SERVER_KEY`     | Recommended                        | Same value as Vercel. If either `APP_ORIGIN` or `REALTIME_SERVER_KEY` is unset, realtime publish is skipped, and the worker logs a `delivery.realtime-publish-skipped` error for each event. |
+| `ANALYSIS_ENABLED`        | Set `false` until engine exists    | `runAnalysisWorker` in `apps/worker/src/composition.ts` returns `disabled` only when this is the exact string `false`. Unset leaves analysis enabled.                                        |
+| `ANALYSIS_WORKER_URL`     | When analysis is enabled           | Engine endpoint URL that accepts signed job `POST` requests.                                                                                                                                 |
+| `ANALYSIS_WORKER_SECRET`  | When analysis is enabled           | Shared HMAC secret; must match `apps/web` and the engine.                                                                                                                                    |
+| `ANALYSIS_ENGINE_VERSION` | No                                 | Defaults to `v1` in `apps/worker/src/composition.ts` when unset.                                                                                                                             |
 
 ## Deployment and migration order
 
@@ -84,11 +84,9 @@ Verify the JSON log output `{"event":"db.migration-up","changed":[...]}` lists t
 
 ### 3. Deploy the web app (`apps/web`) to Vercel
 
-`vercel.json` configures the Vercel build:
+Set the Vercel project's **Root Directory** to `apps/web`. Include files outside that directory so the build can use the workspace lockfile and shared packages.
 
-- `installCommand`: `pnpm install --frozen-lockfile`
-- `buildCommand`: `pnpm --filter @between-moves/web build`
-- `outputDirectory`: `.next`
+`apps/web/vercel.json` selects the Next.js preset. Leave the install command, build command and output directory at their defaults. To check the build locally, run `pnpm install --frozen-lockfile` at the repository root, then run `pnpm build` inside `apps/web`. Next.js writes its output to `.next` in that directory.
 
 After deployment, verify readiness against the deployed origin:
 
@@ -102,11 +100,11 @@ Confirm HTTP `200`, `"status":"ok"`, the expected `build.environment` and `build
 
 Sign-in magic links, invitations, nudges, season scoring, and Closing Books wait in PostgreSQL `outbox_events` until the worker runs against that same database.
 
-From `apps/worker`, authenticate and deploy with CLI version `4.5.6` (matching `@trigger.dev/sdk` in `apps/worker/package.json`):
+From `apps/worker`, authenticate and deploy with CLI version `4.9.10` (matching `@trigger.dev/sdk` in `apps/worker/package.json`):
 
 ```bash
 cd apps/worker
-pnpm dlx trigger.dev@4.5.6 login
+pnpm dlx trigger.dev@4.9.10 login
 TRIGGER_PROJECT_ID="proj_<id>" pnpm trigger:deploy
 ```
 
@@ -119,10 +117,12 @@ TRIGGER_PROJECT_ID="proj_<id>" pnpm trigger:deploy --env staging
 
 `apps/worker/trigger.config.ts` discovers tasks under `apps/worker/src/trigger`. Confirm these tasks appear in the Trigger.dev dashboard:
 
-- `outbox-dispatcher-schedule` — runs every minute (`* * * * *`), looping 12 times at 5-second intervals (`concurrencyLimit: 1`).
+- `outbox-dispatcher-schedule` — runs every minute (`* * * * *`), polling up to 12 times with 5 seconds between polls (`concurrencyLimit: 1`).
 - `outbox-dispatcher` — event-triggered task sharing the same concurrency-1 queue.
 - `nudge-dispatcher-schedule` — runs every 15 minutes (`*/15 * * * *`, `concurrencyLimit: 1`, `maxAttempts: 3`).
-- `analysis-worker-schedule` — runs every minute (`* * * * *`), looping 12 times at 5-second intervals. While `ANALYSIS_ENABLED=false`, each call returns `disabled` before leasing a job.
+- `analysis-worker-schedule` — runs every minute (`* * * * *`), polling up to 12 times with 5 seconds between polls. With `ANALYSIS_ENABLED=false`, the worker exits before opening a database pool.
+
+The outbox and analysis schedules each reuse one database pool per run. They start work only in the first 60 seconds of the 120-second run limit. This leaves time for the last request and cleanup.
 
 `pnpm trigger:dev` attaches to Trigger.dev's Development environment only while the local process stays running.
 
