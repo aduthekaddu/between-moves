@@ -297,7 +297,8 @@ function pushedOut(
   if (to.recentResults.length < RAIL_RECENT_RESULT_LIMIT) return false;
   return to.recentResults.every((result) =>
     'completedAt' in game
-      ? result.completedAt >= game.completedAt
+      ? result.completedAt > game.completedAt ||
+        (result.completedAt.getTime() === game.completedAt.getTime() && result.gameId > game.gameId)
       : from.recentResults.every((earlier) => earlier.gameId !== result.gameId),
   );
 }
