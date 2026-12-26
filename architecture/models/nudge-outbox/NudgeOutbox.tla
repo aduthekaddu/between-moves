@@ -117,7 +117,7 @@ Settle(w) ==
   /\ worker[w].pc = "settling"
   /\ LET i == worker[w].event
          o == worker[w].outcome IN
-       IF outbox[i].settled # "no"
+       IF outbox[i].settled # "no" \/ outbox[i].attempts # worker[w].attempt
        THEN UNCHANGED outbox
        ELSE CASE o = "processed" -> outbox' = [outbox EXCEPT ![i].settled = "sent", ![i].leased = FALSE]
               [] o = "failed" -> outbox' = [outbox EXCEPT ![i].settled = "failed", ![i].leased = FALSE]
