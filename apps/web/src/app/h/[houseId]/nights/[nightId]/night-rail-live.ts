@@ -212,7 +212,6 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const revisions = () => ({ presence: presenceRevision, rail: railRevision });
   let stream: StreamState = { kind: 'connecting' };
   let connection = 0;
-  const isCurrentConnection = (readOn: number) => stream.kind === 'open' && readOn === connection;
   const caughtUp = (part: 'rail' | 'chat', readOn: number) => {
     // A read that started before this connection opened can miss events sent in between.
     if (stream.kind !== 'open' || readOn !== connection) return;
@@ -265,8 +264,9 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     (read) => {
       if (writeRail(read.snapshot, read.atStart)) {
         caughtUp('rail', read.readOn);
+        // Only skip when a newer reconnect already opened (and queued its own rail read).
         if (
-          isCurrentConnection(read.readOn) &&
+          read.readOn === connection &&
           isEndedEmpty(read.snapshot) &&
           isEndedEmpty(options.readSnapshot())
         ) {
@@ -312,7 +312,7 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
         if (written && options.onIdle !== undefined && isEndedEmpty(options.readSnapshot())) {
           if (
             result.outcome === 'repaired' &&
-            isCurrentConnection(readOn) &&
+            readOn === connection &&
             isEndedEmpty(result.snapshot)
           ) {
             options.onIdle();

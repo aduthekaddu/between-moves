@@ -1011,4 +1011,34 @@ describe('Night rail live session', () => {
     expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([newBoard.gameId]);
     session.stop();
   });
+
+  it('[BM-038] still confirms idle when the stream drops without reconnecting during the final rail read', async () => {
+    const onIdle = vi.fn();
+    const session = liveSession(undefined, {
+      initialRail: { ...rail, activeBoards: [] },
+      onIdle,
+    });
+    const endedEmpty: NightRailSnapshotResponse = {
+      ...rail,
+      state: 'ended',
+      nightSequence: '2',
+      endedAt: '2026-09-04T16:00:00.000Z',
+      activeBoards: [],
+    };
+    const finalCheck = pending<NightRailSnapshotResponse>();
+    session.requests.refetchRail.mockImplementationOnce(() => finalCheck.promise);
+
+    session.open();
+    session.event('night.ended', rail.nightId, '2', { at: '2026-09-04T16:00:00.000Z' });
+    await settle();
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(1);
+
+    // Stream drops and cannot reconnect (for example after a 503), so no newer connection opens.
+    session.interrupt();
+    finalCheck.resolve(endedEmpty);
+    await settle();
+
+    expect(onIdle).toHaveBeenCalledOnce();
+    session.stop();
+  });
 });
