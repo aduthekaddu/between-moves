@@ -190,7 +190,12 @@ export interface NightRailLiveOptions {
   readonly applyChat: (incoming: HouseChatSnapshotResponse) => void;
   /** Whether the stream is open and the page has caught up with it. */
   readonly setLive: (live: boolean) => void;
+  /** Called once a canonical rail read confirms an ended Night with no active boards. */
+  readonly onIdle?: () => void;
 }
+
+const isEndedEmpty = (snapshot: NightRailSnapshotResponse) =>
+  snapshot.state === 'ended' && snapshot.activeBoards.length === 0;
 
 /** An open stream is live once every read in `waitingFor` lands; those reads cover what it missed. */
 type StreamState =
@@ -257,7 +262,12 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
       return { snapshot: await requests.refetchRail(), atStart, readOn };
     },
     (read) => {
-      if (writeRail(read.snapshot, read.atStart)) caughtUp('rail', read.readOn);
+      if (writeRail(read.snapshot, read.atStart)) {
+        caughtUp('rail', read.readOn);
+        if (isEndedEmpty(read.snapshot) && isEndedEmpty(options.readSnapshot())) {
+          options.onIdle?.();
+        }
+      }
     },
   );
   source.onopen = () => {
@@ -291,7 +301,12 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     const atStart = revisions();
     void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail)
       .then((result) => {
-        if (result.outcome !== 'ignored') writeRail(result.snapshot, atStart);
+        if (result.outcome === 'ignored') return;
+        const written = writeRail(result.snapshot, atStart);
+        if (written && options.onIdle !== undefined && isEndedEmpty(options.readSnapshot())) {
+          if (result.outcome === 'repaired' && isEndedEmpty(result.snapshot)) options.onIdle();
+          else durableRail.request();
+        }
       })
       .catch(() => durableRail.request());
   };
