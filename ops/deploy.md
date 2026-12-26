@@ -84,11 +84,9 @@ Verify the JSON log output `{"event":"db.migration-up","changed":[...]}` lists t
 
 ### 3. Deploy the web app (`apps/web`) to Vercel
 
-`vercel.json` configures the Vercel build:
+Set the Vercel project's **Root Directory** to `apps/web`. Include files outside that directory so the build can use the workspace lockfile and shared packages.
 
-- `installCommand`: `pnpm install --frozen-lockfile`
-- `buildCommand`: `pnpm --filter @between-moves/web build`
-- `outputDirectory`: `.next`
+`apps/web/vercel.json` selects the Next.js preset. Leave the install command, build command and output directory at their defaults. To check the build locally, run `pnpm install --frozen-lockfile` at the repository root, then run `pnpm build` inside `apps/web`. Next.js writes its output to `.next` in that directory.
 
 After deployment, verify readiness against the deployed origin:
 

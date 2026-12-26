@@ -13,7 +13,12 @@ export function SignOutButton() {
     setPending(true);
     setError(false);
     try {
-      const response = await fetch('/api/auth/sign-out', { method: 'POST' });
+      // Better Auth answers 415 to a POST without a JSON body.
+      const response = await fetch('/api/auth/sign-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
       if (!response.ok) throw new Error('Sign-out failed');
       router.replace('/sign-in');
       router.refresh();
