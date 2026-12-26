@@ -97,6 +97,39 @@ describe('Nudge email adapters', () => {
     );
   });
 
+  it('[BM-029] counts a Nudge as delivered when a retry has new text for a key Resend already used (#224)', async () => {
+    const accepted = new Map<string, string>();
+    /** Answers like Resend: one email per key, and a 409 when the same key comes with another body. */
+    const provider = vi.fn<typeof fetch>(async (_url, init) => {
+      const key = new Headers(init?.headers).get('Idempotency-Key') ?? '';
+      const first = accepted.get(key);
+      accepted.set(key, first ?? String(init?.body));
+      if (first === undefined) throw new DOMException('Timed out', 'TimeoutError');
+      return first === init?.body
+        ? Response.json({ id: 'email_127' })
+        : Response.json({ statusCode: 409, name: 'invalid_idempotent_request' }, { status: 409 });
+    });
+    let now = sentAt;
+    const metrics = { incrementEmailSend: vi.fn() };
+    const sender = new ResendNudgeEmailSender({
+      apiKey: 're_test_key',
+      from: 'Between Moves <nudges@betweenmoves.app>',
+      fetch: provider,
+      metrics,
+      now: () => now,
+    });
+    const moveDueAt = new Date('2026-09-16T10:30:30.000Z');
+    const attempt = () =>
+      sender.sendNudge({ ...advance, moveDueAt }, { idempotencyKey: 'nudge-event-4' });
+
+    await expect(attempt()).rejects.toThrow('Resend email request failed');
+    now = new Date(sentAt.getTime() + 60_000);
+    await expect(attempt()).resolves.toBe('duplicate');
+    expect(new Set(provider.mock.calls.map(([, init]) => init?.body)).size).toBe(2);
+    expect(accepted.size).toBe(1);
+    expect(metrics.incrementEmailSend.mock.calls).toEqual([['failure'], ['success']]);
+  });
+
   it('[BM-029] [DR-DELIV-03] surfaces provider failure for durable outbox retry', async () => {
     const sender = new ResendNudgeEmailSender({
       apiKey: 're_test_key',

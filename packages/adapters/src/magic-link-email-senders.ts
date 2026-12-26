@@ -25,7 +25,7 @@ export class ResendMagicLinkEmailSender implements MagicLinkEmailSender {
     message: MagicLinkEmail,
     options: { readonly idempotencyKey: string },
   ): Promise<MagicLinkEmailSendResult> {
-    await this.client.send(
+    return this.client.send(
       {
         to: message.email,
         subject: 'Sign in to Between Moves',
@@ -33,7 +33,6 @@ export class ResendMagicLinkEmailSender implements MagicLinkEmailSender {
       },
       options.idempotencyKey,
     );
-    return 'sent';
   }
 }
 
