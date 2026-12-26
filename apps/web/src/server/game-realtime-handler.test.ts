@@ -61,6 +61,7 @@ function setup(): GameRealtimeDependencies {
     limitToken: vi.fn(async () => ({ allowed: true, retryAfterSeconds: 0 })),
     issueToken: (input) => issuer.issueGame(input),
     fanout: new RealtimeNightFanout(),
+    logger: { log: vi.fn() },
     metrics: createRealtimeMetricStubs(),
     clock: { now: () => now },
   };
@@ -101,6 +102,7 @@ describe('BM-043 Game subscriptions', () => {
     vi.mocked(deps.readPosition).mockResolvedValueOnce({ ...position, mode: 'correspondence' });
     expect((await handler(tokenRequest(), houseId, gameId)).status).toBe(404);
     expect(deps.metrics.snapshot().realtime_token_issue_total).toBe(0);
+    expect(deps.logger.log).not.toHaveBeenCalled();
   });
 
   it('issues a subscribe-only token to a non-seated House Member and streams a Game event', async () => {
@@ -108,6 +110,16 @@ describe('BM-043 Game subscriptions', () => {
     const response = await createGameRealtimeTokenHandler(deps)(tokenRequest(), houseId, gameId);
     expect(response.status).toBe(200);
     const issued = (await response.json()) as { token: string; channel: string };
+    expect(deps.logger.log).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        event: 'realtime.token-issued',
+        outcome: 'success',
+        actorId: userId,
+        houseId,
+        gameId,
+      }),
+    );
+    expect(JSON.stringify(vi.mocked(deps.logger.log).mock.calls)).not.toContain(issued.token);
     const capability = inspectRealtimeCapabilityToken(issued.token, serverKey, now).capability;
     expect(capability).toEqual({ [issued.channel]: ['subscribe'] });
     expect(deps.metrics.snapshot().realtime_token_issue_total).toBe(1);
@@ -221,5 +233,29 @@ describe('BM-043 Game subscriptions', () => {
     expect((await handler(streamRequest(expired.token), houseId, gameId)).status).toBe(403);
     vi.mocked(deps.requireViewer).mockRejectedValueOnce(new AuthenticationRequiredError());
     expect((await handler(streamRequest(expired.token), houseId, gameId)).status).toBe(401);
+  });
+
+  it('closes a Game stream and clears both timers on request abort', async () => {
+    vi.useFakeTimers();
+    try {
+      const deps = setup();
+      const issued = deps.issueToken({
+        houseId,
+        gameId,
+        clientId: userId,
+        displayName: 'Mira',
+        issuedAt: now,
+      });
+      const controller = new AbortController();
+      const request = new Request(streamRequest(issued.token), { signal: controller.signal });
+      const response = await createGameRealtimeStreamHandler(deps)(request, houseId, gameId);
+      const reader = response.body!.getReader();
+      await reader.read();
+      controller.abort();
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(reader.read()).resolves.toMatchObject({ done: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

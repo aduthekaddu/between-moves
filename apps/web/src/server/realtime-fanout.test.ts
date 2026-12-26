@@ -60,4 +60,35 @@ describe('Realtime Night fan-out', () => {
     expect(listener).toHaveBeenCalledOnce();
     expect(listener).toHaveBeenCalledWith(offered);
   });
+
+  it('removes failed listeners and delivers the same event to the rest of both channels', () => {
+    const fanout = new RealtimeNightFanout();
+    const disconnected = vi.fn(() => {
+      throw new TypeError('Stream closed');
+    });
+    const rail = vi.fn();
+    const game = vi.fn();
+    fanout.subscribe('night', disconnected);
+    fanout.subscribe('night', rail);
+    fanout.subscribeGame(envelope.channel, disconnected);
+    fanout.subscribeGame(envelope.channel, game);
+    expect(fanout.publish('night', envelope)).toBe('published');
+    expect(fanout.publish('night', envelope)).toBe('duplicate');
+    const next = { ...envelope, id: 'next' };
+    fanout.publish('night', next);
+    expect(disconnected).toHaveBeenCalledTimes(2);
+    expect(rail.mock.calls).toEqual([[envelope], [next]]);
+    expect(game.mock.calls).toEqual([[envelope], [next]]);
+  });
+
+  it('deduplicates recent events and forgets old IDs after 10,000 deliveries', () => {
+    const fanout = new RealtimeNightFanout();
+    fanout.publish('night', envelope);
+    for (let i = 1; i <= 10_000; i++) {
+      fanout.publish('night', { ...envelope, id: String(i) });
+    }
+    expect(fanout.publish('night', { ...envelope, id: '10000' })).toBe('duplicate');
+    expect(fanout.publish('night', { ...envelope, id: '1' })).toBe('duplicate');
+    expect(fanout.publish('night', envelope)).toBe('published');
+  });
 });

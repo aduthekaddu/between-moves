@@ -1,45 +1,35 @@
 import type { RealtimePublishEnvelope } from '@between-moves/adapters';
 import { isGameRealtimeTopic } from '@between-moves/domain';
+import { RealtimeSubscribers } from './realtime-subscribers';
+
+const RECENT_EVENT_LIMIT = 10_000;
 
 export type RealtimeFanoutListener = (envelope: RealtimePublishEnvelope) => void;
 
 /** [BM-038] [BM-043] Process-local Night and Game subscribers. */
 export class RealtimeNightFanout {
-  private readonly listeners = new Map<string, Set<RealtimeFanoutListener>>();
-  private readonly gameListeners = new Map<string, Set<RealtimeFanoutListener>>();
+  private readonly listeners = new RealtimeSubscribers<RealtimePublishEnvelope>();
+  private readonly gameListeners = new RealtimeSubscribers<RealtimePublishEnvelope>();
   private readonly seen = new Set<string>();
 
   publish(nightId: string | null, envelope: RealtimePublishEnvelope): 'published' | 'duplicate' {
     if (this.seen.has(envelope.id)) return 'duplicate';
     this.seen.add(envelope.id);
-    const listeners = nightId === null ? undefined : this.listeners.get(nightId);
-    if (listeners !== undefined) {
-      for (const listener of listeners) listener(envelope);
+    if (this.seen.size > RECENT_EVENT_LIMIT) {
+      const oldest = this.seen.values().next().value;
+      if (oldest !== undefined) this.seen.delete(oldest);
     }
-    if (isGameRealtimeTopic(envelope.name)) {
-      for (const listener of this.gameListeners.get(envelope.channel) ?? []) listener(envelope);
-    }
+    if (nightId !== null) this.listeners.publish(nightId, envelope);
+    if (isGameRealtimeTopic(envelope.name)) this.gameListeners.publish(envelope.channel, envelope);
     return 'published';
   }
 
   subscribe(nightId: string, listener: RealtimeFanoutListener): () => void {
-    const listeners = this.listeners.get(nightId) ?? new Set<RealtimeFanoutListener>();
-    listeners.add(listener);
-    this.listeners.set(nightId, listeners);
-    return () => {
-      listeners.delete(listener);
-      if (listeners.size === 0) this.listeners.delete(nightId);
-    };
+    return this.listeners.subscribe(nightId, listener);
   }
 
   subscribeGame(channel: string, listener: RealtimeFanoutListener): () => void {
-    const listeners = this.gameListeners.get(channel) ?? new Set<RealtimeFanoutListener>();
-    listeners.add(listener);
-    this.gameListeners.set(channel, listeners);
-    return () => {
-      listeners.delete(listener);
-      if (listeners.size === 0) this.gameListeners.delete(channel);
-    };
+    return this.gameListeners.subscribe(channel, listener);
   }
 }
 
