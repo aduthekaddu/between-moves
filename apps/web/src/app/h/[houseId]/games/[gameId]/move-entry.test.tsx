@@ -494,6 +494,42 @@ describe('live move entry', () => {
       expect(claims()).toHaveLength(1);
     });
 
+    it('[BM-041] aborts a stalled flag claim and retries with the same command id', async () => {
+      vi.useFakeTimers({ now: Date.parse('2026-09-24T12:00:00.000Z') });
+      let ended = false;
+      let attempts = 0;
+      fetchMock.mockImplementation((url: string, options?: RequestInit) => {
+        if (url.endsWith('/flag')) {
+          attempts += 1;
+          if (attempts === 1) {
+            return new Promise<Response>((_resolve, reject) => {
+              options?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              });
+            });
+          }
+          ended = true;
+          return Promise.resolve(json({ state: 'completed' }));
+        }
+        return Promise.resolve(
+          json({
+            ...initial,
+            viewerColor: 'black',
+            serverNow: new Date().toISOString(),
+            ...(ended ? { state: 'completed', result: 'black_win' } : {}),
+          }),
+        );
+      });
+      await mount({ ...initial, viewerColor: 'black' });
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      // After the 10s request timeout plus 10s retry backoff, the stalled POST retries with the same id.
+      await pass(20);
+      expect(claims()).toHaveLength(2);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+      expect(turn()).toBe('Game complete');
+    });
+
     it('[BM-041] leaves the flag to the players when a spectator watches', async () => {
       await mountAgainstClock(null);
       await pass(65);

@@ -35,7 +35,11 @@ export function problemDetail(body: unknown): string | null {
  */
 export async function postHouseCommand(
   url: string,
-  options: { readonly body?: unknown; readonly idempotencyKey?: string } = {},
+  options: {
+    readonly body?: unknown;
+    readonly idempotencyKey?: string;
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<CommandOutcome> {
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -45,6 +49,7 @@ export async function postHouseCommand(
       method: 'POST',
       headers,
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     const text = await response.text();
     let body: unknown = null;

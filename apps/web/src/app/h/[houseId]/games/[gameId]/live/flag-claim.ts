@@ -5,6 +5,7 @@ import { generateClientCommandId } from '../client-command-id';
 import type { MoveEntryPosition } from '../move-entry-wire';
 import { remainingTime } from './countdown';
 
+const REQUEST_TIMEOUT_MS = 10_000;
 const RETRY_MS = 10_000;
 const SOONEST_AFTER_REFUSAL_MS = 1_000;
 
@@ -35,6 +36,7 @@ export function useFlagClaim(
     const url = `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}`;
     let stopped = false;
     let timer: number | undefined;
+    let inFlight: AbortController | undefined;
 
     function claimAtZero(known: MoveEntryPosition, soonest = 0) {
       const remaining = known.state === 'active' ? remainingTime(known, 0) : null;
@@ -44,7 +46,17 @@ export function useFlagClaim(
     }
 
     async function claim(body: { readonly clientCommandId: string }) {
-      const { ok, status, retryAfterSeconds } = await postHouseCommand(`${url}/flag`, { body });
+      const controller = new AbortController();
+      inFlight = controller;
+      const deadline = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      let outcome: Awaited<ReturnType<typeof postHouseCommand>>;
+      try {
+        outcome = await postHouseCommand(`${url}/flag`, { body, signal: controller.signal });
+      } finally {
+        window.clearTimeout(deadline);
+        if (inFlight === controller) inFlight = undefined;
+      }
+      const { ok, status, retryAfterSeconds } = outcome;
       if (ok) dispatch({ type: 'reconcileWanted', background: true });
       if (ok || stopped) return;
       if (status === 409) {
@@ -63,6 +75,7 @@ export function useFlagClaim(
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      inFlight?.abort();
     };
   }, [
     blackMs,
