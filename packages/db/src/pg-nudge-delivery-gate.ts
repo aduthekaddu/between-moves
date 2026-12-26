@@ -1,5 +1,6 @@
 import {
   NUDGE_DUE_TOPIC,
+  PermanentOutboxError,
   type ClaimedOutboxEvent,
   type NudgeDeliveryGate,
   type NudgeEmail,
@@ -31,7 +32,7 @@ function eventPayload(event: ClaimedOutboxEvent): {
     Number(ply) < 0 ||
     (stage !== 'advance' && stage !== 'overdue')
   ) {
-    throw new Error('Invalid Nudge outbox event');
+    throw new PermanentOutboxError('Invalid Nudge outbox event');
   }
   return { recipientMembershipId, ply: Number(ply), stage };
 }

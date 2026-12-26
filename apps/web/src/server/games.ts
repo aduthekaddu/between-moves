@@ -80,6 +80,7 @@ function acceptanceDependencies(request: Request): GameSeatAcceptanceDependencie
       }),
     }),
     clock,
+    ids: { generate: () => generateUuidV7() },
     acceptances: new PgGameSeatAcceptanceRepository(database),
   };
 }

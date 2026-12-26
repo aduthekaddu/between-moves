@@ -239,6 +239,18 @@ describe('Closing Book repair', () => {
     expect(consume).toHaveBeenCalledTimes(3);
   });
 
+  it('leaves the remaining repairs for the next poll when time runs out', async () => {
+    const consume = vi.fn(async () => 'processed' as const);
+    await expect(
+      repairClosingBooks({
+        books: { findUnboundClosingEvents: async () => legacy },
+        consumer: { consume },
+        canStart: () => consume.mock.calls.length === 0,
+      }),
+    ).resolves.toBe(1);
+    expect(consume).toHaveBeenCalledOnce();
+  });
+
   it('[BM-048] asks for ten closings by default and does nothing when every book is bound', async () => {
     const findUnboundClosingEvents = vi.fn(async () => []);
     const consume = vi.fn();

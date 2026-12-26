@@ -68,7 +68,7 @@ export class ResendNudgeEmailSender implements NudgeEmailSender {
     options: { readonly idempotencyKey: string },
   ): Promise<NudgeEmailSendResult> {
     const now = this.options.now?.() ?? new Date();
-    await this.client.send(
+    return this.client.send(
       {
         to: delivery.email,
         subject: subject(delivery),
@@ -76,7 +76,6 @@ export class ResendNudgeEmailSender implements NudgeEmailSender {
       },
       options.idempotencyKey,
     );
-    return 'sent';
   }
 }
 

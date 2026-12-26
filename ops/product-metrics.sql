@@ -25,15 +25,12 @@ with active_houses as (
   select distinct a.membership_id from night_attendance a
   join ended_nights n on n.id = a.night_id
 ), correspondence_intervals as (
-  select hours from (
-    select m.server_received_at,
-      extract(epoch from (m.server_received_at -
-        lag(m.server_received_at, 1, g.created_at) over
-          (partition by m.game_id order by m.ply))) / 3600 as hours
-    from moves m join games g on g.id = m.game_id
-    where g.mode = 'correspondence'
-  ) intervals
-  where server_received_at >= now() - interval '28 days'
+  -- The first Move has no Move before it. games.created_at would add the wait for an opponent.
+  select extract(epoch from (m.server_received_at - previous.server_received_at)) / 3600 as hours
+  from moves m
+  join games g on g.id = m.game_id and g.mode = 'correspondence'
+  join moves previous on previous.game_id = m.game_id and previous.ply = m.ply - 1
+  where m.server_received_at >= now() - interval '28 days'
 )
 select 'houses_with_a_move_28d' as metric,
   count(distinct moved_houses.house_id)::numeric as value,
