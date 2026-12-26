@@ -539,6 +539,64 @@ describe('PostgreSQL durable Move repository', () => {
     });
   });
 
+  it('[BM-041] answers a retried late Move with the same flag result', async () => {
+    const clock = new FakeClock(receivedAt);
+    await database.query(
+      `update games set mode='live', clock_policy=$2, white_clock_ms=3000,
+        black_clock_ms=300000, turn_started_at=$3, move_due_at=null where id=$1`,
+      [gameId, { kind: 'live', initialMs: 300_000, incrementMs: 2_000 }, clock.now()],
+    );
+    clock.advance(3_000);
+    const late = { ...input(62, 0, { from: 'e2', to: 'e4' }), receivedAt: clock.now() };
+    const first = await repository.submit(context(world, 'white'), late);
+    clock.advance(1_000);
+    const retry = await repository.submit(context(world, 'white'), {
+      ...input(63, 0, { from: 'e2', to: 'e4' }, late.clientCommandId),
+      receivedAt: clock.now(),
+    });
+
+    expect(first).toMatchObject({ flagged: true, completedNow: true, replayed: false });
+    expect(retry).toEqual({ ...first, completedNow: false, replayed: true });
+    await expect(
+      database.query('select topic from outbox_events where aggregate_id=$1', [gameId]),
+    ).resolves.toMatchObject({ rowCount: 2 });
+    await expect(
+      repository.submit(context(world, 'black'), {
+        ...input(64, 0, { from: 'e2', to: 'e4' }, late.clientCommandId),
+        receivedAt: clock.now(),
+      }),
+    ).rejects.toMatchObject({ code: 'authorization_denied' });
+  });
+
+  it('[BM-041] refuses a late Move that reuses the ID of another command', async () => {
+    await database.query(
+      `update games set mode='live', clock_policy=$2, white_clock_ms=0,
+        black_clock_ms=300000, turn_started_at=$3, move_due_at=null where id=$1`,
+      [gameId, { kind: 'live', initialMs: 300_000, incrementMs: 2_000 }, receivedAt],
+    );
+    const late = input(62, 0, { from: 'e2', to: 'e4' });
+    await database.query(
+      `insert into game_lifecycle_commands
+        (game_id, house_id, actor_membership_id, client_command_id, action, command_ply, outcome,
+         created_at)
+       values ($1, $2, $3, $4, 'draw_offer', 0, '{}', $5)`,
+      [
+        gameId,
+        world.first.houseId,
+        world.first.member.membershipId,
+        late.clientCommandId,
+        receivedAt,
+      ],
+    );
+
+    await expect(repository.submit(context(world, 'white'), late)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(
+      database.query('select state from games where id=$1', [gameId]),
+    ).resolves.toMatchObject({ rows: [{ state: 'active' }] });
+  });
+
   it('[BM-041] leaves both live clocks untouched when a Move is illegal', async () => {
     await database.query(
       `update games set mode='live', clock_policy=$2, white_clock_ms=300000,

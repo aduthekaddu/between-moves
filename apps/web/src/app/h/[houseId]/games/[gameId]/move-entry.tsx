@@ -27,6 +27,7 @@ import { GameEnd, type RematchOffer } from './game-end';
 import { endingHeadline } from './game-ending';
 import { moveLabel, replayPositions } from './game-review';
 import { legalMoves, turnState } from './legal-moves';
+import { useFlagClaim } from './live/flag-claim';
 import { LiveClocks } from './live/live-clocks';
 import { materialBalance } from './material';
 import type { MoveEntryPosition } from './move-entry-wire';
@@ -239,6 +240,8 @@ export function MoveEntry({
       if (renewal !== undefined) clearTimeout(renewal);
     };
   }, [dispatch, gameId, houseId, live]);
+
+  useFlagClaim(houseId, gameId, position, dispatch);
 
   const endedHere = state.startedActive && position.state === 'completed';
   useEffect(() => {
