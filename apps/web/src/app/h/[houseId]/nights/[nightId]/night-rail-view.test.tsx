@@ -310,6 +310,40 @@ describe('Night rail view', () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
+  it('[BM-040] refetches ended-Night chat when the connection returns after an offline focus', async () => {
+    const read = vi
+      .fn<() => Promise<Response>>()
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(Response.json({ ...chat, chatSequence: '5', messages: [] }));
+    vi.stubGlobal('fetch', read);
+    vi.stubGlobal('EventSource', FakeEventSource);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <NightRailView
+          houseId={snapshot.houseId}
+          initial={{ ...snapshot, state: 'ended', activeBoards: [] }}
+          initialChat={chat}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain('See you Thursday');
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('See you Thursday');
+
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain('See you Thursday');
+
+    await act(async () => root.unmount());
+    window.dispatchEvent(new Event('online'));
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('[BM-039] keeps live presence when a rail repair from a stopped stream lands after a restart', async () => {
     const streams: FakeEventSource[] = [];
     class FakeEventSource {

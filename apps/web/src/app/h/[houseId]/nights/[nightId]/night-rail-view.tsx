@@ -156,7 +156,7 @@ export function NightRailView({
   }, [connected, houseId, snapshot.nightId]);
 
   // The stream can close before the last chat events arrive, and a message can still be removed
-  // later, so read the chat once after the stream and again when the reader comes back.
+  // later, so read the chat once after the stream and again when the reader comes back or reconnects.
   const readsChatOnReturn = attachRealtime && !connected && initialChat !== undefined;
   useEffect(() => {
     if (!readsChatOnReturn) return;
@@ -168,9 +168,11 @@ export function NightRailView({
     };
     if (streamed.current) read();
     window.addEventListener('focus', read);
+    window.addEventListener('online', read);
     document.addEventListener('visibilitychange', read);
     return () => {
       window.removeEventListener('focus', read);
+      window.removeEventListener('online', read);
       document.removeEventListener('visibilitychange', read);
     };
   }, [readsChatOnReturn, houseId, snapshot.nightId]);

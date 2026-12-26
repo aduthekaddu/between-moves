@@ -22,6 +22,7 @@ export function useFlagClaim(
   dispatch: BoardStore['dispatch'],
 ): void {
   const latest = useRef(position);
+  const tighten = useRef<((known: MoveEntryPosition) => void) | null>(null);
   useEffect(() => {
     latest.current = position;
   });
@@ -35,17 +36,23 @@ export function useFlagClaim(
     if (initial.viewerColor === null || initial.state !== 'active') return;
     const url = `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}`;
     let stopped = false;
+    let waitingForZero = false;
+    let scheduledAt = Number.POSITIVE_INFINITY;
     let timer: number | undefined;
     let inFlight: AbortController | undefined;
 
-    function claimAtZero(known: MoveEntryPosition, soonest = 0) {
+    function claimAtZero(known: MoveEntryPosition, soonest = 0, initialWait = false) {
       const remaining = known.state === 'active' ? remainingTime(known, 0) : null;
       if (remaining === null) return;
+      const delay = Math.max(soonest, remaining[known.sideToMove]);
       const body = { clientCommandId: generateClientCommandId() };
-      timer = window.setTimeout(claim, Math.max(soonest, remaining[known.sideToMove]), body);
+      waitingForZero = initialWait;
+      scheduledAt = Date.now() + delay;
+      timer = window.setTimeout(claim, delay, body);
     }
 
     async function claim(body: { readonly clientCommandId: string }) {
+      waitingForZero = false;
       const controller = new AbortController();
       inFlight = controller;
       const deadline = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -71,9 +78,20 @@ export function useFlagClaim(
       timer = window.setTimeout(claim, retryMs, body);
     }
 
-    claimAtZero(initial);
+    tighten.current = (known) => {
+      if (stopped || !waitingForZero) return;
+      const remaining = known.state === 'active' ? remainingTime(known, 0) : null;
+      if (remaining === null) return;
+      const delay = remaining[known.sideToMove];
+      if (Date.now() + delay >= scheduledAt) return;
+      window.clearTimeout(timer);
+      claimAtZero(known, 0, true);
+    };
+
+    claimAtZero(initial, 0, true);
     return () => {
       stopped = true;
+      tighten.current = null;
       window.clearTimeout(timer);
       inFlight?.abort();
     };
@@ -90,4 +108,8 @@ export function useFlagClaim(
     turnStartedAt,
     whiteMs,
   ]);
+
+  useEffect(() => {
+    if (position.serverNow !== undefined) tighten.current?.(latest.current);
+  }, [position.serverNow]);
 }
