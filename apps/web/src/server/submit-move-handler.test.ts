@@ -121,6 +121,12 @@ describe('BM-024 submit Move HTTP boundary', () => {
     expect(deps.metrics.incrementLiveFlagFall).toHaveBeenCalledOnce();
     expect(deps.metrics.observeLiveMoveLatency).toHaveBeenCalledWith(25);
     expect(deps.metrics.observeMoveAcceptLatency).not.toHaveBeenCalled();
+
+    vi.mocked(deps.metrics.incrementLiveFlagFall).mockImplementation(() => {
+      throw new Error('metrics are down');
+    });
+    const uncounted = await createSubmitMoveHandler(deps)(request(), houseId, gameId);
+    expect(uncounted.status).toBe(200);
   });
 
   it('[BM-024] returns and observes the server-derived canonical Move', async () => {

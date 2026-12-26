@@ -11,6 +11,7 @@ import { PgHouseAuthorizationMembershipRepository, PgSeasonRepository } from '@b
 import {
   HouseAuthorizationDeniedError,
   type ClosedSeasonView,
+  type HouseAuthorizationMembershipRepository,
   type HouseSeasonView,
   type ReadHouseSeasonRequest,
   type SeasonDependencies,
@@ -26,16 +27,22 @@ import { createHouseAuthorizationDenialRecorder } from './house-authorization-ob
 import { getLogger } from './logger';
 import { readRequestId } from '../kernel/request';
 import type { SeasonCommandHandlerDependencies } from './season-command-handler';
+import { requestMemberships } from './request-memberships';
 import { getViewer, requireViewer } from './viewer';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function seasonDependencies(requestId: string): SeasonDependencies {
+function seasonDependencies(
+  requestId: string,
+  memberships: HouseAuthorizationMembershipRepository = new PgHouseAuthorizationMembershipRepository(
+    getDatabase().pool,
+  ),
+): SeasonDependencies {
   const database = getDatabase().pool;
   return {
     authorizeHouseAction: createAuthorizeHouseAction({
-      memberships: new PgHouseAuthorizationMembershipRepository(database),
+      memberships,
       nightHosts: { isAssignedNightHost: async () => false },
       denials: createHouseAuthorizationDenialRecorder({
         logger: getLogger(),
@@ -72,8 +79,7 @@ export async function getHouseSeason(
   request: Request,
   houseId: string,
 ): Promise<HouseSeasonView | null> {
-  const requestId = readRequestId(request);
-  const dependencies = seasonDependencies(requestId);
+  const dependencies = seasonDependencies(readRequestId(request), requestMemberships(request));
   const query: ReadHouseSeasonRequest = { houseId, viewer: await getViewer(request) };
   return readHouseSeasonUseCase(query, {
     authorizeHouseAction: dependencies.authorizeHouseAction,
@@ -90,7 +96,7 @@ export async function getLastClosedSeason(
   request: Request,
   houseId: string,
 ): Promise<ClosedSeasonView | null> {
-  const dependencies = seasonDependencies(readRequestId(request));
+  const dependencies = seasonDependencies(readRequestId(request), requestMemberships(request));
   return readLastClosedSeasonUseCase(
     { houseId, viewer: await getViewer(request) },
     {
@@ -106,7 +112,7 @@ export async function getHouseSeasonState(
   houseId: string,
   seasonId: string,
 ): Promise<SeasonState | null> {
-  const dependencies = seasonDependencies(readRequestId(request));
+  const dependencies = seasonDependencies(readRequestId(request), requestMemberships(request));
   try {
     const context = await dependencies.authorizeHouseAction(
       { kind: 'view_house_content' },

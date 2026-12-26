@@ -156,6 +156,12 @@ export const houseWritePaths = Object.freeze([
     scope: 'house-id',
   },
   {
+    id: 'game.flag',
+    useCase: 'claimFlag',
+    route: 'apps/web/src/app/api/houses/[houseId]/games/[gameId]/flag/route.ts',
+    scope: 'house-id',
+  },
+  {
     id: 'game.reaction-set',
     useCase: 'setGameReaction',
     route: 'apps/web/src/app/api/houses/[houseId]/games/[gameId]/reactions/route.ts',
@@ -200,6 +206,8 @@ export const nonHouseWriteExports = Object.freeze([
   'readHouseRoster',
   'readPendingInvitations',
   'readGamePosition',
+  'readGameStatus',
+  'readHeadToHead',
   'readMoveShelf',
   'readOpenSeats',
   'readScheduledNights',

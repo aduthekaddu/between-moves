@@ -1,8 +1,9 @@
-import type {
-  ClaimedOutboxEvent,
-  InvitationEmailDeliveryCodec,
-  InvitationEmailDeliveryGate,
-  InvitationEmailSender,
+import {
+  PermanentOutboxError,
+  type ClaimedOutboxEvent,
+  type InvitationEmailDeliveryCodec,
+  type InvitationEmailDeliveryGate,
+  type InvitationEmailSender,
 } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
 import { createInvitationEmailConsumer } from './invitation-email';
@@ -64,5 +65,21 @@ describe('Invitation email consumer', () => {
     ).resolves.toBe('processed');
     expect(codec.open).not.toHaveBeenCalled();
     expect(sender.sendInvitation).not.toHaveBeenCalled();
+  });
+
+  it('[BM-030] parks an event without a sealed payload', async () => {
+    const invitations: InvitationEmailDeliveryGate = {
+      withDeliverableInvitation: vi.fn(async (_invitationId, send) => send()),
+    };
+    const consumer = createInvitationEmailConsumer({
+      codec: { seal: vi.fn(), open: vi.fn() },
+      invitations,
+      sender: { sendInvitation: vi.fn() },
+    });
+
+    await expect(consumer.consume({ ...event, payload: {} })).rejects.toThrow(
+      new PermanentOutboxError('Invalid Invitation email outbox event'),
+    );
+    expect(invitations.withDeliverableInvitation).not.toHaveBeenCalled();
   });
 });

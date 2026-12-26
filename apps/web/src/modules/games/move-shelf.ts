@@ -3,7 +3,7 @@ import {
   createAuthorizeHouseAction,
   readMoveShelf as readMoveShelfUseCase,
 } from '@between-moves/application';
-import { PgHouseAuthorizationMembershipRepository, PgMoveShelfRepository } from '@between-moves/db';
+import { PgMoveShelfRepository } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
   type MoveShelf,
@@ -17,6 +17,7 @@ import {
 import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer } from '../../server/viewer';
 
 export interface MoveShelfReaderDependencies {
@@ -66,7 +67,7 @@ export function getMoveShelf(request: Request, houseId: string): Promise<MoveShe
   const database = getDatabase().pool;
   const requestId = request.headers.get('x-request-id') ?? 'request-unavailable';
   const authorizeHouseAction = createAuthorizeHouseAction({
-    memberships: new PgHouseAuthorizationMembershipRepository(database),
+    memberships: requestMemberships(request),
     nightHosts: { isAssignedNightHost: async () => false },
     denials: createHouseAuthorizationDenialRecorder({
       logger: getLogger(),

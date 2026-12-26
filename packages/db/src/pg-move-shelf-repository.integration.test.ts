@@ -204,6 +204,35 @@ describe('PostgreSQL Move Shelf query', () => {
     ]).not.toContainEqual(expect.objectContaining({ gameId: id(809) }));
   });
 
+  it('[BM-026] lists only the ten Games that ended last (#172)', async () => {
+    const viewer = world.switchingMember;
+    for (let index = 0; index < 30; index += 1) {
+      const viewerPlaysWhite = index % 2 === 0;
+      const opponent = world.first.member.membershipId;
+      await createCorrespondenceGame(database, {
+        id: id(1_000 + index),
+        houseId: world.first.houseId,
+        seasonId: firstSeasonId,
+        whiteMembershipId: viewerPlaysWhite ? viewer.firstMembershipId : opponent,
+        blackMembershipId: viewerPlaysWhite ? opponent : viewer.firstMembershipId,
+        state: 'completed',
+        sideToMove: 'white',
+        result: 'draw',
+        completedAt: new Date(Date.UTC(2026, 8, 7, index)),
+      });
+    }
+
+    const shelf = await repository.readMoveShelf(
+      fakeAuthorizationContext({ houseId: world.first.houseId, viewerId: viewer.userId }),
+    );
+
+    expect(shelf?.recent.map((game) => game.gameId)).toEqual(
+      Array.from({ length: 10 }, (_, index) => id(1_029 - index)),
+    );
+    expect(shelf?.yourMove).toHaveLength(2);
+    expect(shelf?.waiting).toHaveLength(2);
+  });
+
   it('[BM-026] [DR-SEC-01] isolates a multi-House Member shelf to the route House', async () => {
     const shelf = await repository.readMoveShelf(
       fakeAuthorizationContext({

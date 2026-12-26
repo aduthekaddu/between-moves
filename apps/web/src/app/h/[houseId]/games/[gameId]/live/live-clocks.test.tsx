@@ -54,7 +54,7 @@ describe('live clocks', () => {
     expect(container.querySelector('[data-testid="white-clock"]')?.textContent).toBe('1:00');
     expect(container.querySelector('[data-testid="black-clock"]')?.textContent).toBe('2:00');
     now.mockReturnValue(2500);
-    await act(async () => vi.advanceTimersByTime(100));
+    await act(async () => vi.advanceTimersByTime(1000));
     expect(container.querySelector('[data-testid="white-clock"]')?.textContent).toBe('0:59');
     expect(container.querySelector('.live-clock[data-running="true"]')?.textContent).toContain(
       'Ada',
@@ -70,5 +70,54 @@ describe('live clocks', () => {
     Reflect.deleteProperty(withoutClock, 'liveClock');
     await render(withoutClock);
     expect(container.querySelectorAll('[role="timer"]')).toHaveLength(0);
+  });
+
+  describe('ticking', () => {
+    const whiteClock = () => container.querySelector('[data-testid="white-clock"]')?.textContent;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    });
+
+    it('wakes only when the shown second changes, and stops at zero', async () => {
+      await render({ ...position, liveClock: { ...position.liveClock!, whiteMs: 2_400 } });
+      const timers = vi.spyOn(window, 'setTimeout');
+      expect(whiteClock()).toBe('0:03');
+      await act(async () => vi.advanceTimersByTime(399));
+      expect(whiteClock()).toBe('0:03');
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(whiteClock()).toBe('0:02');
+      await act(async () => vi.advanceTimersByTime(2_000));
+      expect(whiteClock()).toBe('0:00');
+      expect(vi.getTimerCount()).toBe(0);
+      expect(timers.mock.calls.length).toBeLessThanOrEqual(3);
+    });
+
+    it('sleeps in a hidden tab and catches up when it shows again', async () => {
+      let visibility: DocumentVisibilityState = 'visible';
+      vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+      const change = async (next: DocumentVisibilityState) => {
+        visibility = next;
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      };
+      await render(position);
+      await change('hidden');
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => vi.advanceTimersByTime(10_000));
+      expect(whiteClock()).toBe('1:00');
+      await change('visible');
+      expect(whiteClock()).toBe('0:50');
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it('starts again from a newer server time', async () => {
+      await render(position);
+      await act(async () => vi.advanceTimersByTime(5_000));
+      expect(whiteClock()).toBe('0:55');
+      await render({ ...position, serverNow: '2026-09-24T12:00:08.000Z' });
+      expect(whiteClock()).toBe('0:52');
+      await act(async () => vi.advanceTimersByTime(1_000));
+      expect(whiteClock()).toBe('0:51');
+    });
   });
 });

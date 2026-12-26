@@ -3802,7 +3802,7 @@ a.move-card:focus-visible {
 .invitation-shell__scene {
   position: absolute;
   inset: 0;
-  background: url('/landing/invitation.webp') 50% 50% / cover no-repeat;
+  background: url('./_landing/media/invitation.webp') 50% 50% / cover no-repeat;
   opacity: 0.42;
   filter: saturate(0.9);
   mask-image: radial-gradient(90% 80% at 50% 50%, #000 30%, transparent 100%);

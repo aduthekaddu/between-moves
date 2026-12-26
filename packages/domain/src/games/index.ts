@@ -25,6 +25,7 @@ export type {
   GameLifecycleResult,
   PendingDrawOffer,
   ResignGameRequest,
+  ClaimFlagRequest,
 } from './complete';
 export { nextMoveDueAt } from './deadlines';
 export type {
@@ -87,6 +88,7 @@ export type {
   GamePositionReadRepository,
   GamePositionResult,
   GamePositionState,
+  GameStatus,
   ReadGamePositionDependencies,
   ReadGamePositionQuery,
 } from './game-position';

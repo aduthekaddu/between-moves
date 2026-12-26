@@ -115,8 +115,12 @@ export function NightRailView({
   const [snapshot, setSnapshot] = useState(initial);
   const [chat, setChat] = useState(initialChat);
   const [live, setLive] = useState(false);
+  const [idleConfirmed, setIdleConfirmed] = useState(
+    initial.state === 'ended' && initial.activeBoards.length === 0,
+  );
   const snapshotRef = useRef(snapshot);
   const chatRef = useRef(chat);
+  const streamed = useRef(false);
 
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -132,8 +136,14 @@ export function NightRailView({
     setChat(next);
   };
 
+  // A board can outlast its Night, and a late game.started event can arrive after night.ended,
+  // so an ended Night disconnects only once a canonical rail read confirms no board is in play.
+  const connected =
+    attachRealtime &&
+    !(idleConfirmed && snapshot.state === 'ended' && snapshot.activeBoards.length === 0);
   useEffect(() => {
-    if (!attachRealtime) return;
+    if (!connected) return;
+    streamed.current = true;
     const nightId = snapshot.nightId;
     return startNightRailLive({
       connect: () => new EventSource(`/api/houses/${houseId}/nights/${nightId}/rail/live`),
@@ -146,9 +156,32 @@ export function NightRailView({
       },
       readChat: () => chatRef.current,
       applyChat: applyChatSnapshot,
-      onLive: () => setLive(true),
+      setLive,
+      onIdle: () => setIdleConfirmed(true),
     });
-  }, [attachRealtime, houseId, snapshot.nightId]);
+  }, [connected, houseId, snapshot.nightId]);
+
+  // The stream can close before the last chat events arrive, and a message can still be removed
+  // later, so read the chat once after the stream and again when the reader comes back or reconnects.
+  const readsChatOnReturn = attachRealtime && !connected && initialChat !== undefined;
+  useEffect(() => {
+    if (!readsChatOnReturn) return;
+    const read = () => {
+      if (document.visibilityState === 'hidden') return;
+      void refetchChat(houseId, snapshot.nightId)
+        .then(applyChatSnapshot)
+        .catch(() => undefined);
+    };
+    if (streamed.current) read();
+    window.addEventListener('focus', read);
+    window.addEventListener('online', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.removeEventListener('focus', read);
+      window.removeEventListener('online', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [readsChatOnReturn, houseId, snapshot.nightId]);
 
   return (
     <div className="night-rail">
@@ -160,8 +193,8 @@ export function NightRailView({
           <p className="night-rail__status" data-state={snapshot.state} role="status">
             {stateLabel(snapshot.state)} · {presenceLabel(snapshot.presenceCount)}
           </p>
-          <p className="night-rail__live" aria-live="polite" data-live={live}>
-            {live ? 'Live updates are on.' : 'Showing the last saved table.'}
+          <p className="night-rail__live" aria-live="polite" data-live={live && connected}>
+            {live && connected ? 'Live updates are on.' : 'Showing the last saved table.'}
           </p>
           {attendance === undefined ? null : (
             <AttendanceControl

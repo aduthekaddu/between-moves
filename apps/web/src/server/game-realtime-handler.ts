@@ -4,12 +4,13 @@ import {
   AuthenticationRequiredError,
   DomainError,
   type AuthenticatedViewer,
-  type GamePosition,
+  type GameStatus,
 } from '@between-moves/domain';
-import type { RealtimeMetricStubs } from '@between-moves/observability';
+import type { RealtimeMetricStubs, StructuredLogger } from '@between-moves/observability';
 import { z } from 'zod';
 import type { RealtimeTokenRateLimit } from '../kernel/realtime-token-rate-limit';
-import { problemResponse } from '../kernel/request';
+import { problemResponse, readRequestId } from '../kernel/request';
+import { realtimeStream } from './realtime-stream';
 import type { RealtimeNightFanout } from './realtime-fanout';
 
 const identifier = z.string().uuid();
@@ -18,11 +19,11 @@ export interface GameRealtimeDependencies {
   readonly expectedOrigin: string;
   readonly serverKey: string;
   readonly requireViewer: (request: Request) => Promise<AuthenticatedViewer>;
-  readonly readPosition: (
+  readonly readStatus: (
     request: Request,
     houseId: string,
     gameId: string,
-  ) => Promise<GamePosition | null>;
+  ) => Promise<GameStatus | null>;
   readonly limitToken: RealtimeTokenRateLimit;
   readonly issueToken: (input: {
     houseId: string;
@@ -32,12 +33,23 @@ export interface GameRealtimeDependencies {
     issuedAt: Date;
   }) => { readonly token: string; readonly expiresAt: Date; readonly channel: string };
   readonly fanout: RealtimeNightFanout;
+  readonly logger: StructuredLogger;
   readonly metrics: RealtimeMetricStubs;
   readonly clock: { now(): Date };
 }
 
 function unavailable(request: Request): Response {
   return problemResponse(request, 404, 'not_found', 'Not found', 'The live Game is unavailable.');
+}
+
+function finished(request: Request): Response {
+  return problemResponse(
+    request,
+    409,
+    'conflict',
+    'Game is over',
+    'A finished Game never changes.',
+  );
 }
 
 function validIds(houseId: string, gameId: string): boolean {
@@ -47,6 +59,7 @@ function validIds(houseId: string, gameId: string): boolean {
 /** [BM-043] Issue a subscribe-only capability after the same House read as the board. */
 export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDependencies) {
   return async (request: Request, houseId: string, gameId: string): Promise<Response> => {
+    const startedAt = dependencies.clock.now();
     if (request.headers.get('origin') !== dependencies.expectedOrigin) {
       return problemResponse(
         request,
@@ -83,8 +96,9 @@ export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDepende
         },
       );
     }
-    const position = await dependencies.readPosition(request, houseId, gameId);
-    if (position?.mode !== 'live') return unavailable(request);
+    const game = await dependencies.readStatus(request, houseId, gameId);
+    if (game?.mode !== 'live') return unavailable(request);
+    if (game.state !== 'active') return finished(request);
     const issued = dependencies.issueToken({
       houseId,
       gameId,
@@ -102,6 +116,18 @@ export function createGameRealtimeTokenHandler(dependencies: GameRealtimeDepende
     }
     try {
       dependencies.metrics.incrementRealtimeTokenIssue();
+      dependencies.logger.log({
+        level: 'info',
+        requestId: readRequestId(request),
+        actorId: viewer.userId,
+        houseId,
+        gameId,
+        commandId: null,
+        event: 'realtime.token-issued',
+        outcome: 'success',
+        durationMs: Math.max(0, dependencies.clock.now().getTime() - startedAt.getTime()),
+        data: {},
+      });
     } catch {
       // Issuance remains successful when diagnostics are unavailable.
     }
@@ -126,8 +152,9 @@ export function createGameRealtimeStreamHandler(dependencies: GameRealtimeDepend
         'Sign in to watch this Game.',
       );
     }
-    const position = await dependencies.readPosition(request, houseId, gameId);
-    if (position?.mode !== 'live') return unavailable(request);
+    const game = await dependencies.readStatus(request, houseId, gameId);
+    if (game?.mode !== 'live') return unavailable(request);
+    if (game.state !== 'active') return finished(request);
     const token = new URL(request.url).searchParams.get('token');
     if (token === null) {
       return problemResponse(
@@ -164,37 +191,15 @@ export function createGameRealtimeStreamHandler(dependencies: GameRealtimeDepend
       );
     }
 
-    const encoder = new TextEncoder();
-    let unsubscribe: (() => void) | undefined;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        unsubscribe = dependencies.fanout.subscribeGame(channel, (envelope) => {
-          if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope)}\n\n`));
-        });
-        heartbeat = setInterval(() => {
-          if (!closed) controller.enqueue(encoder.encode(': heartbeat\n\n'));
-        }, 30_000);
-        expiry = setTimeout(
-          () => {
-            if (closed) return;
-            closed = true;
-            unsubscribe?.();
-            if (heartbeat !== undefined) clearInterval(heartbeat);
-            controller.close();
-          },
-          Math.max(0, expiresAt - dependencies.clock.now().getTime()),
-        );
-        controller.enqueue(encoder.encode(': attached\n\n'));
-      },
-      cancel() {
-        closed = true;
-        unsubscribe?.();
-        if (heartbeat !== undefined) clearInterval(heartbeat);
-        if (expiry !== undefined) clearTimeout(expiry);
-      },
+    const stream = realtimeStream(request.signal, (send, close) => {
+      const unsubscribe = dependencies.fanout.subscribeGame(channel, (envelope) => {
+        send(`data: ${JSON.stringify(envelope)}\n\n`);
+      });
+      const expiry = setTimeout(close, Math.max(0, expiresAt - dependencies.clock.now().getTime()));
+      return () => {
+        clearTimeout(expiry);
+        unsubscribe();
+      };
     });
     return new Response(stream, {
       headers: {

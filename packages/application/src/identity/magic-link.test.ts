@@ -1,8 +1,9 @@
-import type {
-  ClaimedOutboxEvent,
-  MagicLinkDeliveryCodec,
-  MagicLinkEmailSender,
-  MagicLinkOutboxWriter,
+import {
+  PermanentOutboxError,
+  type ClaimedOutboxEvent,
+  type MagicLinkDeliveryCodec,
+  type MagicLinkEmailSender,
+  type MagicLinkOutboxWriter,
 } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
 import { createMagicLinkDeliveryQueue, createMagicLinkEmailConsumer } from './magic-link';
@@ -90,5 +91,25 @@ describe('magic-link delivery application use cases', () => {
     } satisfies ClaimedOutboxEvent;
 
     await expect(consumer.consume(event)).resolves.toBe('duplicate');
+  });
+
+  it('[BM-008] parks an event without a sealed payload', async () => {
+    const sender: MagicLinkEmailSender = { sendMagicLink: vi.fn() };
+    const consumer = createMagicLinkEmailConsumer({ codec: codec(), sender });
+
+    await expect(
+      consumer.consume({
+        id,
+        topic: 'identity.magic-link-email.requested',
+        aggregateId: id,
+        sequence: 1n,
+        houseId: null,
+        payload: {},
+        attempts: 1,
+        availableAt: now,
+        occurredAt: now,
+      }),
+    ).rejects.toThrow(new PermanentOutboxError('Invalid magic-link outbox event'));
+    expect(sender.sendMagicLink).not.toHaveBeenCalled();
   });
 });

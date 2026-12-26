@@ -117,6 +117,7 @@ export function createClosingBookConsumer(
 }
 
 export interface ClosingBookRepairDependencies {
+  readonly canStart?: () => boolean;
   readonly books: ClosingBookRepairSource;
   readonly consumer: OutboxConsumer;
 }
@@ -130,8 +131,10 @@ export async function repairClosingBooks(
   dependencies: ClosingBookRepairDependencies,
   limit = 10,
 ): Promise<number> {
+  if (dependencies.canStart?.() === false) return 0;
   let published = 0;
   for (const event of await dependencies.books.findUnboundClosingEvents(limit)) {
+    if (dependencies.canStart?.() === false) break;
     try {
       if ((await dependencies.consumer.consume(event)) === 'processed') published += 1;
     } catch {

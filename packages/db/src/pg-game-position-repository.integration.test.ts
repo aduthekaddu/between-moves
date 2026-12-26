@@ -102,7 +102,6 @@ describe('PostgreSQL Game position query', () => {
       moves: [{ ply: 1, uci: 'e2e4', san: 'e4' }],
       pendingDrawOffer: null,
       drawOfferDeclined: false,
-      headToHead: { whiteWins: 0, blackWins: 0, draws: 0 },
     });
   });
 
@@ -172,7 +171,6 @@ describe('PostgreSQL Game position query', () => {
       state: 'completed',
       result: 'black_win',
       resultReason: 'resign',
-      headToHead: { whiteWins: 0, blackWins: 1, draws: 0 },
     });
   });
 
@@ -197,15 +195,36 @@ describe('PostgreSQL Game position query', () => {
         id(906),
       ],
     );
-    await expect(
-      repository.readGamePosition(
+    const read = () =>
+      repository.readHeadToHead(
         fakeAuthorizationContext({
           houseId: world.first.houseId,
           viewerId: world.first.member.userId,
         }),
         gameId,
+      );
+    await expect(read()).resolves.toEqual({ whiteWins: 0, blackWins: 1, draws: 1 });
+
+    // the Game counts itself once it ends
+    await database.query(
+      `update games set state = 'completed', result = 'white_win', result_reason = 'resign',
+              completed_at = $2, move_due_at = null
+        where id = $1`,
+      [gameId, new Date('2026-09-02T10:00:00.000Z')],
+    );
+    await expect(read()).resolves.toEqual({ whiteWins: 1, blackWins: 1, draws: 1 });
+  });
+
+  it('counts nothing before the two players finish a Game', async () => {
+    await expect(
+      repository.readHeadToHead(
+        fakeAuthorizationContext({
+          houseId: world.first.houseId,
+          viewerId: world.first.nonOwner.userId,
+        }),
+        gameId,
       ),
-    ).resolves.toMatchObject({ headToHead: { whiteWins: 0, blackWins: 1, draws: 1 } });
+    ).resolves.toEqual({ whiteWins: 0, blackWins: 0, draws: 0 });
   });
 
   it('[BM-041] reads both server clocks and the active turn timestamp', async () => {
@@ -232,28 +251,31 @@ describe('PostgreSQL Game position query', () => {
     });
   });
 
+  it('[BM-043] reads the mode and state of a Game', async () => {
+    const context = fakeAuthorizationContext({
+      houseId: world.first.houseId,
+      viewerId: world.first.member.userId,
+    });
+    await expect(repository.readGameStatus(context, gameId)).resolves.toEqual({
+      mode: 'correspondence',
+      state: 'active',
+    });
+    await expect(repository.readGameStatus(context, id(999))).resolves.toBeNull();
+  });
+
   it('[BM-027] [DR-SEC-01] hides cross-House and inactive-membership reads', async () => {
-    await expect(
-      repository.readGamePosition(
-        fakeAuthorizationContext({
-          houseId: world.second.houseId,
-          viewerId: world.first.member.userId,
-        }),
-        gameId,
-      ),
-    ).resolves.toBeNull();
+    const expectHidden = async (houseId: string, viewerId: string) => {
+      const context = fakeAuthorizationContext({ houseId, viewerId });
+      await expect(repository.readGamePosition(context, gameId)).resolves.toBeNull();
+      await expect(repository.readGameStatus(context, gameId)).resolves.toBeNull();
+      await expect(repository.readHeadToHead(context, gameId)).resolves.toBeNull();
+    };
+    await expectHidden(world.second.houseId, world.first.member.userId);
+    await expectHidden(world.first.houseId, world.second.member.userId);
 
     await database.query(`update memberships set status = 'left', left_at = now() where id = $1`, [
       world.first.nonOwner.membershipId,
     ]);
-    await expect(
-      repository.readGamePosition(
-        fakeAuthorizationContext({
-          houseId: world.first.houseId,
-          viewerId: world.first.nonOwner.userId,
-        }),
-        gameId,
-      ),
-    ).resolves.toBeNull();
+    await expectHidden(world.first.houseId, world.first.nonOwner.userId);
   });
 });

@@ -11,6 +11,7 @@ import {
 } from '@between-moves/db';
 import {
   HouseAuthorizationDeniedError,
+  type HouseAuthorizationMembershipRepository,
   type NightAttendance,
   type NightAttendanceDependencies,
 } from '@between-moves/domain';
@@ -24,18 +25,24 @@ import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
 import type { NightAttendanceHandlerDependencies } from '../../server/night-attendance-handler';
+import { requestMemberships } from '../../server/request-memberships';
 import { getViewer, requireViewer } from '../../server/viewer';
 import { readRequestId } from '../../kernel/request';
 
 const clock = new SystemClock();
 const authorizationMetrics = createHouseAuthorizationMetricStubs();
 
-function dependencies(request: Request): NightAttendanceDependencies {
+function dependencies(
+  request: Request,
+  memberships: HouseAuthorizationMembershipRepository = new PgHouseAuthorizationMembershipRepository(
+    getDatabase().pool,
+  ),
+): NightAttendanceDependencies {
   const database = getDatabase().pool;
   const id = readRequestId(request);
   return {
     authorizeHouseAction: createAuthorizeHouseAction({
-      memberships: new PgHouseAuthorizationMembershipRepository(database),
+      memberships,
       nightHosts: { isAssignedNightHost: async () => false },
       denials: createHouseAuthorizationDenialRecorder({
         logger: getLogger(),
@@ -70,7 +77,7 @@ export async function getViewerNightAttendance(
   houseId: string,
   nightId: string,
 ): Promise<NightAttendance | null> {
-  const { authorizeHouseAction } = dependencies(request);
+  const { authorizeHouseAction } = dependencies(request, requestMemberships(request));
   const attendance = new PgNightAttendanceRepository(getDatabase().pool);
   const viewer = await getViewer(request);
   try {

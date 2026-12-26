@@ -107,6 +107,7 @@ export class HttpRealtimePublisher implements RealtimePublisher {
     const body = JSON.stringify(envelope);
     const response = await (this.options.fetch ?? fetch)(this.options.url, {
       method: 'POST',
+      signal: AbortSignal.timeout(10_000),
       headers: {
         'content-type': 'application/json',
         'x-realtime-signature': signRealtimePublish(this.options.serverKey, body),

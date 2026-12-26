@@ -512,7 +512,7 @@ describe('BM-047 PostgreSQL Season closing', () => {
     await database.query(
       `insert into seasons (id, house_id, title, state, created_at, updated_at)
        values ($1, $2, 'Competing draft', 'draft', $3, $3)`,
-      [otherNextSeasonId, world.first.houseId, createdAt],
+      [otherNextSeasonId, world.first.houseId, closedAt],
     );
     await repository.draftCharter(owner, {
       charterId: id(nextId++),

@@ -1,8 +1,9 @@
 import { HmacRealtimeTokenIssuer, SystemClock } from '@between-moves/adapters';
 import { getConfig } from '../../config';
-import { getGamePosition } from './game-position';
+import { getGameStatus } from './game-position';
 import { getRealtimeNightFanout } from '../../server/realtime-fanout';
 import { getRealtimeMetrics, getRealtimeTokenRateLimit } from '../../server/rate-limit';
+import { getLogger } from '../../server/logger';
 import { requireViewer } from '../../server/viewer';
 import type { GameRealtimeDependencies } from '../../server/game-realtime-handler';
 
@@ -19,10 +20,11 @@ export function gameRealtimeDependencies(): GameRealtimeDependencies {
     expectedOrigin: config.appOrigin.origin,
     serverKey: config.realtimeServerKey,
     requireViewer,
-    readPosition: getGamePosition,
+    readStatus: getGameStatus,
     limitToken: getRealtimeTokenRateLimit(),
     issueToken: (input) => issuer.issueGame(input),
     fanout: getRealtimeNightFanout(),
+    logger: getLogger(),
     metrics: getRealtimeMetrics(),
     clock,
   };

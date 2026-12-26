@@ -105,4 +105,18 @@ describe('Ephemeral Night presence store', () => {
     ).resolves.toEqual({ members: [] });
     expect(expiryListener).toHaveBeenCalledWith({ members: [] });
   });
+
+  it('keeps delivering snapshots after one subscriber disconnects', async () => {
+    const store = new EphemeralNightPresenceStore();
+    const disconnected = vi.fn(() => {
+      throw new TypeError('Stream closed');
+    });
+    const listener = vi.fn();
+    store.subscribe(houseId, nightId, disconnected);
+    store.subscribe(houseId, nightId, listener);
+    const joined = await store.enter(context, nightId, entry, now);
+    await store.leave(context, nightId, entry, now);
+    expect(disconnected).toHaveBeenCalledOnce();
+    expect(listener.mock.calls).toEqual([[joined], [{ members: [] }]]);
+  });
 });
