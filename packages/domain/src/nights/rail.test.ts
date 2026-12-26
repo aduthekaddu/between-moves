@@ -391,5 +391,22 @@ describe('Night rail read order', () => {
       expect(compareNightRailReads(after, before)).toBe('same-or-newer');
       expect(compareNightRailReads(before, after)).toBe('older');
     });
+
+    it('[BM-038] breaks equal completedAt ties by gameId like the database query', () => {
+      const sameTime = new Date(Date.UTC(2026, 8, 4, 15, 0));
+      const tied = (id: string): NightRailResult => ({
+        ...result(1),
+        gameId: id,
+        completedAt: sameTime,
+      });
+      const older = snapshot({
+        recentResults: ['8', '7', '6', '5', '4', '3', '2', '1'].map((id) => tied(`game-0${id}`)),
+      });
+      const newer = snapshot({
+        recentResults: ['9', '8', '7', '6', '5', '4', '3', '2'].map((id) => tied(`game-0${id}`)),
+      });
+      expect(compareNightRailReads(newer, older)).toBe('same-or-newer');
+      expect(compareNightRailReads(older, newer)).toBe('older');
+    });
   });
 });

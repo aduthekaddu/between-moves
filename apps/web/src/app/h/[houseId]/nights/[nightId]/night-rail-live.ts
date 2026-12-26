@@ -229,22 +229,26 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
   const writeRail = (
     incoming: NightRailSnapshotResponse,
     atStart: ReturnType<typeof revisions>,
-  ) => {
-    if (cancelled) return;
+  ): boolean => {
+    if (cancelled) return false;
     const current = options.readSnapshot();
     const order = compareNightRailSnapshots(incoming, current);
     // A read that started after the last change on screen cannot be behind it, whatever is missing.
     if (atStart.rail !== railRevision) {
       if (order === 'older') {
         // A board the read lacks started after it or has ended. Only a later read can tell.
-        if (lacksBoardOnScreen(incoming, current)) durableRail.request();
-        return;
+        if (lacksBoardOnScreen(incoming, current)) {
+          durableRail.request();
+          return false;
+        }
+        return true;
       }
       if (order === 'mixed') throw new Error('The rail read is behind the rail on screen.');
     }
     const next = retainNewerPresence(incoming, current, atStart.presence, presenceRevision);
     railRevision += 1;
     options.updateSnapshot(() => next);
+    return true;
   };
   const durableRail = durableRead(
     async () => {
@@ -253,8 +257,7 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
       return { snapshot: await requests.refetchRail(), atStart, readOn };
     },
     (read) => {
-      writeRail(read.snapshot, read.atStart);
-      caughtUp('rail', read.readOn);
+      if (writeRail(read.snapshot, read.atStart)) caughtUp('rail', read.readOn);
     },
   );
   source.onopen = () => {
@@ -287,7 +290,9 @@ export function startNightRailLive(options: NightRailLiveOptions): () => void {
     }
     const atStart = revisions();
     void applyOrRepairNightRail(options.readSnapshot(), incoming, requests.refetchRail)
-      .then((result) => writeRail(result.snapshot, atStart))
+      .then((result) => {
+        if (result.outcome !== 'ignored') writeRail(result.snapshot, atStart);
+      })
       .catch(() => durableRail.request());
   };
   const applyPresence = (presence: NightPresenceResponse) => {

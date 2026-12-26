@@ -874,4 +874,89 @@ describe('Night rail live session', () => {
     rejections.stop();
     expect(rejections.reasons).toEqual([]);
   });
+
+  it('[BM-038] waits for the follow-up rail read before reporting live after a discarded reopen read', async () => {
+    const session = liveSession();
+    const fullList = Array.from({ length: 8 }, (_, index) => ({
+      gameId: `01941f29-7c00-7000-8000-00000000049${index}`,
+      sequence: '2',
+      result: 'draw' as const,
+      resultReason: null,
+      completedAt: `2026-09-04T15:0${8 - index}:00.000Z`,
+      white: rail.activeBoards[0]!.white,
+      black: rail.activeBoards[0]!.black,
+    }));
+    const twoBoards = {
+      ...rail,
+      activeBoards: [...rail.activeBoards, newBoard],
+      recentResults: fullList,
+    };
+    session.requests.refetchRail.mockResolvedValueOnce(twoBoards);
+    session.open();
+    session.interrupt();
+    session.open();
+    await settle();
+    session.setLive.mockClear();
+
+    const afterMove = { ...railAt('2'), recentResults: fullList };
+    const firstRead = pending<NightRailSnapshotResponse>();
+    const followUp = pending<NightRailSnapshotResponse>();
+    session.requests.refetchRail
+      .mockImplementationOnce(() => firstRead.promise)
+      .mockImplementationOnce(() => followUp.promise);
+    session.interrupt();
+    session.open();
+    moveEvent(session, '2');
+    await settle();
+    firstRead.resolve(afterMove);
+    await settle();
+
+    // First read was discarded and queued a follow-up read, so the rail is not caught up yet.
+    expect(session.setLive.mock.calls).toEqual([[false]]);
+    expect(session.snapshot.activeBoards).toHaveLength(2);
+
+    followUp.resolve(afterMove);
+    await settle();
+    expect(session.setLive.mock.calls).toEqual([[false], [true]]);
+    expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([boardId]);
+    session.stop();
+  });
+
+  it('[BM-038] does not discard an in-flight reopen read after an ignored duplicate SSE event', async () => {
+    const session = liveSession();
+    const fullList = Array.from({ length: 8 }, (_, index) => ({
+      gameId: `01941f29-7c00-7000-8000-00000000049${index}`,
+      sequence: '2',
+      result: 'draw' as const,
+      resultReason: null,
+      completedAt: `2026-09-04T15:0${8 - index}:00.000Z`,
+      white: rail.activeBoards[0]!.white,
+      black: rail.activeBoards[0]!.black,
+    }));
+    const twoBoards = {
+      ...rail,
+      activeBoards: [...rail.activeBoards, newBoard],
+      recentResults: fullList,
+    };
+    session.requests.refetchRail.mockResolvedValueOnce(twoBoards);
+    session.open();
+    session.interrupt();
+    session.open();
+    await settle();
+
+    const readWithoutEndedBoard = { ...rail, recentResults: fullList };
+    const reopenRead = pending<NightRailSnapshotResponse>();
+    session.requests.refetchRail.mockImplementationOnce(() => reopenRead.promise);
+    session.interrupt();
+    session.open();
+    // Duplicate event at current sequence '1' is ignored and must not invalidate reopenRead.
+    moveEvent(session, '1');
+    await settle();
+    reopenRead.resolve(readWithoutEndedBoard);
+    await settle();
+
+    expect(session.requests.refetchRail).toHaveBeenCalledTimes(2);
+    expect(session.snapshot.activeBoards.map((board) => board.gameId)).toEqual([boardId]);
+    session.stop();
+  });
 });
