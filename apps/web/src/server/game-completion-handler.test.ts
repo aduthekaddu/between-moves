@@ -7,6 +7,8 @@ import {
 } from '@between-moves/domain';
 import type { StructuredLogger } from '@between-moves/observability';
 import { describe, expect, it, vi } from 'vitest';
+import { createCompletionRateLimit } from '../kernel/completion-rate-limit';
+import { InMemoryRateLimiter } from '../kernel/rate-limit';
 import {
   createClaimFlagHandler,
   createDrawGameHandler,
@@ -99,7 +101,16 @@ describe('BM-028 Game completion HTTP boundaries', () => {
 
       expect(response.status).toBe(429);
       expect(response.headers.get('retry-after')).toBe('17');
-      await expect(response.json()).resolves.toMatchObject({ code: 'rate_limited' });
+      const payload: unknown = await response.json();
+      expect(payload).toEqual({
+        type: 'https://betweenmoves.app/problems/rate_limited',
+        title: 'Too many Game commands',
+        status: 429,
+        code: 'rate_limited',
+        detail: 'Try again shortly.',
+        instance: `/api/houses/${houseId}/games/${gameId}/${path}`,
+      });
+      expect(JSON.stringify(payload)).not.toContain(viewer.userId);
       expect(deps.limitCompletion).toHaveBeenCalledExactlyOnceWith(
         expect.any(Request),
         viewer.userId,
@@ -107,6 +118,44 @@ describe('BM-028 Game completion HTTP boundaries', () => {
       expect(deps[command]).not.toHaveBeenCalled();
     },
   );
+
+  it('[BM-051:AC-2] answers Game completion 61 across resign, draw, and flag with a non-disclosing 429 and Retry-After', async () => {
+    const deps = dependencies({
+      limitCompletion: createCompletionRateLimit({
+        primary: new InMemoryRateLimiter(),
+        fallback: new InMemoryRateLimiter(),
+        incrementRateLimitHit: vi.fn(),
+        onStoreError: vi.fn(),
+      }),
+    });
+    const resign = createResignGameHandler(deps);
+    const draw = createDrawGameHandler(deps);
+    const flag = createClaimFlagHandler(deps);
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      expect((await resign(request('resign', { clientCommandId }), houseId, gameId)).status).toBe(
+        200,
+      );
+      expect(
+        (await draw(request('draw', { clientCommandId, action: 'offer' }), houseId, gameId)).status,
+      ).toBe(200);
+      expect((await flag(request('flag', { clientCommandId }), houseId, gameId)).status).toBe(200);
+    }
+
+    const limited = await flag(request('flag', { clientCommandId }), houseId, gameId);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+    const payload: unknown = await limited.json();
+    expect(payload).toEqual({
+      type: 'https://betweenmoves.app/problems/rate_limited',
+      title: 'Too many Game commands',
+      status: 429,
+      code: 'rate_limited',
+      detail: 'Try again shortly.',
+      instance: `/api/houses/${houseId}/games/${gameId}/flag`,
+    });
+    expect(JSON.stringify(payload)).not.toContain(viewer.userId);
+    expect(deps.claimFlag).toHaveBeenCalledTimes(20);
+  });
 
   it('[BM-028] returns a resignation result and logs game.completed without Member details', async () => {
     const deps = dependencies();
