@@ -359,13 +359,13 @@ describe('live move entry', () => {
       },
     );
 
-    it('[BM-041] reports again after the next read when the server refuses', async () => {
+    it('[BM-041] reports again after the refusal delay when the server refuses', async () => {
       const answers = [json({ code: 'game_conflict' }, 409), json({ state: 'completed' })];
       await mountAgainstClock('black', () => answers.shift()!);
-      await pass(61);
+      await pass(60);
       expect(claims()).toHaveLength(1);
       expect(turn()).toBe('White to move');
-      await pass(3);
+      await pass(1);
       expect(claims()).toHaveLength(2);
       expect(turn()).toBe('Game complete');
     });
@@ -455,6 +455,42 @@ describe('live move entry', () => {
       await mountAgainstClock('black', () => json({ code: 'forbidden' }, 403));
       hideTab();
       await pass(121);
+      expect(claims()).toHaveLength(1);
+    });
+
+    it('[BM-041] keeps the same retry backoff and command id on a visible tab after 503', async () => {
+      const answers = [json({ code: 'unavailable' }, 503), json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      // Visible 3-second polls at 63s, 66s, 69s must not cancel the 10-second backoff.
+      await pass(8);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+    });
+
+    it('[BM-041] honors Retry-After on a visible tab after 429 and reuses the command id', async () => {
+      const rateLimited = new Response(JSON.stringify({ code: 'rate_limited' }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '25' },
+      });
+      const answers = [rateLimited, json({ state: 'completed' })];
+      await mountAgainstClock('black', () => answers.shift()!);
+      await pass(61);
+      expect(claims()).toHaveLength(1);
+      // Visible 3-second polls during the 25-second Retry-After window must not fire early.
+      await pass(23);
+      expect(claims()).toHaveLength(1);
+      await pass(2);
+      expect(claims()).toHaveLength(2);
+      expect(new Set(claims().map(([, options]) => options.body)).size).toBe(1);
+    });
+
+    it('[BM-041] stops asking on a visible tab when the server returns 403', async () => {
+      await mountAgainstClock('black', () => json({ code: 'forbidden' }, 403));
+      await pass(90);
       expect(claims()).toHaveLength(1);
     });
 

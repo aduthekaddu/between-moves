@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { postHouseCommand } from '@/app/_components/house-command';
 import { readGame, type BoardStore } from '../board-store';
 import { generateClientCommandId } from '../client-command-id';
@@ -11,8 +11,8 @@ const SOONEST_AFTER_REFUSAL_MS = 1_000;
 /**
  * [BM-041] A seated Member's board reports the running clock when it reaches zero, so a player who
  * stops moving still loses on time. The server decides. It refuses a claim that comes too early,
- * and the next board read starts this wait again. A board in a background tab reads nothing, so
- * after a refusal this reads the Game itself and waits for the clock that runs now.
+ * and this reads the Game and waits for the clock that runs now. Same-version serverNow polls do
+ * not reset an in-flight claim or retry backoff.
  */
 export function useFlagClaim(
   houseId: string,
@@ -20,8 +20,18 @@ export function useFlagClaim(
   position: MoveEntryPosition,
   dispatch: BoardStore['dispatch'],
 ): void {
+  const latest = useRef(position);
   useEffect(() => {
-    if (position.viewerColor === null) return;
+    latest.current = position;
+  });
+  const hasServerNow = position.serverNow !== undefined;
+  const turnStartedAt = position.liveClock?.turnStartedAt ?? null;
+  const whiteMs = position.liveClock?.whiteMs ?? null;
+  const blackMs = position.liveClock?.blackMs ?? null;
+
+  useEffect(() => {
+    const initial = latest.current;
+    if (initial.viewerColor === null || initial.state !== 'active') return;
     const url = `/api/houses/${encodeURIComponent(houseId)}/games/${encodeURIComponent(gameId)}`;
     let stopped = false;
     let timer: number | undefined;
@@ -34,7 +44,7 @@ export function useFlagClaim(
     }
 
     async function claim(body: { readonly clientCommandId: string }) {
-      const { ok, status } = await postHouseCommand(`${url}/flag`, { body });
+      const { ok, status, retryAfterSeconds } = await postHouseCommand(`${url}/flag`, { body });
       if (ok) dispatch({ type: 'reconcileWanted', background: true });
       if (ok || stopped) return;
       if (status === 409) {
@@ -42,13 +52,29 @@ export function useFlagClaim(
         if (stopped) return;
         if (known !== null) return claimAtZero(known, SOONEST_AFTER_REFUSAL_MS);
       } else if (status !== 0 && status !== 429 && status < 500) return;
-      timer = window.setTimeout(claim, RETRY_MS, body);
+      const retryMs =
+        status === 429 && retryAfterSeconds !== undefined
+          ? Math.max(SOONEST_AFTER_REFUSAL_MS, retryAfterSeconds * 1_000)
+          : RETRY_MS;
+      timer = window.setTimeout(claim, retryMs, body);
     }
 
-    claimAtZero(position);
+    claimAtZero(initial);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [dispatch, gameId, houseId, position]);
+  }, [
+    blackMs,
+    dispatch,
+    gameId,
+    hasServerNow,
+    houseId,
+    position.sideToMove,
+    position.state,
+    position.version,
+    position.viewerColor,
+    turnStartedAt,
+    whiteMs,
+  ]);
 }
