@@ -32,6 +32,7 @@ import {
 } from '@between-moves/application';
 import {
   createDatabase,
+  type Database,
   PgAnalysisJobRepository,
   PgClosingBookRepository,
   PgInvitationEmailDeliveryGate,
@@ -59,7 +60,9 @@ import {
   createRealtimeMetricStubs,
   createSeasonScoringEventRecorder,
   createStructuredLogger,
+  type StructuredLogger,
 } from '@between-moves/observability';
+import { wait } from '@trigger.dev/sdk/v3';
 import { createAnalysisJobSubmitter } from './modules/stories/analysis';
 
 function requiredEnvironment(key: string): string {
@@ -68,15 +71,68 @@ function requiredEnvironment(key: string): string {
   return value;
 }
 
-/** Trigger.dev composition root; no application/domain policy lives here. */
-export async function runOutboxDispatcher(): Promise<DispatchSummary> {
-  const clock = new SystemClock();
-  const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });
-  const metrics = createDeliveryMetricStubs();
-  const realtimeMetrics = createRealtimeMetricStubs();
-  const database = createDatabase(requiredEnvironment('DATABASE_URL'));
+/**
+ * A realtime event repeats committed data. Skipping one leaves an open page out of date until its
+ * next read and loses nothing. Holding them would send a late burst once the settings return.
+ */
+function createSkippedRealtimeConsumer(
+  logger: StructuredLogger,
+  settings: Readonly<Record<string, string | undefined>>,
+): OutboxConsumer {
+  const missing = Object.keys(settings).filter((key) => !settings[key]);
+  return {
+    async consume(event) {
+      logger.log({
+        level: 'error',
+        requestId: event.id,
+        actorId: 'anonymous',
+        houseId: event.houseId,
+        gameId: null,
+        commandId: null,
+        event: 'delivery.realtime-publish-skipped',
+        outcome: 'error',
+        durationMs: 0,
+        data: { event_id: event.id, topic: event.topic, missing },
+      });
+      return 'processed';
+    },
+  };
+}
 
+type PollMode = 'once' | 'scheduled';
+const POLL_INTERVAL_SECONDS = 5;
+const POLL_WINDOW_SECONDS = 60;
+
+async function runPolls<T>(
+  mode: PollMode,
+  dispatch: (database: Database, canStart: () => boolean) => Promise<T>,
+): Promise<T> {
+  const deadline = Date.now() + POLL_WINDOW_SECONDS * 1_000;
+  const canStart = () => Date.now() < deadline;
+  const database = createDatabase(requiredEnvironment('DATABASE_URL'));
   try {
+    let result = await dispatch(database, canStart);
+    if (mode === 'once') return result;
+    const polls = POLL_WINDOW_SECONDS / POLL_INTERVAL_SECONDS;
+    for (let poll = 1; poll < polls; poll += 1) {
+      if (Date.now() + POLL_INTERVAL_SECONDS * 1_000 >= deadline) break;
+      await wait.for({ seconds: POLL_INTERVAL_SECONDS });
+      if (!canStart()) break;
+      result = await dispatch(database, canStart);
+    }
+    return result;
+  } finally {
+    await database.close();
+  }
+}
+
+export async function runOutboxDispatcher(mode: PollMode = 'once'): Promise<DispatchSummary> {
+  return runPolls(mode, async (database, canStart) => {
+    const clock = new SystemClock();
+    const startedAt = clock.now();
+    const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });
+    const metrics = createDeliveryMetricStubs();
+    const realtimeMetrics = createRealtimeMetricStubs();
     const fallback = new IdempotentLoggingConsumer(logger);
     const analysisJobs = new PgAnalysisJobRepository(database.pool);
     const secret = requiredEnvironment('BETTER_AUTH_SECRET');
@@ -148,7 +204,10 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
             channels: new HmacRealtimeChannelResolver(realtimeServerKey),
             metrics: realtimeMetrics,
           })
-        : null;
+        : createSkippedRealtimeConsumer(logger, {
+            APP_ORIGIN: appOrigin,
+            REALTIME_SERVER_KEY: realtimeServerKey,
+          });
     const analysis = createAnalysisRequestConsumer({
       jobs: analysisJobs,
       clock,
@@ -157,25 +216,23 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
         engineVersion: process.env.ANALYSIS_ENGINE_VERSION || 'v1',
       }),
     });
-    const realtimeConsumers = realtime === null ? [] : [realtime];
     const routes = new Map<string, readonly OutboxConsumer[]>([
       [MAGIC_LINK_EMAIL_TOPIC, [email]],
       [INVITATION_EMAIL_TOPIC, [email]],
       [NUDGE_DUE_TOPIC, [email]],
       [SEASON_CLOSING_TOPIC, [closingBook]],
       [GAME_ANALYSIS_REQUESTED_TOPIC, [analysis]],
-      [GAME_COMPLETED_TOPIC, [liveGameAttendance, scoring, ...realtimeConsumers]],
+      [GAME_COMPLETED_TOPIC, [liveGameAttendance, scoring, realtime]],
       [NIGHT_ATTENDANCE_QUALIFIED_TOPIC, [scoring]],
       [PUZZLE_PUBLISHED_SCORING_TOPIC, [scoring]],
     ]);
-    if (realtime !== null) {
-      for (const topic of REALTIME_PUBLISH_TOPIC_SET) {
-        if (topic !== GAME_COMPLETED_TOPIC) routes.set(topic, [realtime]);
-      }
+    for (const topic of REALTIME_PUBLISH_TOPIC_SET) {
+      if (topic !== GAME_COMPLETED_TOPIC) routes.set(topic, [realtime]);
     }
     const consumer = createOutboxRouter(routes, fallback);
     const dispatcher = createOutboxDispatcher({
       clock,
+      canStart,
       repository: new PgOutboxRepository(database.pool),
       consumer,
       metrics,
@@ -185,6 +242,7 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
     const repairedClosingBooks = await repairClosingBooks({
       books: closingBooks,
       consumer: closingBook,
+      canStart,
     });
     logger.log({
       level: 'info',
@@ -195,7 +253,7 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
       commandId: null,
       event: 'delivery.outbox-dispatch-complete',
       outcome: 'success',
-      durationMs: 0,
+      durationMs: Math.max(0, clock.now().getTime() - startedAt.getTime()),
       data: {
         ...summary,
         ...metrics.snapshot(),
@@ -204,20 +262,17 @@ export async function runOutboxDispatcher(): Promise<DispatchSummary> {
       },
     });
     return summary;
-  } finally {
-    await database.close();
-  }
+  });
 }
 
 /** Independent lease poller; engine health cannot delay Game completion. */
 export async function runAnalysisWorker(): Promise<'disabled' | 'idle' | 'submitted' | 'retried'> {
   if (process.env.ANALYSIS_ENABLED === 'false') return 'disabled';
-  const database = createDatabase(requiredEnvironment('DATABASE_URL'));
-  const clock = new SystemClock();
-  const metrics = createAnalysisMetricStubs();
-  const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });
-  const startedAt = clock.now();
-  try {
+  return runPolls('scheduled', async (database) => {
+    const clock = new SystemClock();
+    const metrics = createAnalysisMetricStubs();
+    const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });
+    const startedAt = clock.now();
     const outcome = await dispatchAnalysisJob({
       jobs: new PgAnalysisJobRepository(database.pool),
       submit: createAnalysisJobSubmitter({
@@ -245,13 +300,12 @@ export async function runAnalysisWorker(): Promise<'disabled' | 'idle' | 'submit
       },
     });
     return outcome;
-  } finally {
-    await database.close();
-  }
+  });
 }
 
 export async function runNudgeDispatcher(): Promise<NudgeDispatchSummary> {
   const clock = new SystemClock();
+  const startedAt = clock.now();
   const logger = createStructuredLogger({ clock, sink: (line) => console.log(line) });
   const metrics = createDeliveryMetricStubs();
   const database = createDatabase(requiredEnvironment('DATABASE_URL'));
@@ -272,7 +326,7 @@ export async function runNudgeDispatcher(): Promise<NudgeDispatchSummary> {
       commandId: null,
       event: 'delivery.nudge-dispatch-complete',
       outcome: 'success',
-      durationMs: 0,
+      durationMs: Math.max(0, clock.now().getTime() - startedAt.getTime()),
       data: { ...summary, ...metrics.snapshot() },
     });
     return summary;

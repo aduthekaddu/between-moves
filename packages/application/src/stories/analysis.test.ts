@@ -1,4 +1,4 @@
-import type { ClaimedOutboxEvent } from '@between-moves/domain';
+import { PermanentOutboxError, type ClaimedOutboxEvent } from '@between-moves/domain';
 import { describe, expect, it, vi } from 'vitest';
 import { createAnalysisRequestConsumer, dispatchAnalysisJob } from '..';
 
@@ -52,7 +52,7 @@ describe('analysis requests', () => {
     await expect(consumer.consume(missingHouse)).resolves.toBe('processed');
     enabled = true;
     await expect(consumer.consume(missingHouse)).rejects.toThrow(
-      'Analysis event is missing its House',
+      new PermanentOutboxError('Analysis event is missing its House'),
     );
     expect(enqueue).not.toHaveBeenCalled();
   });

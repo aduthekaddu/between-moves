@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { DEMO_GAME, DEMO_PLAYERS } from './demo-game';
+import { DEMO_GAME, DEMO_PLAYERS, STILL_MOVE_INDEX } from './demo-game';
 import { PaperSound } from '../../_components/paper-sound';
 import type { HeroScene } from './scene';
 
@@ -15,8 +15,10 @@ interface Stamp {
 
 function webglAvailable(): boolean {
   try {
-    const probe = document.createElement('canvas');
-    return probe.getContext('webgl2') !== null;
+    const probe = document.createElement('canvas').getContext('webgl2');
+    // Browsers allow only a few contexts at once, and an unused one waits for garbage collection.
+    probe?.getExtension('WEBGL_lose_context')?.loseContext();
+    return probe !== null;
   } catch {
     return false;
   }
@@ -24,7 +26,7 @@ function webglAvailable(): boolean {
 
 /**
  * The lamp-lit table. Three.js loads after first paint; until then (and forever, without
- * WebGL) the stage shows its still.
+ * WebGL or for a visitor who asks for less motion) the stage shows its still.
  */
 export function HeroStage() {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -42,14 +44,19 @@ export function HeroStage() {
     const canvas = canvasRef.current;
     const hero = stage?.parentElement ?? null;
     if (stage === null || canvas === null || hero === null) return;
-    if (!webglAvailable()) {
-      // no WebGL: the still of the lit table stands in for the live one
-      const timer = window.setTimeout(() => setFallback(true), 0);
+    const title = hero.querySelector<HTMLElement>('.lp-title');
+    const showStill = () => {
+      setFallback(true);
+      setMoveIndex(STILL_MOVE_INDEX);
+    };
+    const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (lessMotion || !webglAvailable()) {
+      // the still of the lit table stands in for the live one
+      const timer = window.setTimeout(showStill, 0);
       return () => window.clearTimeout(timer);
     }
     let disposed = false;
     let scene: HeroScene | null = null;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // Development only: ?t=12.5&lamp=-4,2 pins a frame for review.
     const review =
       process.env.NODE_ENV === 'production' ? null : new URLSearchParams(window.location.search);
@@ -74,7 +81,6 @@ export function HeroStage() {
         const created = await createHeroScene(canvas, {
           modelUrl: '/models/house-set.glb',
           silhouetteBase: '/landing/silhouettes',
-          reducedMotion,
           ...(monoFamily === '' ? {} : { monoFamily }),
           ...(freezeAt === undefined ? {} : { freezeAt }),
           ...(freezeLamp === undefined ? {} : { freezeLamp }),
@@ -100,8 +106,9 @@ export function HeroStage() {
             if (Math.abs(nx - lastLamp.x) + Math.abs(nz - lastLamp.z) < 0.006) return;
             lastLamp.x = nx;
             lastLamp.z = nz;
-            hero.style.setProperty('--lamp-x', nx.toFixed(3));
-            hero.style.setProperty('--lamp-z', nz.toFixed(3));
+            // set on the headline alone, so a frame restyles one element and not the whole hero
+            title?.style.setProperty('--lamp-x', nx.toFixed(3));
+            title?.style.setProperty('--lamp-z', nz.toFixed(3));
           },
         });
         if (disposed) {
@@ -115,7 +122,7 @@ export function HeroStage() {
       })
       .catch(() => {
         // the model or silhouettes failed to load: show the still instead of a blank stage
-        if (!disposed) setFallback(true);
+        if (!disposed) showStill();
       });
 
     const onPointer = (event: PointerEvent) => {
@@ -208,30 +215,32 @@ export function HeroStage() {
           </span>
         </figcaption>
       </figure>
-      <div className="lp-stage__tools">
-        <p className="lp-lamp-hint" data-hidden={lampMoved} aria-hidden="true">
-          <span className="lp-lamp-hint__bulb" />
-          Move the lamp · tap the table
-        </p>
-        <button
-          type="button"
-          className="lp-sound"
-          aria-pressed={soundOn}
-          onClick={() => {
-            sound.current ??= new PaperSound();
-            if (sound.current.on) sound.current.disable();
-            else sound.current.enable();
-            setSoundOn(sound.current.on);
-          }}
-        >
-          <span className="lp-sound__bars" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          Sound {soundOn ? 'on' : 'off'}
-        </button>
-      </div>
+      {fallback ? null : (
+        <div className="lp-stage__tools">
+          <p className="lp-lamp-hint" data-hidden={lampMoved} aria-hidden="true">
+            <span className="lp-lamp-hint__bulb" />
+            Move the lamp · tap the table
+          </p>
+          <button
+            type="button"
+            className="lp-sound"
+            aria-pressed={soundOn}
+            onClick={() => {
+              sound.current ??= new PaperSound();
+              if (sound.current.on) sound.current.disable();
+              else sound.current.enable();
+              setSoundOn(sound.current.on);
+            }}
+          >
+            <span className="lp-sound__bars" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            Sound {soundOn ? 'on' : 'off'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

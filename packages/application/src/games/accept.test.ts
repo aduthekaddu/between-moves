@@ -17,6 +17,7 @@ const viewer: AuthenticatedViewer = {
   imageUrl: null,
 };
 const context = fakeAuthorizationContext({ viewerId: viewer.userId, houseId });
+const startedEventId = '01941f29-7c00-7000-8000-000000000401';
 const acceptedAt = new Date('2026-09-02T08:00:00.000Z');
 
 function dependencies(repository: Partial<GameSeatAcceptanceRepository> = {}) {
@@ -34,6 +35,7 @@ function dependencies(repository: Partial<GameSeatAcceptanceRepository> = {}) {
   return {
     authorizeHouseAction: vi.fn(async () => context),
     clock: { now: vi.fn(() => acceptedAt) },
+    ids: { generate: vi.fn(() => startedEventId) },
     acceptances,
   };
 }
@@ -55,6 +57,7 @@ describe('BM-023 Open-seat acceptance', () => {
     expect(deps.acceptances.accept).toHaveBeenCalledWith(context, {
       gameId,
       acceptedAt,
+      startedEventId,
       startLiveClockAt: expect.any(Function),
     });
   });

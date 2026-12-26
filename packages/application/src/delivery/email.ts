@@ -36,7 +36,7 @@ export function createEmailDeliveryConsumer(consumers: EmailDeliveryConsumers): 
         case NUDGE_DUE_TOPIC:
           return consumers.nudge.consume(event);
         default:
-          throw new Error(`Unsupported email outbox topic: ${event.topic}`);
+          throw new PermanentOutboxError(`Unsupported email outbox topic: ${event.topic}`);
       }
     },
   };

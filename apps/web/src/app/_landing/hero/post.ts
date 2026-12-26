@@ -126,6 +126,7 @@ export function createPost(
       grain.uniforms.centre!.value = centre;
     },
     dispose() {
+      for (const pass of composer.passes) pass.dispose();
       composer.dispose();
       target.dispose();
     },

@@ -55,6 +55,15 @@ async function prepareDraft(
     idempotencyKey: null,
     createdAt,
   });
+  await prepareCharter(repository, context, seasonId, charterId);
+}
+
+async function prepareCharter(
+  repository: PgSeasonRepository,
+  context: AuthorizationContext,
+  seasonId: string,
+  charterId: string,
+) {
   await repository.draftCharter(context, {
     charterId,
     seasonId,
@@ -79,6 +88,86 @@ describe('PostgreSQL Season repository', () => {
   afterAll(async () => {
     await migrateDown(database, { migrationsDirectory, all: true });
     await database.end();
+  });
+
+  async function competingDraft(context: AuthorizationContext) {
+    await database.query(
+      `insert into seasons (id, house_id, title, state, created_at, updated_at)
+       values ($1, $2, 'Older draft', 'draft', $3, $3)`,
+      [secondSeasonId, context.houseId, createdAt],
+    );
+    await prepareCharter(repository, context, secondSeasonId, secondCharterId);
+  }
+
+  it('admits one of two simultaneous draft requests for the same House', async () => {
+    const context = contextFor(world.first);
+    const attempts = await Promise.allSettled(
+      [firstSeasonId, secondSeasonId].map((seasonId) =>
+        repository.draft(context, {
+          seasonId,
+          title: 'Autumn tables',
+          idempotencyKey: seasonId,
+          createdAt,
+        }),
+      ),
+    );
+
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.find((attempt) => attempt.status === 'rejected')).toMatchObject({
+      reason: { code: 'conflict' },
+    });
+  });
+
+  it('keeps a legacy draft out of renewal and rejects replays after publication', async () => {
+    const context = contextFor(world.first);
+    const draft = {
+      seasonId: firstSeasonId,
+      title: 'Autumn tables',
+      idempotencyKey: 'first-draft',
+      createdAt,
+    };
+    await repository.draft(context, draft);
+    await prepareCharter(repository, context, firstSeasonId, firstCharterId);
+    await competingDraft(context);
+    await repository.publish(context, {
+      seasonId: firstSeasonId,
+      title: draft.title,
+      startsAt,
+      endsAt,
+      publishedAt: createdAt,
+      nightIds,
+    });
+    await repository.beginClosing(context, {
+      seasonId: firstSeasonId,
+      closingAt: endsAt,
+      closingEventId: '01941f29-7c00-7000-8000-000000000831',
+    });
+    await expect(repository.draft(context, draft)).rejects.toMatchObject({ code: 'conflict' });
+    await repository.finalize(context, { seasonId: firstSeasonId, closedAt: endsAt });
+    await expect(repository.draft(context, draft)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(repository.readCurrent(context)).resolves.toBeNull();
+    await expect(
+      repository.publish(context, {
+        seasonId: secondSeasonId,
+        title: 'Old title',
+        startsAt,
+        endsAt,
+        publishedAt: createdAt,
+        nightIds: otherNightIds,
+      }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const renewal = {
+      seasonId: '01941f29-7c00-7000-8000-000000000803',
+      title: 'Winter tables',
+      idempotencyKey: 'winter',
+      createdAt: endsAt,
+    };
+    await repository.draft(context, renewal);
+    await expect(repository.readCurrent(context)).resolves.toMatchObject({
+      seasonId: renewal.seasonId,
+      title: renewal.title,
+      state: 'draft',
+    });
   });
 
   it('[BM-018] [DR-SEASON-01..05] drafts, versions, and atomically publishes a Charter', async () => {
@@ -179,12 +268,7 @@ describe('PostgreSQL Season repository', () => {
         idempotencyKey: 'draft-first',
         createdAt,
       }),
-    ).resolves.toEqual({
-      seasonId: firstSeasonId,
-      houseId: world.first.houseId,
-      state: 'draft',
-      createdNow: false,
-    });
+    ).rejects.toMatchObject({ code: 'conflict' });
 
     const persisted = await database.query(
       `select s.state, s.starts_at, s.ends_at, s.published_charter_version,
@@ -345,7 +429,7 @@ describe('PostgreSQL Season repository', () => {
   it('[BM-018] [DR-SEASON-04] rejects a second active Season in the same House', async () => {
     const context = contextFor(world.first);
     await prepareDraft(repository, context, firstSeasonId, firstCharterId);
-    await prepareDraft(repository, context, secondSeasonId, secondCharterId);
+    await competingDraft(context);
     await repository.publish(context, {
       seasonId: firstSeasonId,
       title: 'First',
@@ -370,7 +454,7 @@ describe('PostgreSQL Season repository', () => {
   it('[BM-018] [DR-SEASON-04] permits at most one concurrent activation per House', async () => {
     const context = contextFor(world.first);
     await prepareDraft(repository, context, firstSeasonId, firstCharterId);
-    await prepareDraft(repository, context, secondSeasonId, secondCharterId);
+    await competingDraft(context);
 
     const attempts = await Promise.allSettled([
       repository.publish(context, {
@@ -451,7 +535,7 @@ describe('PostgreSQL Season repository', () => {
   it('[BM-018] [DR-SEASON-04] concurrent transactions are arbitrated by the partial index', async () => {
     const context = contextFor(world.first);
     await prepareDraft(repository, context, firstSeasonId, firstCharterId);
-    await prepareDraft(repository, context, secondSeasonId, secondCharterId);
+    await competingDraft(context);
     const first = await database.connect();
     const second = await database.connect();
     const activate = `update seasons
