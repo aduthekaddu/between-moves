@@ -177,7 +177,7 @@ function NightLifecycleControls({
 }) {
   const [hostMembershipId, setHostMembershipId] = useState(night.hostMembershipId ?? '');
   const canHost = seasonActive && (canEdit || night.viewerIsHost);
-  const open = night.state === 'scheduled' || night.state === 'live';
+  const open = seasonActive && (night.state === 'scheduled' || night.state === 'live');
 
   async function rsvp(status: NightRsvpStatus) {
     onError('');

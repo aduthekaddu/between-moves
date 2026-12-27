@@ -312,6 +312,26 @@ describe('PostgreSQL Season repository', () => {
     });
   });
 
+  it('[BM-018] refuses a Charter draft once the House is deleted', async () => {
+    const context = contextFor(world.first);
+    await repository.draft(context, {
+      seasonId: firstSeasonId,
+      title: 'Autumn tables',
+      idempotencyKey: null,
+      createdAt,
+    });
+    await database.query("update houses set status = 'deleted', deleted_at = $2 where id = $1", [
+      world.first.houseId,
+      createdAt,
+    ]);
+
+    await expect(
+      prepareCharter(repository, context, firstSeasonId, firstCharterId),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const saved = await database.query('select 1 from season_charters');
+    expect(saved.rowCount).toBe(0);
+  });
+
   it('[BM-019] returns no current Season for another House', async () => {
     await prepareDraft(repository, contextFor(world.first), firstSeasonId, firstCharterId);
 
