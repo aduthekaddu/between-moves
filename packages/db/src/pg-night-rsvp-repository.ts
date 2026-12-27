@@ -49,6 +49,42 @@ async function transaction<T>(database: Pool, operation: (client: PoolClient) =>
   }
 }
 
+/** Lock House, Member, Season, then Night, the order every House write uses. */
+async function lockOpenNight(
+  client: PoolClient,
+  context: AuthorizationContext,
+  nightId: string,
+): Promise<string> {
+  const house = await client.query(
+    `select id from houses where id = $1 and status = 'active' for share`,
+    [context.houseId],
+  );
+  if (house.rowCount !== 1) throw new DomainError('not_found', 'Night is unavailable');
+
+  const membership = await client.query<{ id: unknown }>(
+    `select id::text from memberships
+      where house_id = $1 and user_id = $2 and status = 'active'
+      for share`,
+    [context.houseId, context.viewerId],
+  );
+  if (membership.rows[0] === undefined) throw new DomainError('not_found', 'Night is unavailable');
+
+  const season = await client.query<{ id: unknown }>(
+    `select id::text from seasons where house_id = $1 and state = 'active' for share`,
+    [context.houseId],
+  );
+  if (season.rows[0] === undefined) throw new DomainError('not_found', 'Night is unavailable');
+
+  const night = await client.query(
+    `select id from house_nights
+      where id = $1 and house_id = $2 and season_id = $3 and state in ('scheduled', 'live')
+      for share`,
+    [nightId, context.houseId, nightString(season.rows[0].id, 'Season id')],
+  );
+  if (night.rowCount !== 1) throw new DomainError('not_found', 'Night is unavailable');
+  return nightString(membership.rows[0].id, 'membership id');
+}
+
 export class PgNightRsvpRepository implements NightRsvpRepository {
   constructor(private readonly database: Pool) {}
 
@@ -57,25 +93,7 @@ export class PgNightRsvpRepository implements NightRsvpRepository {
       throw new DomainError('validation_failed', 'Night RSVP is invalid');
     }
     return transaction(this.database, async (client) => {
-      const authorized = await client.query<{ membership_id: unknown }>(
-        `select m.id::text as membership_id
-           from house_nights n
-           join houses h on h.id = n.house_id and h.status = 'active'
-           join seasons s
-             on s.id = n.season_id and s.house_id = n.house_id
-            and s.state in ('active', 'closing')
-           join memberships m
-             on m.house_id = n.house_id
-            and m.user_id = $3
-            and m.status = 'active'
-          where n.id = $1 and n.house_id = $2 and n.state in ('scheduled', 'live')
-          for share of n, m`,
-        [input.nightId, context.houseId, context.viewerId],
-      );
-      const membershipId = authorized.rows[0]?.membership_id;
-      if (typeof membershipId !== 'string') {
-        throw new DomainError('not_found', 'Night is unavailable');
-      }
+      const membershipId = await lockOpenNight(client, context, input.nightId);
       const result = await client.query<RsvpRow>(
         `insert into night_rsvps
           (id, house_id, night_id, membership_id, status, responded_at, created_at, updated_at)
