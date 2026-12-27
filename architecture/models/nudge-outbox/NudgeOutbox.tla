@@ -129,7 +129,7 @@ Settle(w) ==
   /\ worker' = [worker EXCEPT ![w] = Idle]
   /\ UNCHANGED <<game, accepted, emails, faults>>
 
-\* apps/worker/src/trigger: a Trigger.dev run stops mid-attempt
+\* apps/worker/src/trigger: a Trigger.dev run stops mid-attempt; packages/application/src/delivery/dispatcher.ts dispatchOne when markSent throws
 Crash(w) ==
   /\ worker[w].pc \in {"claimed", "passed", "settling"}
   /\ faults < MaxFaults

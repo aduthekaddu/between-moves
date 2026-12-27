@@ -71,3 +71,23 @@ export async function postHouseCommand(
     return { ok: false, status: 0, body: null };
   }
 }
+
+/**
+ * POST a command that creates something. A retry of the same details sends the same key, so it
+ * finds the first result instead of creating a second one. Other details get their own key.
+ * `unsettledKeys` belongs to the form and holds the key of each request without a final answer.
+ */
+export async function postCreateCommand(
+  unsettledKeys: Map<string, string>,
+  url: string,
+  body: unknown,
+): Promise<CommandOutcome> {
+  const details = JSON.stringify(body);
+  const idempotencyKey = unsettledKeys.get(details) ?? newIdempotencyKey();
+  unsettledKeys.set(details, idempotencyKey);
+  const outcome = await postHouseCommand(url, { body, idempotencyKey });
+  // The server looks the key up only after sign-in, the rate limit and the role check, so any
+  // other answer leaves open whether an earlier try with this key created something.
+  if (outcome.ok || outcome.status === 409) unsettledKeys.delete(details);
+  return outcome;
+}
