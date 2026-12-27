@@ -1,12 +1,7 @@
-import type { RealtimePublishEnvelope } from '@between-moves/adapters';
-import type { NightPresenceSnapshot } from '@between-moves/domain';
 import { z } from 'zod';
 import { problemResponse } from '@/kernel/request';
-import { getNightRail } from '@/modules/nights/rail';
-import { getNightPresenceStore } from '@/modules/nights/presence';
-import { getRealtimeNightFanout } from '@/server/realtime-fanout';
-import { realtimeStream } from '@/server/realtime-stream';
-import { getRealtimeMetrics } from '@/server/rate-limit';
+import { getNightRail, nightRailStreamDependencies } from '@/modules/nights/rail';
+import { nightRailStream } from '@/server/night-rail-stream';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -29,6 +24,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       'House ID or Night ID is invalid.',
     );
   }
+  // Taken before the snapshot read, so the stream's first event read covers the gap after it.
+  const since = new Date();
   const snapshot = await getNightRail(request, houseId, nightId);
   if (snapshot === null) {
     return problemResponse(
@@ -40,51 +37,11 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     );
   }
 
-  const presenceStore = getNightPresenceStore();
-  const stream = realtimeStream(request.signal, (send) => {
-    let closed = false;
-    let polling = false;
-    let lastPresence = JSON.stringify(snapshot.presence);
-    const emitPresence = (presence: NightPresenceSnapshot) => {
-      if (closed) return;
-      const fingerprint = JSON.stringify(presence.members);
-      if (fingerprint === lastPresence) return;
-      lastPresence = fingerprint;
-      getRealtimeMetrics().setPresenceCount(presence.members.length);
-      send(
-        `event: presence\ndata: ${JSON.stringify({
-          presence: presence.members,
-          presenceCount: presence.members.length,
-        })}\n\n`,
-      );
-    };
-    const refreshPresence = async () => {
-      if (closed || polling) return;
-      polling = true;
-      try {
-        emitPresence(await presenceStore.readPublic(houseId, nightId, new Date()));
-      } catch {
-        // A transient shared-store failure does not terminate an authenticated rail stream.
-      } finally {
-        polling = false;
-      }
-    };
-    const unsubscribeRail = getRealtimeNightFanout().subscribe(
-      nightId,
-      (envelope: RealtimePublishEnvelope) => {
-        send(`data: ${JSON.stringify(envelope)}\n\n`);
-      },
-    );
-    const unsubscribePresence = presenceStore.subscribe?.(houseId, nightId, emitPresence);
-    // Shared-store polling carries presence changes across serverless instances.
-    const poll = setInterval(() => void refreshPresence(), 2_000);
-    return () => {
-      closed = true;
-      clearInterval(poll);
-      unsubscribeRail();
-      unsubscribePresence?.();
-    };
-  });
+  const stream = nightRailStream(
+    request.signal,
+    { houseId, nightId, presence: snapshot.presence },
+    nightRailStreamDependencies({ houseId, nightId, since }),
+  );
 
   return new Response(stream, {
     headers: {
