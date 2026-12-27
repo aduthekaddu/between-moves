@@ -3,11 +3,7 @@
 import Link from 'next/link';
 import type { GamePositionMove, SideToMove } from '@between-moves/domain';
 import { useRef, useState } from 'react';
-import {
-  newIdempotencyKey,
-  postHouseCommand,
-  problemDetail,
-} from '@/app/_components/house-command';
+import { postCreateCommand, problemDetail } from '@/app/_components/house-command';
 import { AcceptSeatButton } from '../../accept-seat-button';
 import { shareResult } from './share-result';
 
@@ -36,7 +32,7 @@ export function GameEnd({
   /** The finished Game as others should read it, for the share sheet or the clipboard. */
   readonly share?: { readonly headline: string; readonly moves: readonly GamePositionMove[] };
 }) {
-  const idempotencyKey = useRef(newIdempotencyKey());
+  const unsettledKeys = useRef(new Map<string, string>());
   const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -68,22 +64,22 @@ export function GameEnd({
     if (state !== 'idle' || player === null || perMoveHours === null) return;
     setState('sending');
     setError('');
-    const outcome = await postHouseCommand(`/api/houses/${encodeURIComponent(houseId)}/games`, {
-      idempotencyKey: idempotencyKey.current,
-      body: {
+    const outcome = await postCreateCommand(
+      unsettledKeys.current,
+      `/api/houses/${encodeURIComponent(houseId)}/games`,
+      {
         mode: 'correspondence',
         clockPolicy: { kind: 'correspondence', perMoveHours },
         // The seat's colour is the one the taker plays: the opponent gets the viewer's old colour.
         offeredColor: player.color,
         intendedMembershipId: player.opponent.membershipId,
       },
-    });
+    );
     if (outcome.ok) {
       setState('sent');
       return;
     }
     setState('idle');
-    if (outcome.status !== 0) idempotencyKey.current = newIdempotencyKey();
     setError(problemDetail(outcome.body) ?? 'The rematch could not be sent. Try again.');
   }
 
