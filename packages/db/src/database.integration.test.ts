@@ -34,14 +34,16 @@ it('survives a connection that PostgreSQL ends inside a transaction', async () =
   const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
     const client = await database.pool.connect();
-    const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
-    await client.query('begin');
-    const ended = new Promise((resolve) => client.once('end', resolve));
-    await other.pool.query('select pg_terminate_backend($1)', [rows[0]!.pid]);
-    await ended;
-
-    await expect(client.query('select 1')).rejects.toThrow();
-    client.release();
+    try {
+      const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+      await client.query('begin');
+      const ended = new Promise((resolve) => client.once('end', resolve));
+      await other.pool.query('select pg_terminate_backend($1)', [rows[0]!.pid]);
+      await ended;
+      await expect(client.query('select 1')).rejects.toThrow();
+    } finally {
+      client.release();
+    }
     expect(await database.checkHealth()).toEqual({ status: 'reachable' });
     expect(log).toHaveBeenCalledOnce();
     expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
