@@ -66,6 +66,11 @@ function sent(): Record<string, unknown> {
   return JSON.parse(body) as Record<string, unknown>;
 }
 
+function keyAt(index: number) {
+  const init = fetchMock.mock.calls[index]?.[1] as RequestInit;
+  return new Headers(init.headers).get('Idempotency-Key');
+}
+
 describe('Start a game form', () => {
   it('[BM-022] offers the taker the side the creator did not pick', () => {
     expect(offeredColorFor('white')).toBe('black');
@@ -206,5 +211,39 @@ describe('Start a game form', () => {
       'House has no active Season',
     );
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it('[BM-022] sends the same key again after a lost reply or a server error', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await mount();
+    await submit();
+    await submit();
+    await submit();
+
+    expect(keyAt(0)).toBeTruthy();
+    expect(keyAt(1)).toBe(keyAt(0));
+    expect(keyAt(2)).toBe(keyAt(0));
+    expect(push).toHaveBeenCalledOnce();
+  });
+
+  it('[BM-022] sends a new key when the details change after a lost reply', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('Offline'));
+    await mount();
+    await submit();
+    await choose('input[value="white"]');
+    await submit();
+
+    expect(keyAt(1)).not.toBe(keyAt(0));
+  });
+
+  it('[BM-022] sends a new key after a conflict', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await mount();
+    await submit();
+    await submit();
+
+    expect(keyAt(1)).not.toBe(keyAt(0));
   });
 });
