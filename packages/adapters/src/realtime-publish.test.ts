@@ -85,6 +85,7 @@ describe('Realtime publish adapter', () => {
     await expect(publisher.publish(message)).resolves.toBe('duplicate');
     expect(publisher.envelopes).toEqual([
       {
+        id: eventId,
         channel,
         name: GAME_MOVE_ACCEPTED_TOPIC,
         sequence: '2',
