@@ -126,6 +126,19 @@ describe('outbox dispatcher', () => {
     expect(repository.releaseForRetry).not.toHaveBeenCalled();
   });
 
+  it.each([1, 8])(
+    '[BM-006] leaves a delivered event to its lease when attempt %i cannot be marked sent',
+    async (attempts) => {
+      const { dispatcher, repository, metrics } = harness(event(attempts), async () => 'processed');
+      vi.mocked(repository.markSent).mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(dispatcher.dispatchBatch()).rejects.toThrow('connection lost');
+      expect(repository.markFailed).not.toHaveBeenCalled();
+      expect(repository.releaseForRetry).not.toHaveBeenCalled();
+      expect(metrics.incrementOutboxRetry).not.toHaveBeenCalled();
+    },
+  );
+
   it('[BM-006] DR-DELIV-01 applies a redelivered event effect only once', async () => {
     const redelivered = event();
     const seen = new Set<string>();
