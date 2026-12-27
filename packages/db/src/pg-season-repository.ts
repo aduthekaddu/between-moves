@@ -381,6 +381,7 @@ export class PgSeasonRepository
     input: CharterDraftInput,
   ): Promise<CharterDraftResult> {
     return inTransaction(this.database, async (client) => {
+      await authorizedHouse(client, context);
       const season = await authorizedSeason(client, context, input.seasonId);
       if (season.state !== 'draft') {
         throw new DomainError('conflict', 'A Charter can be drafted only for a draft Season');
