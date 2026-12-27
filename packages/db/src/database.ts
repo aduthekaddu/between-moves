@@ -56,15 +56,20 @@ function healthPool(pool: Pool, maxConnections: number): HealthPool {
 export function createDatabase(connectionString: string, options: DatabaseOptions = {}): Database {
   assertTlsDatabaseUrl(connectionString);
   const maxConnections = options.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
-  const statementTimeout = options.workload === 'migration' ? 5 * 60_000 : 30_000;
+  const migration = options.workload === 'migration';
+  const statementTimeout = migration ? 5 * 60_000 : 30_000;
   const pool = new Pool({
     connectionString,
     max: maxConnections,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5_000,
     idleTimeoutMillis: options.idleTimeoutMillis ?? 30_000,
-    statement_timeout: statementTimeout,
     query_timeout: statementTimeout + 5_000,
-    idle_in_transaction_session_timeout: 60_000,
+    // `pg` sends these two while it connects, and a transaction pooler such as Neon's refuses the
+    // connection. Migrations need a direct connection anyway, for their session lock. The runtime
+    // role carries its own limits: see ops/deploy.md.
+    ...(migration
+      ? { statement_timeout: statementTimeout, idle_in_transaction_session_timeout: 60_000 }
+      : {}),
     allowExitOnIdle: true,
   });
   pool.on('error', (error) => logConnectionFailure(error, 0));

@@ -68,7 +68,18 @@ Follow this order for initial bring-up and for any release that includes new SQL
 - Provision a TLS-enabled PostgreSQL database (Neon in hosted environments; CI tests against PostgreSQL 16.10).
 - Maintain two roles: a schema-owner role for running migrations (`pnpm db:migrate`), and a least-privilege runtime role for `apps/web` and `apps/worker` (`CONNECT`, `USAGE` on `public`, `SELECT/INSERT/UPDATE/DELETE` on tables, and no `CREATE` on `public` — the same grant shape `scripts/test-database.sh` creates for `between_moves_app`).
 
-PostgreSQL stops a web or worker statement after 30 seconds. The migration CLI sets a five-minute PostgreSQL statement timeout per statement, including the wait for the migration lock, so a slow index build can finish. The `pg` client query timeout is five seconds longer (35 seconds for web and worker queries, 305 seconds for each migration file sent as one query), giving PostgreSQL time to report a timeout. PostgreSQL closes connections idle in a transaction after 60 seconds.
+Each role uses its own kind of Neon address:
+
+- **Runtime role: the pooled address** (host name with `-pooler`). Neon's pooler refuses a connection that sends `statement_timeout` or `idle_in_transaction_session_timeout` while it opens (`08P01 unsupported startup parameter`), so the web app and the worker do not send them. Set the limits once on the role, with the role's real name. New connections pick them up.
+
+  ```sql
+  alter role between_moves_app set statement_timeout = '30s';
+  alter role between_moves_app set idle_in_transaction_session_timeout = '60s';
+  ```
+
+- **Schema-owner role: the direct address** (host name without `-pooler`). The migration CLI holds a session lock, which the pooler does not support, and it sends its own limits: five minutes per statement, including the wait for the migration lock, and 60 seconds idle in a transaction.
+
+The client also stops waiting by itself: after 35 seconds for a web or worker query, and after 305 seconds for a migration file, which it sends as one query.
 
 ### 2. Apply SQL migrations first
 
@@ -77,7 +88,7 @@ Migration `0029_account_provider_unique` requires a unique `(provider_id, accoun
 Run migrations before deploying application or worker code that expects the new schema. `pnpm db:migrate` acquires PostgreSQL advisory lock `724004`, checks `between_moves_migrations`, and applies each pending numbered directory in `packages/db/migrations/` inside its own transaction (`packages/db/src/migrations.ts`).
 
 ```bash
-DATABASE_URL="<schema-owner-postgres-url-with-sslmode=require>" pnpm db:migrate
+DATABASE_URL="<direct-schema-owner-postgres-url-with-sslmode=require>" pnpm db:migrate
 ```
 
 Verify the JSON log output `{"event":"db.migration-up","changed":[...]}` lists the expected migrations.

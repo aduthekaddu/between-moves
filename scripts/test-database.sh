@@ -98,6 +98,8 @@ psql_admin -c "
   revoke create on schema public from public;
   grant connect on database $database to $runtime_role;
   grant usage on schema public to $runtime_role;
+  alter role $runtime_role set statement_timeout = '30s';
+  alter role $runtime_role set idle_in_transaction_session_timeout = '60s';
   alter default privileges for role postgres in schema public
     grant select, insert, update, delete on tables to $runtime_role;"
 
