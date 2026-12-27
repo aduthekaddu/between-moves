@@ -15,6 +15,12 @@ export type GameCompletionReason =
   | 'agreement'
   | 'timeout';
 
+/** Every result a finished Game can carry: played to a result, or ended with none. */
+export type FinishedGameResult = CompletedGameResult | 'aborted';
+
+/** Every reason a finished Game can carry. `abort` ends a Game that was never played out. */
+export type FinishedGameReason = GameCompletionReason | 'abort';
+
 export interface PendingDrawOffer {
   readonly offeringMembershipId: string;
   readonly ply: number;

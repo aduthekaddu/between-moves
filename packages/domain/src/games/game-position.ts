@@ -1,11 +1,11 @@
 import type { Viewer } from '../identity';
 import type { AuthorizeHouseAction } from '../houses';
 import type { AuthorizationContext } from '../shared/authorization-context';
-import type { GameCompletionReason, PendingDrawOffer } from './complete';
+import type { FinishedGameReason, FinishedGameResult, PendingDrawOffer } from './complete';
 import type { SideToMove } from './rules-adapter';
 
 export type GamePositionState = 'active' | 'completed';
-export type GamePositionResult = 'white_win' | 'black_win' | 'draw' | 'aborted';
+export type GamePositionResult = FinishedGameResult;
 
 export interface GamePositionMember {
   readonly membershipId: string;
@@ -49,7 +49,7 @@ export interface GamePosition {
   };
   readonly result: GamePositionResult | null;
   /** How a completed Game ended; null while it is still being played. */
-  readonly resultReason: GameCompletionReason | null;
+  readonly resultReason: FinishedGameReason | null;
   readonly inCheck: boolean;
   readonly moves: readonly GamePositionMove[];
   /** [DR-DRAW-02] An unanswered draw offer; the next Move withdraws it. */

@@ -2,12 +2,14 @@ import {
   DomainError,
   HouseAuthorizationDeniedError,
   type AuthorizationContext,
+  type IdGenerator,
   type MembershipLeaveInput,
   type MembershipLeaveResult,
   type MembershipRemovalInput,
   type MembershipRemovalResult,
 } from '@between-moves/domain';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
+import { completeGame } from './game-completion-write';
 import {
   asMembershipAdminTransactionError,
   parseMembershipRole,
@@ -27,6 +29,81 @@ interface LeaveRow extends QueryResultRow {
   readonly membership_id: unknown;
   readonly role: unknown;
   readonly status: unknown;
+}
+
+interface DepartingGameRow extends QueryResultRow {
+  readonly id: unknown;
+  readonly house_id: unknown;
+  readonly white_membership_id: unknown;
+  readonly season_id: unknown;
+  readonly mode: unknown;
+  readonly white_clock_ms: unknown;
+  readonly black_clock_ms: unknown;
+  readonly turn_started_at: unknown;
+  readonly current_fen: unknown;
+  readonly side_to_move: unknown;
+  readonly version: unknown;
+  readonly outbox_sequence: unknown;
+}
+
+/**
+ * How a departure ends the Games the departing Member still had in play.
+ *
+ * `forfeit`: a Member who leaves by choice loses each of them, as if they had resigned.
+ * `abort`: a removal or an account deletion ends each of them with no result and no Season points.
+ */
+export type DepartureGameEnding = 'forfeit' | 'abort';
+
+/**
+ * [BM-015] End every Game the departing Members still had in play, on the departure's own
+ * transaction, so no opponent is left with a Game that can never move again. A running clock
+ * decides first, exactly as it does for a resignation at zero.
+ *
+ * Memberships come first, then Games, then the Season sequence: the order a Move and a resignation
+ * take. The caller holds the House and memberships `for no key update`, because whoever already has
+ * the Game still has to check foreign keys to them: a Move, a Nudge, any outbox event. A plain
+ * `for update` would block those checks and deadlock.
+ */
+export async function endDepartingMemberGames(
+  client: PoolClient,
+  membershipIds: readonly string[],
+  ending: DepartureGameEnding,
+  endedAt: Date,
+  eventIds: IdGenerator,
+): Promise<void> {
+  if (membershipIds.length === 0) return;
+  const locked = await client.query<DepartingGameRow>(
+    `select g.id::text as id, g.house_id::text as house_id,
+            g.white_membership_id::text as white_membership_id,
+            g.season_id::text as season_id, g.mode,
+            g.white_clock_ms, g.black_clock_ms, g.turn_started_at,
+            g.current_fen, g.side_to_move, g.version, g.outbox_sequence::text
+       from games g
+      where g.state = 'active'
+        and (g.white_membership_id = any($1::uuid[]) or g.black_membership_id = any($1::uuid[]))
+      order by g.id
+      for update of g`,
+    [membershipIds],
+  );
+  for (const row of locked.rows) {
+    const departingIsWhite = membershipIds.includes(
+      parseMembershipString(row.white_membership_id, 'white membership id'),
+    );
+    await completeGame(
+      client,
+      parseMembershipString(row.house_id, 'House id'),
+      parseMembershipString(row.id, 'id'),
+      row,
+      ending === 'abort'
+        ? { result: 'aborted' as const, reason: 'abort' as const }
+        : { result: departingIsWhite ? 'black_win' : 'white_win', reason: 'resign' as const },
+      {
+        completedAt: endedAt,
+        completedEventId: eventIds.generate(),
+        analysisEventId: eventIds.generate(),
+      },
+    );
+  }
 }
 
 export async function cancelDepartingMemberSeats(
@@ -107,7 +184,7 @@ export async function removeMembershipInPostgres(
            on target.house_id = h.id
           and target.id = $3
         where h.id = $1 and h.status = 'active'
-        for update of h, actor, target`,
+        for no key update of h, actor, target`,
       [context.houseId, context.viewerId, input.targetMembershipId],
     );
     const row = found.rows[0];
@@ -141,6 +218,13 @@ export async function removeMembershipInPostgres(
           set status = 'removed', left_at = $2, updated_at = $2
         where id = $1`,
       [input.targetMembershipId, input.removedAt],
+    );
+    await endDepartingMemberGames(
+      client,
+      [input.targetMembershipId],
+      'abort',
+      input.removedAt,
+      input.gameEventIds,
     );
     await cancelDepartingMemberSeats(client, [input.targetMembershipId]);
     await client.query(
@@ -186,7 +270,7 @@ export async function leaveMembershipInPostgres(
            on m.house_id = h.id
           and m.user_id = $2
         where h.id = $1 and h.status = 'active'
-        for update of h, m`,
+        for no key update of h, m`,
       [context.houseId, context.viewerId],
     );
     const row = found.rows[0];
@@ -205,6 +289,13 @@ export async function leaveMembershipInPostgres(
           set status = 'left', left_at = $2, updated_at = $2
         where id = $1`,
       [membershipId, input.leftAt],
+    );
+    await endDepartingMemberGames(
+      client,
+      [membershipId],
+      'forfeit',
+      input.leftAt,
+      input.gameEventIds,
     );
     await cancelDepartingMemberSeats(client, [membershipId]);
     await client.query(

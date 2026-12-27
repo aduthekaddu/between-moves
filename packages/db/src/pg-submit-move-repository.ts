@@ -106,6 +106,10 @@ function policy(value: unknown): ClockPolicy {
   throw new Error('Invalid Game clock policy');
 }
 
+/**
+ * Locks the actor before the Game, the order a departure takes. A shared lock is enough to hold off
+ * a departure, and it lets the opponent's Move check its foreign keys to this Member.
+ */
 async function loadGame(
   client: PoolClient,
   context: AuthorizationContext,
@@ -121,7 +125,7 @@ async function loadGame(
        join memberships actor
          on actor.house_id = g.house_id and actor.user_id = $3 and actor.status = 'active'
       where g.house_id = $1 and g.id = $2
-      for update of g, actor`,
+      for share of actor for update of g`,
     [context.houseId, gameId, context.viewerId],
   );
   const row = result.rows[0];
@@ -350,7 +354,7 @@ async function flagFall(
     ],
   );
   await enqueueGameCompletionEvents(
-    context,
+    context.houseId,
     {
       gameId: input.gameId,
       completedEventId: input.completedEventId,
@@ -584,7 +588,7 @@ async function submitInTransaction(
   );
   if (terminal.state === 'completed') {
     await enqueueGameCompletionEvents(
-      context,
+      context.houseId,
       {
         gameId: input.gameId,
         completedEventId: input.completedEventId,

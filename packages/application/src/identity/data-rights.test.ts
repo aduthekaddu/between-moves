@@ -98,6 +98,7 @@ describe('BM-050 account data rights', () => {
       userId: viewer.userId,
       deletedAt: now,
       auditIds: ids,
+      gameEventIds: ids,
     });
   });
 

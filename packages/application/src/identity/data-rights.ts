@@ -45,6 +45,7 @@ export function createDeleteAccount(
         userId: viewer.userId,
         deletedAt,
         auditIds: dependencies.ids,
+        gameEventIds: dependencies.ids,
       }),
     );
   };

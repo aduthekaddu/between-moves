@@ -9,7 +9,7 @@ import { PgGameSeatAcceptanceRepository } from './pg-game-seat-acceptance-reposi
 import { PgGameSeatRepository } from './pg-game-seat-repository';
 import { PgMembershipAdminRepository } from './pg-membership-admin-repository';
 import { PgSeasonRepository } from './pg-season-repository';
-import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
+import { sequentialIds, twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
@@ -185,18 +185,24 @@ describe('PostgreSQL Game seat acceptance repository', () => {
       const memberships = new PgMembershipAdminRepository(database);
       const auditId = '01941f29-7c00-7000-8000-000000000706';
       if (path === 'leave') {
-        await memberships.leave(context(world, 'creator'), { auditId, leftAt: acceptedAt });
+        await memberships.leave(context(world, 'creator'), {
+          auditId,
+          leftAt: acceptedAt,
+          gameEventIds: sequentialIds(9_610),
+        });
       } else if (path === 'remove') {
         await memberships.remove(context(world, 'owner'), {
           targetMembershipId: world.first.nonOwner.membershipId,
           auditId,
           removedAt: acceptedAt,
+          gameEventIds: sequentialIds(9_620),
         });
       } else {
         await new PgAccountDataRightsRepository(database).deleteAccount({
           userId: world.first.nonOwner.userId,
           deletedAt: acceptedAt,
           auditIds: { generate: () => auditId },
+          gameEventIds: sequentialIds(9_630),
         });
       }
 
@@ -383,6 +389,7 @@ describe('PostgreSQL Game seat acceptance repository', () => {
         .leave(context(world, 'creator'), {
           auditId: '01941f29-7c00-7000-8000-000000000708',
           leftAt: acceptedAt,
+          gameEventIds: sequentialIds(9_640),
         })
         .then(
           (value) => ({ value }),

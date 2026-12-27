@@ -21,7 +21,7 @@ import { PgHouseChatRepository } from './pg-house-chat-repository';
 import { PgHousePuzzleRepository } from './pg-house-puzzle-repository';
 import { PgInvitationEmailDeliveryGate } from './pg-invitation-email-delivery-gate';
 import { PgSeasonRepository } from './pg-season-repository';
-import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
+import { sequentialIds, twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
@@ -72,7 +72,7 @@ describe('BM-050 PostgreSQL account export and deletion', () => {
 
   /** Delete one account at the fixed deletion instant. */
   function deletion(userId: string): AccountDeletionInput {
-    return { userId, deletedAt, auditIds };
+    return { userId, deletedAt, auditIds, gameEventIds: sequentialIds(9_600) };
   }
 
   /** Publish the first House's Season with four Nights. */

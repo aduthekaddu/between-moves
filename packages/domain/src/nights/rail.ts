@@ -1,6 +1,7 @@
 import type { Viewer } from '../identity';
 import type { AuthorizeHouseAction } from '../houses/authorization';
 import type { AuthorizationContext } from '../shared/authorization-context';
+import type { FinishedGameResult } from '../games/complete';
 import type { SideToMove } from '../games/rules-adapter';
 import type { NightState } from './night';
 import type { NightPresenceReader } from './presence';
@@ -42,7 +43,7 @@ export interface NightRailPlayer {
   readonly name: string;
 }
 
-export type NightRailResultValue = 'white_win' | 'black_win' | 'draw' | 'aborted';
+export type NightRailResultValue = FinishedGameResult;
 
 export interface NightRailBoard {
   readonly gameId: string;

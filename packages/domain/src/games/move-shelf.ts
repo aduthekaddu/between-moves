@@ -1,4 +1,5 @@
 import type { Viewer } from '../identity';
+import type { FinishedGameResult } from './complete';
 import type { AuthorizeHouseAction } from '../houses';
 import type { AuthorizationContext } from '../shared/authorization-context';
 
@@ -12,7 +13,7 @@ export interface MoveShelfYourMoveGame extends MoveShelfActiveGame {
   readonly ply: number;
 }
 
-export type MoveShelfResult = 'white_win' | 'black_win' | 'draw' | 'aborted';
+export type MoveShelfResult = FinishedGameResult;
 
 export interface MoveShelfCompletedGame {
   readonly gameId: string;

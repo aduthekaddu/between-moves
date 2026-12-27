@@ -509,6 +509,7 @@ describe('BM-050 account web composition', () => {
       userId: viewer.userId,
       deletedAt: expect.any(Date),
       auditIds: { generate: expect.any(Function) },
+      gameEventIds: { generate: expect.any(Function) },
     });
     const [{ auditIds }] = composition.deleteAccount.mock.calls[0] as [
       { auditIds: { generate(): string } },
