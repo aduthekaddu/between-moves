@@ -3,11 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState, type FormEvent } from 'react';
-import {
-  newIdempotencyKey,
-  postHouseCommand,
-  problemDetail,
-} from '@/app/_components/house-command';
+import { postCreateCommand, problemDetail } from '@/app/_components/house-command';
 
 export interface Opponent {
   readonly membershipId: string;
@@ -78,7 +74,7 @@ export function NewGameForm({
   const [side, setSide] = useState<Side>('either');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const idempotencyKey = useRef(newIdempotencyKey());
+  const unsettledKeys = useRef(new Map<string, string>());
   const liveAvailable = liveNightId !== null;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -112,14 +108,14 @@ export function NewGameForm({
             clockPolicy: { kind: 'correspondence', perMoveHours },
             ...common,
           };
-    const outcome = await postHouseCommand(`/api/houses/${encodeURIComponent(houseId)}/games`, {
+    const outcome = await postCreateCommand(
+      unsettledKeys.current,
+      `/api/houses/${encodeURIComponent(houseId)}/games`,
       body,
-      idempotencyKey: idempotencyKey.current,
-    });
+    );
     if (!outcome.ok) {
       setPending(false);
       setError(failure(outcome.status, outcome.body));
-      if (outcome.status !== 0) idempotencyKey.current = newIdempotencyKey();
       return;
     }
     router.push(`/h/${encodeURIComponent(houseId)}#open-seats`);

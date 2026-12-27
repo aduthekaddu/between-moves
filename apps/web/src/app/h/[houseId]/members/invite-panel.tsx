@@ -2,11 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState, type FormEvent } from 'react';
-import {
-  newIdempotencyKey,
-  postHouseCommand,
-  problemDetail,
-} from '../../../_components/house-command';
+import { postCreateCommand, problemDetail } from '../../../_components/house-command';
 
 type InvitationKind = 'shared' | 'single';
 
@@ -50,7 +46,6 @@ export function InvitePanel({
   const [created, setCreated] = useState<CreatedInvitation | null>(null);
   const [copied, setCopied] = useState(false);
   const linkField = useRef<HTMLInputElement>(null);
-  /** The key each unsettled request was sent with, so a retry of the same details finds its result. */
   const unsettledKeys = useRef(new Map<string, string>());
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -61,17 +56,12 @@ export function InvitePanel({
     setCopied(false);
     const trimmed = email.trim();
     const body = kind === 'single' ? { kind, intendedEmail: trimmed } : { kind };
-    const details = JSON.stringify(body);
-    const idempotencyKey = unsettledKeys.current.get(details) ?? newIdempotencyKey();
-    unsettledKeys.current.set(details, idempotencyKey);
-    const outcome = await postHouseCommand(
+    const outcome = await postCreateCommand(
+      unsettledKeys.current,
       `/api/houses/${encodeURIComponent(houseId)}/invitations`,
-      { body, idempotencyKey },
+      body,
     );
     setPending(false);
-    // The server looks the key up only after sign-in, the rate limit and the role check, so any
-    // other answer leaves open whether an earlier try with this key created the Invitation.
-    if (outcome.ok || outcome.status === 409) unsettledKeys.current.delete(details);
     const invitation = outcome.ok ? createdInvitation(outcome.body) : null;
     if (invitation === null) {
       setError(
