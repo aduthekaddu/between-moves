@@ -1,12 +1,15 @@
+import { NUDGE_DUE_TOPIC, type RulesAdapter } from '@between-moves/domain';
 import { fakeAuthorizationContext } from '@between-moves/domain/testing';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { PgAccountDataRightsRepository } from './pg-account-data-rights-repository';
+import { PgGameCompletionRepository } from './pg-game-completion-repository';
 import { PgMembershipAdminRepository } from './pg-membership-admin-repository';
 import { PgNudgeRepository } from './pg-nudge-repository';
 import { PgSeasonScoringRepository } from './pg-season-scoring-repository';
+import { PgSubmitMoveRepository } from './pg-submit-move-repository';
 import { sequentialIds, twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
@@ -445,4 +448,156 @@ describe('BM-015 Games in play when a Member departs', () => {
       blocker.release();
     }
   }, 20_000);
+
+  const departures = [
+    {
+      departure: 'leaving',
+      depart: () =>
+        memberships.leave(as(bea().userId), {
+          auditId: id(7_120),
+          leftAt: departedAt,
+          gameEventIds: sequentialIds(7_280),
+        }),
+    },
+    {
+      departure: 'removal',
+      depart: () =>
+        memberships.remove(as(ada().userId), {
+          targetMembershipId: bea().membershipId,
+          auditId: id(7_120),
+          removedAt: departedAt,
+          gameEventIds: sequentialIds(7_280),
+        }),
+    },
+    {
+      departure: 'account deletion',
+      depart: () =>
+        accounts.deleteAccount({
+          userId: bea().userId,
+          auditIds: sequentialIds(7_120),
+          deletedAt: departedAt,
+          gameEventIds: sequentialIds(7_280),
+        }),
+    },
+  ];
+  const e4: RulesAdapter = {
+    applyMove: () => ({
+      legal: true,
+      uci: 'e2e4',
+      san: 'e4',
+      fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+      sideToMove: 'black',
+      ply: 1,
+      terminalState: 'ongoing',
+      terminalReason: null,
+    }),
+  };
+  const playE4 = (userId: string, gameId: string) =>
+    new PgSubmitMoveRepository(database).submit(as(userId), {
+      gameId,
+      expectedPly: 0,
+      clientCommandId: id(7_300),
+      move: { from: 'e2', to: 'e4' },
+      moveId: id(7_301),
+      outboxEventId: id(7_302),
+      completedEventId: id(7_303),
+      analysisEventId: id(7_304),
+      receivedAt: departedAt,
+      rules: e4,
+    });
+  const writers = [
+    {
+      writer: "the Member's own Move",
+      gameId: correspondenceGameId,
+      write: () => playE4(bea().userId, correspondenceGameId),
+    },
+    {
+      // a live Move stamps the clock with a second update, which locks both players' rows
+      writer: "the opponent's live Move",
+      gameId: liveGameId,
+      write: () => playE4(ada().userId, liveGameId),
+    },
+    {
+      writer: "the Member's own resignation",
+      gameId: correspondenceGameId,
+      write: () =>
+        new PgGameCompletionRepository(database).resign(as(bea().userId), {
+          gameId: correspondenceGameId,
+          clientCommandId: id(7_310),
+          completedAt: departedAt,
+          completedEventId: id(7_311),
+          analysisEventId: id(7_312),
+        }),
+    },
+    {
+      writer: "the Member's Nudge",
+      gameId: correspondenceGameId,
+      write: () =>
+        new PgNudgeRepository(database).enqueue(
+          {
+            gameId: correspondenceGameId,
+            houseId: world.first.houseId,
+            ply: 0,
+            recipientMembershipId: bea().membershipId,
+            stage: 'overdue',
+            moveDueAt,
+          },
+          {
+            id: id(7_320),
+            topic: NUDGE_DUE_TOPIC,
+            aggregateId: correspondenceGameId,
+            houseId: world.first.houseId,
+            payload: {},
+            availableAt: moveDueAt,
+            occurredAt: moveDueAt,
+          },
+        ),
+    },
+  ];
+
+  it.each(departures.flatMap((left) => writers.map((right) => ({ ...left, ...right }))))(
+    '[BM-015] finishes $departure and $writer at the same moment without a deadlock',
+    async ({ depart, write, gameId }) => {
+      await liveGame(
+        database,
+        liveGameId,
+        world.first.houseId,
+        ada().membershipId,
+        bea().membershipId,
+        { sideToMove: 'white', clockMs: 300_000 },
+      );
+      const blocker = await database.connect();
+      const untilWaiting = (sessions: number) =>
+        vi.waitFor(
+          async () => {
+            const waiting = await database.query(
+              `select 1 from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock'`,
+            );
+            expect(waiting.rowCount).toBe(sessions);
+          },
+          { timeout: 3_000, interval: 25 },
+        );
+      try {
+        // hold the Game so that both queue up, the write first, and then let them go together
+        await blocker.query('begin');
+        await blocker.query('select id from games where id = $1 for update', [gameId]);
+        const written = Promise.allSettled<unknown>([write()]);
+        await untilWaiting(1);
+        const departed = Promise.allSettled<unknown>([depart()]);
+        await untilWaiting(2);
+        await blocker.query('rollback');
+        const results = [...(await written), ...(await departed)];
+        expect(results.map((result) => ('reason' in result ? result.reason : 'done'))).toEqual([
+          'done',
+          'done',
+        ]);
+      } finally {
+        await blocker.query('rollback');
+        blocker.release();
+      }
+      await expect(gameState(gameId)).resolves.toMatchObject({ state: 'completed' });
+    },
+    20_000,
+  );
 });

@@ -369,7 +369,7 @@ export class PgAccountDataRightsRepository implements AccountDataRightsRepositor
            join houses h on h.id = m.house_id
           where m.user_id = $1
           order by h.name, h.id
-          for update of m`,
+          for no key update of m`,
         [input.userId],
       );
       const owned = held.rows.filter(

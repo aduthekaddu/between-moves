@@ -59,8 +59,10 @@ export type DepartureGameEnding = 'forfeit' | 'abort';
  * transaction, so no opponent is left with a Game that can never move again. A running clock
  * decides first, exactly as it does for a resignation at zero.
  *
- * Games are locked before the Season sequence, the order a Move and a resignation take, so a
- * departure and a Move at the same moment cannot deadlock.
+ * Memberships come first, then Games, then the Season sequence: the order a Move and a resignation
+ * take. The caller holds the House and memberships `for no key update`, because whoever already has
+ * the Game still has to check foreign keys to them: a Move, a Nudge, any outbox event. A plain
+ * `for update` would block those checks and deadlock.
  */
 export async function endDepartingMemberGames(
   client: PoolClient,
@@ -182,7 +184,7 @@ export async function removeMembershipInPostgres(
            on target.house_id = h.id
           and target.id = $3
         where h.id = $1 and h.status = 'active'
-        for update of h, actor, target`,
+        for no key update of h, actor, target`,
       [context.houseId, context.viewerId, input.targetMembershipId],
     );
     const row = found.rows[0];
@@ -268,7 +270,7 @@ export async function leaveMembershipInPostgres(
            on m.house_id = h.id
           and m.user_id = $2
         where h.id = $1 and h.status = 'active'
-        for update of h, m`,
+        for no key update of h, m`,
       [context.houseId, context.viewerId],
     );
     const row = found.rows[0];
