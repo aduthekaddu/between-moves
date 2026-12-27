@@ -27,7 +27,7 @@ Those names are the lint allow-list. Add the workspace dependency to that packag
 
 `pnpm lint:boundaries` covers the worker and the packages named in the root `package.json` script, including `packages/contracts`. The web app uses `apps/web/eslint.config.mjs`.
 
-Reviewed SQL in `packages/db/migrations/NNNN_name/` is the only copy of the database schema. Write each migration by hand as `up.sql` and `down.sql`. No ORM schema file exists. Repositories use `pg` and parse each row. `pnpm db:migrate:down` throws when `APP_ENV` is `production`. The check is in `packages/db/src/migrate-cli.ts`.
+Reviewed SQL in `packages/db/migrations/NNNN_name/` is the only copy of the database schema. Write each migration by hand as `up.sql` and `down.sql`. No ORM schema file exists. Repositories use `pg` and parse each row. `pnpm db:migrate:down` throws when `VERCEL_ENV` is `production` or `APP_ENV` is neither `local` nor `staging`. The check is in `packages/db/src/migrate-cli.ts`.
 
 Start the disposable TLS test database with `pnpm db:test:up`. CI runs the same script, `scripts/test-database.sh`. In `packages/db` and `apps/web`, a file named `*.integration.test.ts` or `*.integration.test.tsx` runs in the Vitest `integration` project, which fails when the database is missing, a test skips, or no test runs. `pnpm test` fails when such a file sits in any other package. Never add a per-file skip for a missing database. Read the URL with `requireTestDatabaseUrl` from `@between-moves/db/test-database`. ESLint rejects `TEST_DATABASE_URL` outside `packages/db/src/test-database/`. `pnpm test:e2e` stops when `DATABASE_URL` names a database other than the test database. `packages/db/src/season-closing.integration.test.ts` rolls every migration down before each test.
 
