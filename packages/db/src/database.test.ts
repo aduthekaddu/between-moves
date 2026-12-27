@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import type { PoolClient } from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { assertTlsDatabaseUrl, createDatabase } from './database';
 
@@ -29,13 +31,16 @@ describe('database connection configuration', () => {
     }
   });
 
-  it('logs an idle disconnection without throwing or exposing the connection string', async () => {
+  it('logs a broken connection once, without throwing or exposing the connection string', async () => {
     const url = 'postgresql://localhost/example?sslmode=require';
     const database = createDatabase(url);
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const error = Object.assign(new Error(url), { code: 'ECONNRESET' });
-      expect(() => database.pool.emit('error', error)).not.toThrow();
+      const client = new EventEmitter();
+      database.pool.emit('connect', client as PoolClient);
+      expect(() => client.emit('error', error)).not.toThrow();
+      expect(() => client.emit('error', error)).not.toThrow();
       expect(log).toHaveBeenCalledOnce();
       const line = log.mock.calls[0]?.[0];
       expect(JSON.parse(line)).toMatchObject({

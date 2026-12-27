@@ -72,7 +72,15 @@ export function createDatabase(connectionString: string, options: DatabaseOption
       : {}),
     allowExitOnIdle: true,
   });
-  pool.on('error', (error) => logConnectionFailure(error, 0));
+  // A broken connection emits `error` more than once, also while a repository holds it. Without a
+  // listener on the connection itself, Node would stop the process. The repository's next query
+  // rejects, and the pool drops the connection on release.
+  pool.on('connect', (client) => {
+    client.once('error', (error) => logConnectionFailure(error, 0));
+    client.on('error', () => undefined);
+  });
+  // The pool repeats the error of an idle connection, which is already logged.
+  pool.on('error', () => undefined);
 
   return {
     pool,

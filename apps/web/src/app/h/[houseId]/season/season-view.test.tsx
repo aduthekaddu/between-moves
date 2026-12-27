@@ -678,5 +678,6 @@ describe('SeasonView', () => {
     expect(html).not.toContain('Start Night');
     expect(html).not.toContain('End Night');
     expect(html).not.toContain('Assign Night host');
+    expect(html).not.toContain('RSVP for Night');
   });
 });
