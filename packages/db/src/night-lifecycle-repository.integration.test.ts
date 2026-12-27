@@ -1,7 +1,7 @@
 import { fakeAuthorizationContext } from '@between-moves/domain/testing';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { PgNightAttendanceRepository } from './pg-night-attendance-repository';
 import { PgNightLifecycleRepository } from './pg-night-lifecycle-repository';
@@ -445,6 +445,68 @@ describe('PostgreSQL Between Moves Night lifecycle', () => {
       [nightIds[0]],
     );
     expect(count.rows).toEqual([{ count: 1 }]);
+  });
+
+  it('[BM-035] refuses an RSVP once the Season is closing', async () => {
+    const member = fakeAuthorizationContext({
+      viewerId: world.first.nonOwner.userId,
+      houseId: world.first.houseId,
+    });
+    await database.query("update seasons set state = 'closing' where id = $1", [seasonId]);
+
+    await expect(
+      rsvps.rsvp(member, {
+        rsvpId: '01941f29-7c00-7000-8000-000000000934',
+        nightId: nightIds[1],
+        status: 'going',
+        respondedAt: createdAt,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const saved = await database.query('select 1 from night_rsvps');
+    expect(saved.rowCount).toBe(0);
+  });
+
+  it('[BM-035] waits for the House before it locks the Night for an RSVP', async () => {
+    const member = fakeAuthorizationContext({
+      viewerId: world.first.nonOwner.userId,
+      houseId: world.first.houseId,
+    });
+    const blocker = await database.connect();
+    try {
+      const pid = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      await blocker.query('begin');
+      await blocker.query('select id from houses where id = $1 for update', [world.first.houseId]);
+      const outcome = rsvps
+        .rsvp(member, {
+          rsvpId: '01941f29-7c00-7000-8000-000000000935',
+          nightId: nightIds[1],
+          status: 'going',
+          respondedAt: createdAt,
+        })
+        .then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error }),
+        );
+      await vi.waitFor(
+        async () => {
+          const waiting = await database.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [pid.rows[0]!.pid],
+          );
+          expect(waiting.rowCount).toBe(1);
+        },
+        { timeout: 5_000, interval: 10 },
+      );
+
+      await blocker.query('select id from house_nights where id = $1 for update nowait', [
+        nightIds[1],
+      ]);
+      await blocker.query('commit');
+      expect(await outcome).toMatchObject({ value: { status: 'going' } });
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+    }
   });
 
   it('[BM-035] refuses an RSVP for an ended Night, a former Member, or an unknown status', async () => {

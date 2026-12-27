@@ -50,7 +50,7 @@ Per-member caps are enforced by `PgSeasonScoringRepository`: up to `8` games (by
 - Every Night must fit inside its Season's `starts_at`..`ends_at` window (`nightFitsSeason` in `packages/domain/src/nights/schedule.ts`). `materializeNightSchedule` rejects a Season window that cannot hold four weekly Nights and names the nearest start date that fits; `PgNightRepository.change` rejects out-of-window reschedules.
 - Owners, Stewards, and the assigned Night host can press **Start Night** and **End Night** (`canHost` in `apps/web/src/app/h/[houseId]/season/night-schedule.tsx` matches `lockAuthorizedNight` in `packages/db/src/pg-night-lifecycle-repository.ts`).
 - Only an Owner or Steward can cancel a Night, and only while it is `scheduled`. Starting or ending a Night and assigning its host require an `active` Season. Ending a Night can award attendance points.
-- Changing the Night schedule or posting a new chat message requires an active Season. Members can still read the chat history after the Season closes.
+- Changing the Night schedule, answering an RSVP or posting a new chat message requires an active Season. Members can still read the chat history after the Season closes.
 - Repeating Start on a `live` Night, End on an `ended` Night, Cancel on a `cancelled` Night, or rescheduling a `scheduled` Night are idempotent self-loops omitted from the chart.
 
 ```mermaid
