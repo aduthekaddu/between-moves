@@ -59,6 +59,7 @@ export function createNightRailEventFeed(options: NightRailEventFeedOptions): Ni
         nightId: options.nightId,
         since: cursor,
         overlapSeconds: OVERLAP_SECONDS,
+        exceptEventIds: [...claimed.keys()],
         limit: READ_LIMIT,
       });
       const fresh: RealtimePublishEnvelope[] = [];
@@ -68,13 +69,10 @@ export function createNightRailEventFeed(options: NightRailEventFeedOptions): Ni
         const envelope = realtimePublishEnvelope({ ...event, channel });
         if (claim(envelope)) fresh.push(envelope);
       }
-      // A page cut short by the limit opens the next window right after its last event. Reaching back
-      // from there would return the same page again when one window holds more than the limit.
+      // A page cut short by the limit leaves the cursor on its last event. The next read reaches
+      // back over the same window without the events sent so far, so it finds what the limit left.
       const last = page.events.at(-1);
-      cursor =
-        page.truncated && last !== undefined
-          ? new Date(Math.min(last.occurredAt.getTime() + OVERLAP_MS, page.readAt.getTime()))
-          : page.readAt;
+      cursor = page.truncated && last !== undefined ? last.occurredAt : page.readAt;
       const dropBefore = cursor.getTime() - OVERLAP_MS;
       for (const [id, occurredAt] of claimed) {
         if (occurredAt <= dropBefore) claimed.delete(id);

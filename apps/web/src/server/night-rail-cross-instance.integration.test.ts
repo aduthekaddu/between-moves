@@ -239,4 +239,35 @@ describe('BM-038 Night rail delivery across web instances', () => {
       await reader.cancel();
     }
   }, 30_000);
+
+  it.each([
+    { name: 'inside the window', secondsAgo: 1 },
+    { name: 'left behind by an outage', secondsAgo: 60 },
+  ])(
+    '[BM-038] hands over every event of a burst $name, though one page cannot hold it',
+    async ({ secondsAgo }) => {
+      const occurredAt = new Date(Date.now() - secondsAgo * 1_000);
+      // one more event than a page holds, all at the same instant, so the page cuts through a tie
+      await database.query(
+        `insert into outbox_events (id, topic, aggregate_id, sequence, house_id, payload, created_at)
+         select ('01941f29-7c00-7000-8000-' || lpad(series::text, 12, '0'))::uuid,
+                $1, $2, series, $3, '{}'::jsonb, $4
+           from generate_series(1, 201) as series`,
+        [GAME_MOVE_ACCEPTED_TOPIC, gameId, houseId, occurredAt],
+      );
+      const feed = createNightRailEventFeed({
+        database,
+        serverKey,
+        houseId,
+        nightId,
+        since: occurredAt,
+      });
+
+      const sent = [...(await feed.read()), ...(await feed.read()), ...(await feed.read())];
+
+      expect(sent.map((envelope) => envelope.sequence)).toEqual(
+        Array.from({ length: 201 }, (_, index) => String(index + 1)),
+      );
+    },
+  );
 });

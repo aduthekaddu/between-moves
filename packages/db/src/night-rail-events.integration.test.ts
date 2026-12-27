@@ -29,7 +29,7 @@ const otherNightGameId = '01941f29-7c00-7000-8000-000000000854';
 const createdAt = new Date('2026-09-01T12:00:00.000Z');
 
 /** Far enough back that every event of the test falls inside one read window. */
-const window = { overlapSeconds: 10, limit: 200 } as const;
+const window = { overlapSeconds: 10, exceptEventIds: [], limit: 200 } as const;
 
 describe('BM-038 Night rail event read', () => {
   const database = new Pool({ connectionString: testDatabaseUrl, max: 8 });
@@ -241,7 +241,7 @@ describe('BM-038 Night rail event read', () => {
       await early.query('commit');
 
       // The overlap reaches back behind the cursor, so the late row arrives next to the row the
-      // first read already returned. The per-stream feed is what drops the one already sent.
+      // first read already returned, unless the caller names that one as sent.
       const second = await read(first.readAt);
       expect(second.events.map((event) => event.eventId)).toEqual([
         '01941f29-7c00-7000-8000-000000000511',
@@ -252,8 +252,8 @@ describe('BM-038 Night rail event read', () => {
         houseId,
         nightId,
         since: first.readAt,
+        ...window,
         overlapSeconds: 0,
-        limit: 200,
       });
       expect(forwardOnly.events).toEqual([]);
     } finally {
@@ -262,7 +262,7 @@ describe('BM-038 Night rail event read', () => {
     }
   });
 
-  it('[BM-038] stops at the limit and reports the page as cut short', async () => {
+  it('[BM-038] stops at the limit, and the next page starts after the events already sent', async () => {
     const since = new Date();
     for (let index = 0; index < 3; index += 1) {
       await enqueue({
@@ -274,16 +274,17 @@ describe('BM-038 Night rail event read', () => {
       });
     }
 
-    const page = await readNightRailEvents(database, {
-      houseId,
-      nightId,
-      since,
-      overlapSeconds: 10,
-      limit: 2,
-    });
-
-    expect(page.events).toHaveLength(2);
+    const query = { houseId, nightId, since, ...window, limit: 2 };
+    const page = await readNightRailEvents(database, query);
+    expect(page.events.map((event) => event.sequence)).toEqual([1n, 2n]);
     expect(page.truncated).toBe(true);
+
+    const rest = await readNightRailEvents(database, {
+      ...query,
+      exceptEventIds: page.events.map((event) => event.eventId),
+    });
+    expect(rest.events.map((event) => event.sequence)).toEqual([3n]);
+    expect(rest.truncated).toBe(false);
   });
 
   it('[BM-038] [BM-043] finds the same Night from one event as the publish seam does', async () => {

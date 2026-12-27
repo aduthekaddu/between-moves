@@ -73,6 +73,8 @@ export interface NightRailEventQuery {
   /** The cursor of the previous read; the window reaches back `overlapSeconds` before it. */
   readonly since: Date;
   readonly overlapSeconds: number;
+  /** Events the caller already has. They are left out, so they never use up the limit. */
+  readonly exceptEventIds: readonly string[];
   readonly limit: number;
 }
 
@@ -140,6 +142,7 @@ export const NIGHT_RAIL_EVENT_SQL = `with found as (
      and event.created_at > least($3::timestamptz, now())
                             - make_interval(secs => $4::double precision)
      and event.topic = any($5::text[])
+     and event.id::text <> all($10::text[])
      and (
            (event.topic = any($6::text[]) and event.aggregate_id = $1)
         or (event.topic = any($7::text[]) and event.payload->>'nightId' = $1::text)
@@ -168,6 +171,7 @@ export function nightRailEventParameters(query: NightRailEventQuery): unknown[] 
     CHAT_REALTIME_TOPICS,
     GAME_REALTIME_TOPICS,
     query.limit,
+    query.exceptEventIds,
   ];
 }
 
@@ -175,7 +179,7 @@ export function nightRailEventParameters(query: NightRailEventQuery): unknown[] 
  * [BM-038] The Night's events committed since the last read, by the rail rule above.
  *
  * Rows become visible in commit order, not in `created_at` order, so the window reaches back
- * `overlapSeconds` before the cursor and the caller drops the ids it already sent. A write
+ * `overlapSeconds` before the cursor and leaves out the ids the caller already has. A write
  * transaction that stays open longer than the overlap can still fall outside the window; the
  * page's own sequence-gap repair covers that. `least(since, now())` keeps a caller clock that
  * runs ahead of the database from lifting the window past what the database can see. The read
