@@ -110,6 +110,7 @@ describe('membership administration', () => {
       targetMembershipId,
       auditId: '01941f29-7c00-7000-8000-000000000302',
       removedAt: new Date('2026-08-30T16:10:00.000Z'),
+      gameEventIds: { generate: expect.any(Function) },
     });
   });
 
@@ -139,6 +140,7 @@ describe('membership administration', () => {
     expect(leave).toHaveBeenCalledWith(context, {
       auditId: '01941f29-7c00-7000-8000-000000000303',
       leftAt: new Date('2026-08-30T16:20:00.000Z'),
+      gameEventIds: { generate: expect.any(Function) },
     });
   });
 
