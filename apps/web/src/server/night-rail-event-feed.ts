@@ -68,10 +68,13 @@ export function createNightRailEventFeed(options: NightRailEventFeedOptions): Ni
         const envelope = realtimePublishEnvelope({ ...event, channel });
         if (claim(envelope)) fresh.push(envelope);
       }
-      // A page cut short by the limit leaves the cursor on its last event, so the next read
-      // carries on from there instead of stepping over what the limit left behind.
+      // A page cut short by the limit opens the next window right after its last event. Reaching back
+      // from there would return the same page again when one window holds more than the limit.
       const last = page.events.at(-1);
-      cursor = page.truncated && last !== undefined ? last.occurredAt : page.readAt;
+      cursor =
+        page.truncated && last !== undefined
+          ? new Date(Math.min(last.occurredAt.getTime() + OVERLAP_MS, page.readAt.getTime()))
+          : page.readAt;
       const dropBefore = cursor.getTime() - OVERLAP_MS;
       for (const [id, occurredAt] of claimed) {
         if (occurredAt <= dropBefore) claimed.delete(id);

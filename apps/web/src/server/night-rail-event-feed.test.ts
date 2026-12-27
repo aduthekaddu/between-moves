@@ -171,6 +171,26 @@ describe('Night rail event feed', () => {
     await feed.read();
     await feed.read();
 
-    expect(query.mock.calls[1]?.[1]?.[2]).toEqual(rows.at(-1)?.createdAt);
+    const [, , nextSince, overlapSeconds] = query.mock.calls[1]?.[1] ?? [];
+    // the next window opens after the last row, or a full window would return the same page for ever
+    expect(new Date(nextSince.getTime() - overlapSeconds * 1_000)).toEqual(rows.at(-1)?.createdAt);
+  });
+
+  it('[BM-038] hands nothing over twice while a cut page is still inside the window', async () => {
+    const rows = Array.from({ length: 200 }, (_, index) => ({
+      id: `01941f29-7c00-7000-8000-${String(600 + index).padStart(12, '0')}`,
+      topic: NIGHT_STARTED_TOPIC,
+      aggregateId: nightId,
+      sequence: '1',
+      createdAt: new Date(since.getTime() + index),
+    }));
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce(page(new Date('2026-09-04T14:00:02.000Z'), rows))
+      .mockResolvedValueOnce(page(new Date('2026-09-04T14:00:04.000Z'), rows));
+    const feed = feedOver(query);
+
+    await expect(feed.read()).resolves.toHaveLength(200);
+    await expect(feed.read()).resolves.toEqual([]);
   });
 });
