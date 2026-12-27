@@ -121,7 +121,7 @@ describe('BM-038 Night rail event read', () => {
     );
   }
 
-  it('[BM-038] [BM-043] reads one Night events and leaves every other event out', async () => {
+  it("[BM-038] [BM-043] reads one Night's events and leaves every other event out", async () => {
     const since = new Date();
     const now = new Date();
     await enqueue({

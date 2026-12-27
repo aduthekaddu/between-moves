@@ -47,7 +47,7 @@ it('releases both subscriptions and timers when the Night rail request aborts', 
   }
 });
 
-it('reads this Night events as the stream opens and stops reading once it closes', async () => {
+it("reads this Night's events as the stream opens and stops reading once it closes", async () => {
   vi.useFakeTimers();
   readEvents.mockClear();
   try {
