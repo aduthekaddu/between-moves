@@ -43,6 +43,7 @@ export async function removeHouseMember(
     targetMembershipId: request.targetMembershipId,
     auditId: dependencies.ids.generate(),
     removedAt: dependencies.clock.now(),
+    gameEventIds: dependencies.ids,
   };
   return retryTransaction(() => dependencies.memberships.remove(context, input));
 }
@@ -60,6 +61,7 @@ export async function leaveHouse(
   const input = {
     auditId: dependencies.ids.generate(),
     leftAt: dependencies.clock.now(),
+    gameEventIds: dependencies.ids,
   };
   return retryTransaction(() => dependencies.memberships.leave(context, input));
 }

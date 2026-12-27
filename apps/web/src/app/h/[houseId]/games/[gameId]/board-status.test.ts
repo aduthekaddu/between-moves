@@ -32,6 +32,20 @@ describe('board status', () => {
     });
   });
 
+  it('reads an abandoned Game quietly, with no winner', () => {
+    expect(
+      boardStatus({
+        position: {
+          ...position,
+          state: 'completed' as const,
+          result: 'aborted' as const,
+          resultReason: 'abort' as const,
+        },
+        ...flags,
+      }),
+    ).toEqual({ headline: 'Game ended because a player left the House', tone: 'quiet' });
+  });
+
   it('says how it ended, from the reader’s side', () => {
     const finished = {
       ...position,

@@ -28,6 +28,15 @@ describe('game ending headline', () => {
     );
   });
 
+  it('says a Game ended because a player left the House', () => {
+    expect(endingHeadline({ ...players, result: 'aborted', resultReason: 'abort' })).toBe(
+      'Game ended because a player left the House',
+    );
+    expect(
+      endingHeadline({ ...players, result: 'aborted', resultReason: 'abort', viewer: 'white' }),
+    ).toBe('Game ended because a player left the House');
+  });
+
   it('speaks to the reader about their own result', () => {
     expect(
       endingHeadline({

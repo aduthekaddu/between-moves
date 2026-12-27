@@ -350,7 +350,7 @@ async function flagFall(
     ],
   );
   await enqueueGameCompletionEvents(
-    context,
+    context.houseId,
     {
       gameId: input.gameId,
       completedEventId: input.completedEventId,
@@ -584,7 +584,7 @@ async function submitInTransaction(
   );
   if (terminal.state === 'completed') {
     await enqueueGameCompletionEvents(
-      context,
+      context.houseId,
       {
         gameId: input.gameId,
         completedEventId: input.completedEventId,

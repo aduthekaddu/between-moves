@@ -1,3 +1,4 @@
+export { sequentialIds } from './sequential-ids';
 export {
   resetTwoHousesWithMembers,
   twoHousesWithMembers,

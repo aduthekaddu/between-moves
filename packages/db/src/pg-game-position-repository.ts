@@ -12,7 +12,7 @@ import type {
   SideToMove,
 } from '@between-moves/domain';
 import type { Pool, QueryResultRow } from 'pg';
-import { completionReason } from './pg-game-completion-state';
+import { finishedReason } from './pg-game-completion-state';
 
 interface GamePositionRow extends QueryResultRow {
   readonly game_id: unknown;
@@ -209,7 +209,7 @@ export class PgGamePositionRepository implements GamePositionReadRepository {
           }
         : {}),
       result: result(row.result),
-      resultReason: completionReason(row.result_reason),
+      resultReason: finishedReason(row.result_reason),
       inCheck: lastSan?.endsWith('+') === true || lastSan?.endsWith('#') === true,
       moves,
       pendingDrawOffer: drawOffer(row),

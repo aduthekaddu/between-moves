@@ -21,7 +21,7 @@ import {
   asMembershipAdminTransactionError,
   rollbackMembershipAdminTransaction,
 } from './pg-membership-admin-support';
-import { cancelDepartingMemberSeats } from './pg-membership-departure';
+import { cancelDepartingMemberSeats, endDepartingMemberGames } from './pg-membership-departure';
 import { readOnlySnapshot } from './read-only-snapshot';
 
 type Row = QueryResultRow & Readonly<Record<string, unknown>>;
@@ -394,6 +394,13 @@ export class PgAccountDataRightsRepository implements AccountDataRightsRepositor
                 updated_at = $2
           where user_id = $1`,
         [input.userId, input.deletedAt, FORMER_MEMBER_DISPLAY_NAME],
+      );
+      await endDepartingMemberGames(
+        client,
+        membershipIds,
+        'abort',
+        input.deletedAt,
+        input.gameEventIds,
       );
       await cancelDepartingMemberSeats(client, membershipIds);
       if (ending.length > 0) {

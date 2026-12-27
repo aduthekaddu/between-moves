@@ -4,6 +4,7 @@ import {
   type AuthorizationContext,
   type CompletedGameResult,
   type GameCompletionInput,
+  type FinishedGameReason,
   type GameCompletionReason,
   type GameLifecycleResult,
   type SideToMove,
@@ -90,6 +91,11 @@ export function completionReason(value: unknown): GameCompletionReason | null {
     return value;
   }
   throw new Error('Invalid completed Game reason');
+}
+
+/** A reason stored on any finished Game, a Game ended without play included. */
+export function finishedReason(value: unknown): FinishedGameReason | null {
+  return value === 'abort' ? 'abort' : completionReason(value);
 }
 
 function storedOutcome(

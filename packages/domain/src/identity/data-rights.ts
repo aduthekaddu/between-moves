@@ -141,6 +141,8 @@ export interface AccountDeletionInput {
   readonly deletedAt: Date;
   /** One membership audit ID per membership the deletion ends. */
   readonly auditIds: IdGenerator;
+  /** Two outbox IDs per Game the deletion ends. */
+  readonly gameEventIds: IdGenerator;
 }
 
 export interface AccountDeletionResult {

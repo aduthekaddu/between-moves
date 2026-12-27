@@ -145,6 +145,25 @@ describe('BM-034 Season scoring consumer', () => {
     );
   });
 
+  it('[BM-015] settles a Game ended with no result without any ledger entry', async () => {
+    const deps = dependencies('duplicate');
+    deps.scoring.findCompletedGame = vi.fn(async () => ({
+      gameId,
+      houseId,
+      seasonId,
+      whiteMembershipId,
+      blackMembershipId,
+      result: 'aborted' as const,
+    }));
+    const consumer = createSeasonScoringConsumer(deps);
+
+    // the event must settle, or closing the Season would wait on it for ever
+    await expect(consumer.consume(event('game.completed', { result: 'aborted' }))).resolves.toBe(
+      'duplicate',
+    );
+    expect(deps.scoring.append).toHaveBeenCalledWith(expect.objectContaining({ entries: [] }));
+  });
+
   it('[BM-034] [DR-SCORE-08] reports durable source-key duplicates to the dispatcher', async () => {
     const deps = dependencies('duplicate');
     const consumer = createSeasonScoringConsumer(deps);

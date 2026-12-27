@@ -38,6 +38,8 @@ export interface MembershipRemovalInput {
   readonly targetMembershipId: string;
   readonly auditId: string;
   readonly removedAt: Date;
+  /** Two outbox IDs per Game the removal ends. */
+  readonly gameEventIds: IdGenerator;
 }
 
 export interface MembershipRemovalResult {
@@ -54,6 +56,8 @@ export interface LeaveHouseRequest {
 export interface MembershipLeaveInput {
   readonly auditId: string;
   readonly leftAt: Date;
+  /** Two outbox IDs per Game the departure ends. */
+  readonly gameEventIds: IdGenerator;
 }
 
 export interface MembershipLeaveResult {
