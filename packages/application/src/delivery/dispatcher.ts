@@ -82,8 +82,6 @@ async function dispatchOne(
 ): Promise<DispatchSummary> {
   try {
     await config.consumer.consume(event);
-    const sent = await config.repository.markSent(event, config.clock.now());
-    return { claimed: 1, sent: Number(sent), retried: 0, failed: 0 };
   } catch (error) {
     const now = config.clock.now();
     const failure = retainedError(error);
@@ -99,6 +97,9 @@ async function dispatchOne(
     if (retried) config.metrics.incrementOutboxRetry();
     return { claimed: 1, sent: 0, retried: Number(retried), failed: 0 };
   }
+  // The delivery is done, so an error here is no delivery failure: it surfaces, and the lease ends.
+  const sent = await config.repository.markSent(event, config.clock.now());
+  return { claimed: 1, sent: Number(sent), retried: 0, failed: 0 };
 }
 
 /** DR-DELIV-01/03 orchestrates at-least-once delivery without concrete I/O. */
