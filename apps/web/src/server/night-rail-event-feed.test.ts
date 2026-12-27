@@ -154,25 +154,29 @@ describe('Night rail event feed', () => {
     await expect(feed.read()).resolves.toEqual([]);
   });
 
-  it('[BM-038] carries on from the last event of a page the limit cut short', async () => {
+  it('[BM-038] keeps its place while the limit cuts pages short, and names what it sent', async () => {
+    const polledAt = new Date('2026-09-04T14:00:20.000Z');
+    // these committed late, so they are older than the read that already moved the cursor
     const rows = Array.from({ length: 200 }, (_, index) => ({
       id: `01941f29-7c00-7000-8000-${String(600 + index).padStart(12, '0')}`,
       topic: NIGHT_STARTED_TOPIC,
       aggregateId: nightId,
       sequence: '1',
-      createdAt: new Date(since.getTime() + index),
+      createdAt: new Date(polledAt.getTime() - 5_000 + index),
     }));
     const query = vi
       .fn()
-      .mockResolvedValueOnce(page(new Date('2026-09-04T14:00:20.000Z'), rows))
-      .mockResolvedValueOnce(page(new Date('2026-09-04T14:00:22.000Z'), []));
+      .mockResolvedValueOnce(page(polledAt, []))
+      .mockResolvedValueOnce(page(new Date('2026-09-04T14:00:22.000Z'), rows))
+      .mockResolvedValueOnce(page(new Date('2026-09-04T14:00:24.000Z'), []));
     const feed = feedOver(query);
 
     await feed.read();
     await feed.read();
+    await feed.read();
 
-    expect(query.mock.calls[1]?.[1]?.[2]).toEqual(rows.at(-1)?.createdAt);
-    // the window still holds that page, so the read names it and gets what comes after it
-    expect(query.mock.calls[1]?.[1]?.[9]).toEqual(rows.map((row) => row.id));
+    // moving back to the last row would open the window over events that are already forgotten
+    expect(query.mock.calls[2]?.[1]?.[2]).toEqual(polledAt);
+    expect(query.mock.calls[2]?.[1]?.[9]).toEqual(rows.map((row) => row.id));
   });
 });
