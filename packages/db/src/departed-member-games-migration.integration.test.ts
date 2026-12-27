@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
@@ -14,6 +14,7 @@ function id(suffix: number): string {
   return `01941f29-7c00-7000-8000-${suffix.toString().padStart(12, '0')}`;
 }
 
+const migration = '0032_departed_member_games';
 const seasonId = id(8_001);
 const charterId = id(8_002);
 /** Left in play by a Member who is no longer active. */
@@ -51,6 +52,15 @@ describe('BM-015 migration for Games left in play by a departed Member', () => {
     );
   }
 
+  /** Reverse every migration down to and including this one. */
+  async function stepBack(): Promise<void> {
+    let reverted: string | undefined;
+    do {
+      [reverted] = await migrateDown(database, { migrationsDirectory });
+      if (reverted === undefined) throw new Error(`${migration} was not applied`);
+    } while (reverted !== migration);
+  }
+
   async function games(): Promise<readonly GameRow[]> {
     const result = await database.query<GameRow>(
       `select id::text, state, result, result_reason, move_due_at,
@@ -63,9 +73,8 @@ describe('BM-015 migration for Games left in play by a departed Member', () => {
   beforeEach(async () => {
     await migrateDown(database, { migrationsDirectory, all: true });
     await migrateUp(database, { migrationsDirectory });
-    // Reverse the newest migration so the stuck fixture exists before it runs.
-    const [reverted] = await migrateDown(database, { migrationsDirectory });
-    expect(reverted).toBe('0032_departed_member_games');
+    // Step back before this migration so the stuck fixture exists before it runs.
+    await stepBack();
 
     const world = await twoHousesWithMembers(database);
     await database.query(
@@ -98,9 +107,7 @@ describe('BM-015 migration for Games left in play by a departed Member', () => {
   });
 
   it('[BM-015] ends each stuck Game once, with no points and no events', async () => {
-    await expect(migrateUp(database, { migrationsDirectory })).resolves.toEqual([
-      '0032_departed_member_games',
-    ]);
+    await expect(migrateUp(database, { migrationsDirectory })).resolves.toContain(migration);
 
     const ended = {
       state: 'completed',
@@ -135,9 +142,7 @@ describe('BM-015 migration for Games left in play by a departed Member', () => {
   it('[BM-015] puts the Games it ended back in play, without their deadline', async () => {
     await migrateUp(database, { migrationsDirectory });
 
-    expect(await migrateDown(database, { migrationsDirectory })).toEqual([
-      '0032_departed_member_games',
-    ]);
+    await stepBack();
 
     expect(await games()).toEqual([
       {
@@ -167,6 +172,65 @@ describe('BM-015 migration for Games left in play by a departed Member', () => {
     ]);
   });
 
+  it('[BM-015] keeps the result of a Game that is resigned while the migration runs', async () => {
+    const player = await database.connect();
+    try {
+      await player.query('begin');
+      await player.query(
+        `update games set state = 'completed', result = 'white_win', result_reason = 'resign',
+                completed_at = $2, move_due_at = null, season_completion_sequence = 1
+          where id = $1`,
+        [stuckGameId, at],
+      );
+      await player.query('update seasons set game_completion_sequence = 1');
+
+      const migrated = migrateUp(database, { migrationsDirectory });
+      await vi.waitFor(
+        async () => {
+          const waiting = await database.query(
+            `select 1 from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'`,
+          );
+          expect(waiting.rowCount).toBe(1);
+        },
+        { timeout: 3_000, interval: 25 },
+      );
+      await player.query('commit');
+      await migrated;
+    } finally {
+      await player.query('rollback');
+      player.release();
+    }
+
+    expect(await games()).toMatchObject([
+      { id: stuckGameId, result: 'white_win', season_completion_sequence: '1' },
+      { id: secondStuckGameId, result: 'aborted', season_completion_sequence: '2' },
+      { id: playableGameId, state: 'active' },
+    ]);
+  });
+
+  it('[BM-015] [BM-041] starts the turn of a live Game it puts back in play', async () => {
+    await database.query(
+      `update games set mode = 'live', clock_policy = $2, white_clock_ms = 90000,
+              black_clock_ms = 120000, turn_started_at = $3, move_due_at = null
+        where id = $1`,
+      [stuckGameId, { kind: 'live', initialMs: 300_000, incrementMs: 0 }, at],
+    );
+    await migrateUp(database, { migrationsDirectory });
+    await stepBack();
+
+    // a live Game in play without a turn start can be neither moved in nor ended
+    const live = await database.query(
+      `select state, white_clock_ms, black_clock_ms,
+              turn_started_at between now() - interval '1 minute' and now() as turn_just_started
+         from games where id = $1`,
+      [stuckGameId],
+    );
+    expect(live.rows).toEqual([
+      { state: 'active', white_clock_ms: 90_000, black_clock_ms: 120_000, turn_just_started: true },
+    ]);
+  });
+
   it('[BM-015] leaves an aborted Game the application ended alone', async () => {
     await migrateUp(database, { migrationsDirectory });
     await database.query(
@@ -177,7 +241,7 @@ describe('BM-015 migration for Games left in play by a departed Member', () => {
       [id(8_100), stuckGameId, at],
     );
 
-    await migrateDown(database, { migrationsDirectory });
+    await stepBack();
 
     const [stuck, second] = await games();
     expect(stuck).toMatchObject({ id: stuckGameId, state: 'completed', result: 'aborted' });

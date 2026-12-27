@@ -7,10 +7,11 @@
 -- `completed_at` is the instant this migration runs. An aborted Game is outside the Closing Book
 -- (`packages/db/src/pg-closing-book-repository.ts`) and earns no ledger row, so no Season that has
 -- already closed changes its standings, its book, or its restore-drill checks.
-with stuck as (
-  select g.id,
-         g.season_id,
-         row_number() over (partition by g.season_id order by g.id) as position
+--
+-- The application keeps running while this does, so a player can still resign one of these Games.
+-- Locking them first, in the order Games then Season, reads each one again after such a write.
+with locked as (
+  select g.id, g.season_id
     from games g
     join memberships white
       on white.id = g.white_membership_id and white.house_id = g.house_id
@@ -18,6 +19,14 @@ with stuck as (
       on black.id = g.black_membership_id and black.house_id = g.house_id
    where g.state = 'active'
      and (white.status <> 'active' or black.status <> 'active')
+   order by g.id
+     for update of g
+),
+stuck as (
+  select id,
+         season_id,
+         row_number() over (partition by season_id order by id) as position
+    from locked
 ),
 allocated as (
   update seasons s
