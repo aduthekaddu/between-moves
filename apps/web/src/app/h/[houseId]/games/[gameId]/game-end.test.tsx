@@ -57,6 +57,28 @@ describe('after a finished Game', () => {
     expect(container.textContent).toContain('Rematch sent. Bea will see it on the House page.');
   });
 
+  it('sends the same key again when a server error hides whether the rematch was sent', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await act(async () =>
+      root.render(
+        <GameEnd
+          houseId="house"
+          player={{ color: 'white', opponent }}
+          perMoveHours={24}
+          incomingRematch={null}
+        />,
+      ),
+    );
+    await act(async () => button('Rematch Bea')?.click());
+    await act(async () => button('Rematch Bea')?.click());
+
+    const [first, second] = fetchMock.mock.calls.map(([, init]) =>
+      new Headers((init as RequestInit).headers).get('Idempotency-Key'),
+    );
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
+  });
+
   it('offers the rematch the opponent already sent instead of a second one', async () => {
     await act(async () =>
       root.render(
