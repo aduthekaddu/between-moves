@@ -4,8 +4,6 @@ import {
   GAME_DRAW_OFFER_CHANGED_TOPIC,
   MoveConflictError,
   RetryableTransactionError,
-  advanceLiveClock,
-  flagResult,
   type AuthorizationContext,
   type CompletedGameResult,
   type DrawGameInput,
@@ -15,8 +13,7 @@ import {
 } from '@between-moves/domain';
 import type { Pool, PoolClient } from 'pg';
 import { enqueueOutboxEvent } from './enqueue-outbox-event';
-import { enqueueGameCompletionEvents } from './game-completion-events';
-import { allocateGameCompletionSequence } from './game-completion-sequence';
+import { completeGame } from './game-completion-write';
 import {
   bigInteger,
   integer,
@@ -43,68 +40,13 @@ async function finish(
     readonly reason: 'resign' | 'agreement';
   } | null,
 ): Promise<GameLifecycleResult> {
-  const turn = side(game.side_to_move);
-  let clock = null;
-  if (game.mode === 'live') {
-    if (!(game.turn_started_at instanceof Date))
-      throw new Error('Invalid live Game turn timestamp');
-    clock = advanceLiveClock(
-      {
-        whiteMs: integer(game.white_clock_ms, 'white clock'),
-        blackMs: integer(game.black_clock_ms, 'black clock'),
-        turnStartedAt: game.turn_started_at,
-      },
-      turn,
-      input.completedAt,
-      0,
-      false,
-    );
-  }
-  const ending = clock?.flagged
-    ? { result: flagResult(text(game.current_fen, 'current FEN'), turn), reason: 'flag' as const }
-    : requested;
-  if (ending === null) throw new DomainError('conflict', 'The clock still has time');
-  const { result, reason } = ending;
-  const nextVersion = integer(game.version, 'version') + 1;
-  const firstEventSequence = bigInteger(game.outbox_sequence, 'outbox sequence') + 1n;
-  const { sequence, completedAt } = await allocateGameCompletionSequence(
+  const { result, reason, completedAt } = await completeGame(
     client,
     context.houseId,
-    text(game.season_id, 'Season id'),
-    input.completedAt,
-  );
-  await client.query(
-    `update games set state='completed', result=$3, result_reason=$4, completed_at=$5,
-                      version=$6, move_due_at=null, turn_started_at=null,
-                      draw_offer_membership_id=null, draw_offer_ply=null,
-                      outbox_sequence=$7, season_completion_sequence=$8,
-                      white_clock_ms=$9, black_clock_ms=$10
-      where id=$1 and house_id=$2`,
-    [
-      input.gameId,
-      context.houseId,
-      result,
-      reason,
-      completedAt,
-      nextVersion,
-      (firstEventSequence + 1n).toString(),
-      sequence.toString(),
-      clock?.whiteMs ?? null,
-      clock?.blackMs ?? null,
-    ],
-  );
-  await enqueueGameCompletionEvents(
-    context,
-    {
-      gameId: input.gameId,
-      completedEventId: input.completedEventId,
-      analysisEventId: input.analysisEventId,
-      result,
-      resultReason: reason,
-      completedAt,
-      firstSequence: firstEventSequence,
-    },
-    client,
+    input.gameId,
+    game,
+    requested,
+    input,
   );
   return {
     gameId: input.gameId,

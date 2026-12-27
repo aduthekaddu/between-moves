@@ -301,13 +301,18 @@ export class PgSeasonScoringRepository implements SeasonScoringRepository {
          from games
         where id=$1 and house_id=$2 and state='completed'
           and white_membership_id is not null and black_membership_id is not null
-          and result in ('white_win','black_win','draw')`,
+          and result in ('white_win','black_win','draw','aborted')`,
       [gameId, houseId],
     );
     const row = result.rows[0];
     if (row === undefined) return null;
     const resultValue = row.result;
-    if (resultValue !== 'white_win' && resultValue !== 'black_win' && resultValue !== 'draw') {
+    if (
+      resultValue !== 'white_win' &&
+      resultValue !== 'black_win' &&
+      resultValue !== 'draw' &&
+      resultValue !== 'aborted'
+    ) {
       throw new Error('Invalid completed Game scoring result');
     }
     return {

@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDown, migrateUp } from './migrations';
 import { PgMembershipAdminRepository } from './pg-membership-admin-repository';
-import { twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
+import { sequentialIds, twoHousesWithMembers, type TwoHousesWithMembers } from './testing';
 import { requireTestDatabaseUrl } from './test-database';
 
 const testDatabaseUrl = requireTestDatabaseUrl();
@@ -170,6 +170,7 @@ describe('BM-015 PostgreSQL membership administration', () => {
       targetMembershipId: houses.first.nonOwner.membershipId,
       auditId: '01941f29-7c00-7000-8000-000000000702',
       removedAt,
+      gameEventIds: sequentialIds(9_500),
     };
 
     await expect(repository.remove(context, first)).resolves.toEqual({
@@ -234,6 +235,7 @@ describe('BM-015 PostgreSQL membership administration', () => {
           targetMembershipId: houses.first.member.membershipId,
           auditId: '01941f29-7c00-7000-8000-000000000704',
           removedAt: new Date('2026-08-30T16:11:00.000Z'),
+          gameEventIds: sequentialIds(9_510),
         },
       ),
     ).rejects.toMatchObject({ reason: 'protected_member' });
@@ -248,6 +250,7 @@ describe('BM-015 PostgreSQL membership administration', () => {
     const first = {
       auditId: '01941f29-7c00-7000-8000-000000000705',
       leftAt,
+      gameEventIds: sequentialIds(9_520),
     };
 
     await expect(repository.leave(context, first)).resolves.toEqual({
@@ -288,6 +291,7 @@ describe('BM-015 PostgreSQL membership administration', () => {
         {
           auditId: '01941f29-7c00-7000-8000-000000000707',
           leftAt: new Date('2026-08-30T16:21:00.000Z'),
+          gameEventIds: sequentialIds(9_530),
         },
       ),
     ).rejects.toMatchObject({ code: 'validation_failed' });
@@ -410,10 +414,12 @@ describe('BM-015 PostgreSQL membership administration', () => {
         targetMembershipId: houses.first.nonOwner.membershipId,
         auditId: '01941f29-7c00-7000-8000-000000000711',
         removedAt: at,
+        gameEventIds: sequentialIds(9_540),
       }),
       repository.leave(context, {
         auditId: '01941f29-7c00-7000-8000-000000000712',
         leftAt: at,
+        gameEventIds: sequentialIds(9_550),
       }),
       repository.transferOwnership(context, {
         targetMembershipId: houses.first.nonOwner.membershipId,
@@ -466,6 +472,7 @@ describe('BM-015 PostgreSQL membership administration', () => {
       repository.leave(context, {
         auditId: '01941f29-7c00-7000-8000-000000000715',
         leftAt: new Date('2026-08-30T16:50:00.000Z'),
+        gameEventIds: sequentialIds(9_560),
       }),
     ]);
 

@@ -1,8 +1,7 @@
 import {
   GAME_ANALYSIS_REQUESTED_TOPIC,
-  type AuthorizationContext,
-  type CompletedGameResult,
-  type GameCompletionReason,
+  type FinishedGameReason,
+  type FinishedGameResult,
 } from '@between-moves/domain';
 import { enqueueOutboxEvent, type OutboxTransaction } from './enqueue-outbox-event';
 
@@ -10,15 +9,15 @@ export interface CompletionEventInput {
   readonly gameId: string;
   readonly completedEventId: string;
   readonly analysisEventId: string;
-  readonly result: CompletedGameResult;
-  readonly resultReason: GameCompletionReason;
+  readonly result: FinishedGameResult;
+  readonly resultReason: FinishedGameReason;
   readonly completedAt: Date;
   readonly firstSequence: bigint;
 }
 
 /** Completion, scoring, and optional analysis signals share the state transaction. */
 export async function enqueueGameCompletionEvents(
-  context: AuthorizationContext,
+  houseId: string,
   input: CompletionEventInput,
   transaction: OutboxTransaction,
 ): Promise<void> {
@@ -33,7 +32,7 @@ export async function enqueueGameCompletionEvents(
       topic: 'game.completed',
       aggregateId: input.gameId,
       sequence: input.firstSequence,
-      houseId: context.houseId,
+      houseId,
       payload,
       availableAt: input.completedAt,
       occurredAt: input.completedAt,
@@ -46,7 +45,7 @@ export async function enqueueGameCompletionEvents(
       topic: GAME_ANALYSIS_REQUESTED_TOPIC,
       aggregateId: input.gameId,
       sequence: input.firstSequence + 1n,
-      houseId: context.houseId,
+      houseId,
       payload,
       availableAt: input.completedAt,
       occurredAt: input.completedAt,

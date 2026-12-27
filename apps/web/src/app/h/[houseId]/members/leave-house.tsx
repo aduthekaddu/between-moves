@@ -46,8 +46,9 @@ export function LeaveHouse({
       ) : confirming ? (
         <div className="members-leave__confirm" role="group" aria-label="Confirm leaving">
           <p>
-            You will lose access to its Games, chat and Puzzles. Your Moves and results stay in the
-            House’s history. Only a new invitation lets you back in.
+            You lose every Game you still have in play: each one counts as a resignation, and your
+            opponent takes the win. You also lose access to its Games, chat and Puzzles. Your Moves
+            and results stay in the House’s history. Only a new invitation lets you back in.
           </p>
           <div className="member-actions__buttons">
             <button type="button" disabled={pending} onClick={() => setConfirming(false)}>

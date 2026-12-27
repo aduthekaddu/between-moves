@@ -4,6 +4,7 @@ import {
   type AuthorizationContext,
   type CompletedGameResult,
   type GameCompletionInput,
+  type FinishedGameReason,
   type GameCompletionReason,
   type GameLifecycleResult,
   type SideToMove,
@@ -90,6 +91,11 @@ export function completionReason(value: unknown): GameCompletionReason | null {
     return value;
   }
   throw new Error('Invalid completed Game reason');
+}
+
+/** A reason stored on any finished Game, a Game ended without play included. */
+export function finishedReason(value: unknown): FinishedGameReason | null {
+  return value === 'abort' ? 'abort' : completionReason(value);
 }
 
 function storedOutcome(
@@ -182,6 +188,10 @@ export function snapshot(
   };
 }
 
+/**
+ * Locks the actor before the Game, the order a departure takes. A shared lock is enough to hold off
+ * a departure, and it lets the opponent's Move check its foreign keys to this Member.
+ */
 export async function loadGame(
   client: PoolClient,
   context: AuthorizationContext,
@@ -199,7 +209,7 @@ export async function loadGame(
        join memberships actor
          on actor.house_id=g.house_id and actor.user_id=$3 and actor.status='active'
       where g.house_id=$1 and g.id=$2
-      for update of g, actor`,
+      for share of actor for update of g`,
     [context.houseId, gameId, context.viewerId],
   );
   const row = result.rows[0];

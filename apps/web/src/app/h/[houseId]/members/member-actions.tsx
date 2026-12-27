@@ -115,8 +115,9 @@ export function MemberActions({
         ) : confirming === 'remove' ? (
           <div className="member-actions__confirm" role="group" aria-label="Confirm removal">
             <p>
-              Remove {member.displayName}? They lose access at once and are signed out. Their Games
-              and results stay in the House’s history.
+              Remove {member.displayName}? They lose access at once and are signed out. Every Game
+              they still have in play ends with no result, and neither player scores for it. Their
+              finished Games and results stay in the House’s history.
             </p>
             <div className="member-actions__buttons">
               <button type="button" disabled={pending} onClick={() => setConfirming(null)}>

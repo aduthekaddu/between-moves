@@ -1,6 +1,6 @@
-import type { GameCompletionReason, GamePositionMove, SideToMove } from '@between-moves/domain';
+import type { FinishedGameReason, GamePositionMove, SideToMove } from '@between-moves/domain';
 import { parseFen, type Fen } from './board-model';
-import { isGameCompletionReason } from './game-ending';
+import { isFinishedGameReason } from './game-ending';
 
 export interface MoveEntryPosition {
   readonly mode?: 'correspondence' | 'live';
@@ -21,7 +21,7 @@ export interface MoveEntryPosition {
   readonly moveDueAt: Date | string | null;
   readonly result: 'white_win' | 'black_win' | 'draw' | 'aborted' | null;
   /** Absent from older snapshots; `null` until the Game ends. */
-  readonly resultReason?: GameCompletionReason | null;
+  readonly resultReason?: FinishedGameReason | null;
   readonly inCheck: boolean;
   readonly moves: readonly GamePositionMove[];
   /** [BM-028] Absent from older snapshots; `null` when no offer is waiting. */
@@ -217,7 +217,7 @@ export function moveEntryPosition(value: unknown): MoveEntryPosition | null {
   if (
     body.resultReason !== undefined &&
     body.resultReason !== null &&
-    !isGameCompletionReason(body.resultReason)
+    !isFinishedGameReason(body.resultReason)
   ) {
     return null;
   }

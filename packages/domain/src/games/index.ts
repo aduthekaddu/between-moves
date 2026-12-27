@@ -18,6 +18,8 @@ export type {
   DrawAction,
   DrawGameInput,
   DrawGameRequest,
+  FinishedGameReason,
+  FinishedGameResult,
   GameCompletionDependencies,
   GameCompletionInput,
   GameCompletionReason,

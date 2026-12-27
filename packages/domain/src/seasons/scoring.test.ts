@@ -44,6 +44,8 @@ describe('BM-034 fixed Season scoring recipe', () => {
         points: 2,
       }),
     ]);
+    // [BM-015] a Game ended with no result, such as one a removed Member left in play
+    expect(scoreCompletedGame({ ...base, result: 'aborted' })).toEqual([]);
   });
 
   it('[BM-034] [DR-SCORE-05/06/08] derives fixed attendance and puzzle awards', () => {

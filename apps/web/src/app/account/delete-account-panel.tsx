@@ -48,7 +48,8 @@ export function DeleteAccountPanel({ ownedHouses }: { readonly ownedHouses: read
       <h2 id="account-delete-title">Delete your account</h2>
       <p className="account-section__copy">
         Deleting removes your name, email address and sign-in, signs you out everywhere, and ends
-        your membership of every House. It cannot be undone.
+        your membership of every House. Every Game you still have in play ends with no result, and
+        neither player scores for it. It cannot be undone.
       </p>
       <p className="account-section__copy">
         Your Houses keep their shared history: Games, Moves, scores and Closing Books stay, and your

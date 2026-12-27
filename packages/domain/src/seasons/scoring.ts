@@ -1,3 +1,4 @@
+import type { FinishedGameResult } from '../games/complete';
 import type { Viewer } from '../identity';
 import { nightAttendanceSourceKey } from '../nights/attendance';
 import type { AuthorizationContext } from '../shared/authorization-context';
@@ -71,7 +72,7 @@ export interface CompletedGameScoringSource {
   readonly seasonId: string;
   readonly whiteMembershipId: string;
   readonly blackMembershipId: string;
-  readonly result: 'white_win' | 'black_win' | 'draw';
+  readonly result: FinishedGameResult;
 }
 
 export interface SeasonScoreLedgerCandidate extends SeasonScoreAward {
@@ -166,10 +167,14 @@ function gameAward(
   };
 }
 
-/** [DR-SCORE-01..04] Apply the fixed Game recipe without I/O. */
+/**
+ * [DR-SCORE-01..04] Apply the fixed Game recipe without I/O. A Game ended with no result, such as
+ * one a removed Member left in play, earns neither side any points.
+ */
 export function scoreCompletedGame(
   source: CompletedGameScoringSource,
 ): readonly SeasonScoreAward[] {
+  if (source.result === 'aborted') return [];
   if (source.result === 'white_win') {
     return [
       gameAward(source.gameId, source.whiteMembershipId, 'win'),
