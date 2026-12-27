@@ -3,13 +3,7 @@ import {
   type RealtimePublishEnvelope,
 } from '@between-moves/adapters';
 import { realtimePublishEnvelopeSchema } from '@between-moves/contracts';
-import {
-  isGameRealtimeTopic,
-  NIGHT_CHAT_DELETED_TOPIC,
-  NIGHT_CHAT_POSTED_TOPIC,
-  NIGHT_ENDED_TOPIC,
-  NIGHT_STARTED_TOPIC,
-} from '@between-moves/domain';
+import { nightOfRealtimeEvent, type RealtimeEventScope } from '@between-moves/db';
 import type { Pool } from 'pg';
 import { getConfig } from '../config';
 import { getDatabase } from './database';
@@ -23,28 +17,16 @@ async function readBody(request: Request): Promise<string | null> {
   }
 }
 
-async function publishScope(
-  envelope: RealtimePublishEnvelope,
-  database: Pool,
-): Promise<{ nightId: string | null } | null> {
-  if (envelope.name === NIGHT_STARTED_TOPIC || envelope.name === NIGHT_ENDED_TOPIC) {
-    return typeof envelope.data.aggregateId === 'string'
-      ? { nightId: envelope.data.aggregateId }
-      : null;
-  }
-  if (envelope.name === NIGHT_CHAT_POSTED_TOPIC || envelope.name === NIGHT_CHAT_DELETED_TOPIC) {
-    return typeof envelope.data.nightId === 'string' ? { nightId: envelope.data.nightId } : null;
-  }
-  if (!isGameRealtimeTopic(envelope.name)) return null;
-  const gameId = envelope.data.aggregateId;
-  const houseId = envelope.data.houseId;
-  if (typeof gameId !== 'string' || typeof houseId !== 'string') return null;
-  const result = await database.query<{ mode: string; night_id: string | null }>(
-    `select mode, night_id::text as night_id from games where id = $1 and house_id = $2`,
-    [gameId, houseId],
-  );
-  const game = result.rows[0];
-  return game?.mode === 'live' ? { nightId: game.night_id } : null;
+/** The envelope's scope fields, or `null` when it carries none the rail rule can read. */
+function scopeOf(envelope: RealtimePublishEnvelope): RealtimeEventScope | null {
+  const { aggregateId, houseId, nightId } = envelope.data;
+  if (typeof aggregateId !== 'string' || typeof houseId !== 'string') return null;
+  return {
+    topic: envelope.name,
+    aggregateId,
+    houseId,
+    payloadNightId: typeof nightId === 'string' ? nightId : null,
+  };
 }
 
 export interface RealtimePublishHandlerDependencies {
@@ -84,7 +66,8 @@ export async function handleRealtimePublish(
   if (!parsed.success) {
     return new Response(null, { status: 422 });
   }
-  const scope = await publishScope(parsed.data, dependencies.database);
+  const event = scopeOf(parsed.data);
+  const scope = event === null ? null : await nightOfRealtimeEvent(dependencies.database, event);
   if (scope === null) {
     return new Response(null, { status: 204 });
   }

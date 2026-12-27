@@ -13,6 +13,7 @@ export {
 export {
   HmacRealtimeChannelResolver,
   HttpRealtimePublisher,
+  realtimePublishEnvelope,
   signRealtimePublish,
   verifyRealtimePublishSignature,
   type HttpRealtimePublisherOptions,

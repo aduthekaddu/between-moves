@@ -17,10 +17,14 @@ import {
   type RealtimeMetricStubs,
   type StructuredLogger,
 } from '@between-moves/observability';
+import { getConfig } from '../../config';
 import { getDatabase } from '../../server/database';
 import { createHouseAuthorizationDenialRecorder } from '../../server/house-authorization-observability';
 import { getLogger } from '../../server/logger';
+import { createNightRailEventFeed } from '../../server/night-rail-event-feed';
+import type { NightRailStreamDependencies } from '../../server/night-rail-stream';
 import { getRealtimeMetrics } from '../../server/rate-limit';
+import { getRealtimeNightFanout } from '../../server/realtime-fanout';
 import { requestMemberships } from '../../server/request-memberships';
 import { getViewer } from '../../server/viewer';
 import { getNightPresenceStore } from './presence';
@@ -128,6 +132,26 @@ export function createResilientNightPresenceReader(input: {
         return { members: [] };
       }
     },
+  };
+}
+
+/** [BM-038] Web composition for one open Night rail stream. */
+export function nightRailStreamDependencies(scope: {
+  readonly houseId: string;
+  readonly nightId: string;
+  readonly since: Date;
+}): NightRailStreamDependencies {
+  return {
+    fanout: getRealtimeNightFanout(),
+    presenceStore: getNightPresenceStore(),
+    events: createNightRailEventFeed({
+      database: getDatabase().pool,
+      serverKey: getConfig().realtimeServerKey,
+      houseId: scope.houseId,
+      nightId: scope.nightId,
+      since: scope.since,
+    }),
+    metrics: getRealtimeMetrics(),
   };
 }
 

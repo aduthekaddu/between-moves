@@ -533,6 +533,7 @@ export type {
   OutboxMetrics,
   OutboxRepository,
   RealtimeChannelResolver,
+  RealtimeChannelSubject,
   RealtimePublishMessage,
   RealtimePublishMetrics,
   RealtimePublishResult,

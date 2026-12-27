@@ -4,8 +4,8 @@ import {
   NIGHT_CHAT_POSTED_TOPIC,
   NIGHT_ENDED_TOPIC,
   NIGHT_STARTED_TOPIC,
-  type ClaimedOutboxEvent,
   type RealtimeChannelResolver,
+  type RealtimeChannelSubject,
   type RealtimePublishMessage,
   type RealtimePublisher,
   type RealtimePublishResult,
@@ -22,7 +22,8 @@ export interface RealtimePublishEnvelope {
   readonly occurredAt: string;
 }
 
-function envelopeFor(message: RealtimePublishMessage): RealtimePublishEnvelope {
+/** The one wire shape the page ever sees, whoever built it from the event. */
+export function realtimePublishEnvelope(message: RealtimePublishMessage): RealtimePublishEnvelope {
   return {
     id: message.eventId,
     channel: message.channel,
@@ -62,7 +63,7 @@ export function verifyRealtimePublishSignature(
 export class HmacRealtimeChannelResolver implements RealtimeChannelResolver {
   constructor(private readonly serverKey: string) {}
 
-  channelFor(event: ClaimedOutboxEvent): string | null {
+  channelFor(event: RealtimeChannelSubject): string | null {
     if (event.houseId === null) return null;
     if (isGameRealtimeTopic(event.topic)) {
       return opaqueRealtimeChannelId(this.serverKey, 'game', event.houseId, event.aggregateId);
@@ -84,7 +85,7 @@ export class MemoryRealtimePublisher implements RealtimePublisher {
   private readonly seen = new Set<string>();
 
   async publish(message: RealtimePublishMessage): Promise<RealtimePublishResult> {
-    const envelope = envelopeFor(message);
+    const envelope = realtimePublishEnvelope(message);
     if (this.seen.has(envelope.id)) return 'duplicate';
     this.seen.add(envelope.id);
     this.envelopes.push(envelope);
@@ -103,7 +104,7 @@ export class HttpRealtimePublisher implements RealtimePublisher {
   constructor(private readonly options: HttpRealtimePublisherOptions) {}
 
   async publish(message: RealtimePublishMessage): Promise<RealtimePublishResult> {
-    const envelope = envelopeFor(message);
+    const envelope = realtimePublishEnvelope(message);
     const body = JSON.stringify(envelope);
     const response = await (this.options.fetch ?? fetch)(this.options.url, {
       method: 'POST',

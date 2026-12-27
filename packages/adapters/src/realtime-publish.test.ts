@@ -27,67 +27,42 @@ describe('Realtime publish adapter', () => {
 
     expect(
       channels.channelFor({
-        id: eventId,
         topic: GAME_MOVE_ACCEPTED_TOPIC,
         aggregateId: gameId,
-        sequence: 1n,
         houseId,
         payload: {},
-        attempts: 1,
-        availableAt: occurredAt,
-        occurredAt,
       }),
     ).toBe(opaqueRealtimeChannelId(serverKey, 'game', houseId, gameId));
     expect(
       channels.channelFor({
-        id: eventId,
         topic: GAME_DRAW_OFFER_CHANGED_TOPIC,
         aggregateId: gameId,
-        sequence: 2n,
         houseId,
         payload: { change: 'offered' },
-        attempts: 1,
-        availableAt: occurredAt,
-        occurredAt,
       }),
     ).toBe(opaqueRealtimeChannelId(serverKey, 'game', houseId, gameId));
     expect(
       channels.channelFor({
-        id: eventId,
         topic: NIGHT_STARTED_TOPIC,
         aggregateId: nightId,
-        sequence: 1n,
         houseId,
         payload: {},
-        attempts: 1,
-        availableAt: occurredAt,
-        occurredAt,
       }),
     ).toBe(opaqueRealtimeChannelId(serverKey, 'night', houseId, nightId));
     expect(
       channels.channelFor({
-        id: eventId,
         topic: GAME_COMPLETED_TOPIC,
         aggregateId: gameId,
-        sequence: 2n,
         houseId: null,
         payload: {},
-        attempts: 1,
-        availableAt: occurredAt,
-        occurredAt,
       }),
     ).toBeNull();
     expect(
       channels.channelFor({
-        id: eventId,
         topic: NIGHT_CHAT_POSTED_TOPIC,
         aggregateId: '01941f29-7c00-7000-8000-000000000801',
-        sequence: 1n,
         houseId,
         payload: { nightId },
-        attempts: 1,
-        availableAt: occurredAt,
-        occurredAt,
       }),
     ).toBe(opaqueRealtimeChannelId(serverKey, 'night', houseId, nightId));
   });

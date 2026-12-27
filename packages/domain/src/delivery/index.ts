@@ -72,8 +72,14 @@ export interface RealtimePublisher {
   publish(message: RealtimePublishMessage): Promise<RealtimePublishResult>;
 }
 
+/** Everything a channel ID is derived from; a row read back needs no lease to resolve one. */
+export type RealtimeChannelSubject = Pick<
+  NewOutboxEvent,
+  'topic' | 'aggregateId' | 'houseId' | 'payload'
+>;
+
 export interface RealtimeChannelResolver {
-  channelFor(event: ClaimedOutboxEvent): string | null;
+  channelFor(event: RealtimeChannelSubject): string | null;
 }
 
 export interface RealtimePublishMetrics {

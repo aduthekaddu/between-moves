@@ -9,6 +9,13 @@ export { PgHouseReferenceRepository } from './pg-house-reference-repository';
 export { enqueueOutboxEvent } from './enqueue-outbox-event';
 export type { OutboxTransaction } from './enqueue-outbox-event';
 export { PgOutboxRepository } from './outbox-repository';
+export { nightOfRealtimeEvent, readNightRailEvents, NIGHT_RAIL_TOPICS } from './night-rail-events';
+export type {
+  NightRailEvent,
+  NightRailEventPage,
+  NightRailEventQuery,
+  RealtimeEventScope,
+} from './night-rail-events';
 export { PgAnalysisJobRepository } from './pg-analysis-job-repository';
 export { PgPuzzleCandidateRepository } from './pg-puzzle-candidate-repository';
 export { PgHousePuzzleRepository } from './pg-house-puzzle-repository';

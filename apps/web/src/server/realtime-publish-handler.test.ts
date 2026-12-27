@@ -113,7 +113,7 @@ describe('Realtime publish HTTP seam', () => {
       {
         serverKey,
         database: {
-          query: vi.fn(async () => ({ rows: [{ mode: 'live', night_id: null }] })),
+          query: vi.fn(async () => ({ rows: [{ night_id: null }] })),
         } as unknown as Pool,
         fanout,
       },
@@ -145,7 +145,7 @@ describe('Realtime publish HTTP seam', () => {
       {
         serverKey,
         database: {
-          query: vi.fn(async () => ({ rows: [{ mode: 'live', night_id: nightId }] })),
+          query: vi.fn(async () => ({ rows: [{ night_id: nightId }] })),
         } as unknown as Pool,
         fanout,
       },
@@ -170,9 +170,8 @@ describe('Realtime publish HTTP seam', () => {
       {
         serverKey,
         fanout,
-        database: {
-          query: vi.fn(async () => ({ rows: [{ mode: 'correspondence', night_id: null }] })),
-        } as unknown as Pool,
+        // The rail rule reads live Games only, so a correspondence Game matches no row.
+        database: { query: vi.fn(async () => ({ rows: [] })) } as unknown as Pool,
       },
     );
     expect(response.status).toBe(204);
